@@ -303,11 +303,11 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
   border-radius:50%;background:#ffc247;box-shadow:0 0 6px rgba(255,194,71,.9)}
 .assistant-choice .roam-badge{color:#f3d79a;font-size:10px;font-weight:700;white-space:nowrap}
 
-.roam-toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:2147483647;
+.roam-toast,.dex-toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:2147483647;
   max-width:min(430px,calc(100vw - 36px));padding:10px 16px;border-radius:10px;
   background:rgba(16,18,24,.97);border:1px solid rgba(143,219,172,.55);color:#d9f5e2;
   font:600 13px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
   box-shadow:0 12px 34px rgba(0,0,0,.55);text-align:center;pointer-events:none}
-.roam-toast[hidden]{display:none}
+.roam-toast[hidden],.dex-toast[hidden]{display:none}
 `;
 });

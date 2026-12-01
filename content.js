@@ -44,6 +44,8 @@
   let incubatingEggs = [];
   let activeKey = null;
   let pinnedKey = null;
+  let jumping = false;
+  let dexToastTimer = null;
   let roamTargetId = 0;
   try {
     roamTargetId = Number(localStorage.getItem(ROAM_TARGET_KEY)) || 0;
@@ -685,6 +687,86 @@
     }, 10000);
   }
 
+  function showDexToast(text) {
+    if (!shadow) return;
+    const el = shadow.querySelector("#dex-toast");
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    if (dexToastTimer) clearTimeout(dexToastTimer);
+    dexToastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 2000);
+  }
+
+  async function openChapterOnMap(regionKey, chapter, label) {
+    const refusal = dexModel.jumpRefusal({
+      jumping,
+      roamRunning: roamBot.running,
+      roamRestarting: roamBot.restarting,
+      chapter,
+    });
+    if (refusal === "jumping") return false;
+    if (refusal === "roam") {
+      showDexToast("先停止游走挂机再跳转");
+      return false;
+    }
+    if (refusal === "chapter") {
+      showDexToast("这一章没有地图位置");
+      return false;
+    }
+
+    jumping = true;
+    try {
+      const tab = document.querySelector('#tabs [data-screen="map"]');
+      if (!tab || tab.classList.contains("locked")) {
+        showDexToast("没找到游戏地图");
+        return false;
+      }
+      tab.click();
+      if (!await waitFor(() => document.querySelector("#screen-map.active"), 1500)) {
+        showDexToast("没找到游戏地图");
+        return false;
+      }
+      const region = await waitFor(() => document.querySelector(`.rg.open[data-rg="${regionKey}"]`), 1500);
+      if (!region) {
+        showDexToast("该地区尚未解锁");
+        return false;
+      }
+      region.click();
+      const row = await waitFor(() => document.querySelector(`.mp-row[data-ch="${chapter}"]`), 1500);
+      if (!row) {
+        showDexToast("地图上没有找到这一章");
+        return false;
+      }
+      row.scrollIntoView({ block: "center" });
+      row.click();
+      await delay(120);
+      const fresh = document.querySelector(`.mp-row[data-ch="${chapter}"]`);
+      if (fresh) {
+        fresh.scrollIntoView({ block: "center" });
+        fresh.style.outline = "2px solid #e9b85f";
+        fresh.style.outlineOffset = "2px";
+        setTimeout(() => {
+          fresh.style.outline = "";
+          fresh.style.outlineOffset = "";
+        }, 2500);
+      }
+      const detail = document.querySelector("#screen-map .pg-info");
+      if (detail) {
+        detail.style.outline = "2px solid #e9b85f";
+        setTimeout(() => {
+          detail.style.outline = "";
+        }, 2500);
+      }
+      showScreen(null);
+      showDexToast(`已定位：${label}`);
+      return true;
+    } finally {
+      jumping = false;
+    }
+  }
+
   function startRoam() {
     if (roamBot.running) return;
     const save = readSave();
@@ -1109,6 +1191,7 @@
         <div class="roam-view" hidden></div>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
+      <div class="dex-toast" id="dex-toast" hidden></div>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
     shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
@@ -1159,7 +1242,12 @@
         return;
       }
       const dexJump = target.closest("[data-dex-jump]");
-      if (dexJump) return;
+      if (dexJump) {
+        if (!dexJump.disabled) {
+          openChapterOnMap(dexJump.dataset.region, Number(dexJump.dataset.ch), dexJump.dataset.label);
+        }
+        return;
+      }
       const roamRow = target.closest("[data-roam-target]");
       if (roamRow) {
         setRoamTarget(Number(roamRow.dataset.roamTarget));

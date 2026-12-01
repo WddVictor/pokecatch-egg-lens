@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图鉴补全 · 地图跳转预览</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #0a0b0f; color: #8b90a0;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif; }
+  .harness { padding: 28px; max-width: 720px; }
+  .harness h1 { margin: 0 0 6px; font-size: 16px; color: #e8eaf0; font-weight: 650; }
+  .harness p { margin: 0 0 14px; font-size: 12px; }
+  .harness code { color: #f0dfb6; }
+  .mock-game { border: 1px solid #252a34; border-radius: 12px; padding: 14px; background: #101218; }
+  #tabs { display: flex; gap: 8px; }
+  #tabs button { padding: 6px 12px; border: 1px solid #333a49; border-radius: 7px; background: #1a1e27; color: #e8eaf0; cursor: pointer; }
+  .screen { display: none; margin-top: 12px; }
+  .screen.active { display: block; }
+  .rg-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rg { padding: 6px 10px; border: 1px solid #333a49; border-radius: 7px; background: #1a1e27; color: #e8eaf0; cursor: pointer; }
+  .rg.lock { opacity: .5; cursor: default; }
+  .mp-row { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 6px 10px;
+    border: 1px solid #2a2f3a; border-radius: 7px; background: #171a21; color: #e8eaf0; cursor: pointer; }
+  .pg-info { margin-top: 10px; padding: 9px 10px; border: 1px solid #3a3f4a; border-radius: 8px; background: #191c23; }
+  .pg-info button { margin-left: 6px; padding: 3px 8px; border: 1px solid #555; border-radius: 6px; background: #252a34; color: #e8eaf0; cursor: pointer; }
+  #mock-state { margin-top: 12px; padding: 10px; border: 1px solid #252a34; border-radius: 8px;
+    background: #0d0f14; color: #9aa0b0; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="harness">
+  <h1>图鉴补全 · 地图跳转预览</h1>
+  <p>假存档 + 假游戏地图。case：<code id="case-name"></code>。用 <code>?fail=map|region|row</code> 模拟失败。</p>
+  <div class="mock-game">
+    <nav id="tabs"><button data-screen="map" type="button">地图</button></nav>
+    <section class="screen" id="screen-map"></section>
+    <pre id="mock-state"></pre>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const SAVE_KEY = "gachamon-save-v1";
+    const HOUR = 60 * 60 * 1000;
+    const now = Date.now();
+    const testCase = new URLSearchParams(location.search).get("fail") || "ok";
+    document.getElementById("case-name").textContent = testCase;
+
+    const save = {
+      trainer: { since: "s", id: "1" },
+      pension: {
+        mons: [{ mon: { id: 298 } }, { mon: { id: 132 } }],
+        eggs: [],
+        open: { eggs: 4 },
+        egg: 0,
+        tick: now,
+        laid: 36,
+        bx: 0,
+      },
+      travel: { to: [] },
+      adv: { chapter: 0, unlocked: 0, badges: [], gifts: {} },
+      roam: { at: {}, caught: [] },
+      items: { "belue-berry": 3, "thunder-stone": 1 },
+      dex: {},
+      mons: [
+        { uid: "seed", id: 1, level: 16 },
+        { uid: "mouse", id: 25, level: 20 },
+        { uid: "eevee", id: 133, level: 20 },
+        { uid: "puppy", id: 58, level: 20 },
+        { uid: "lizard", id: 4, level: 14 },
+      ],
+    };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    self.__eggLensAssetBase = "https://pokecatch-online.app";
+  })();
+</script>
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../dex-planner.js"></script>
+<script src="../dex-source-data.js"></script>
+<script src="../dex-acquisition.js"></script>
+<script src="../roam.js"></script>
+<script src="../dex-checklist.js"></script>
+<script src="../view-model.js"></script>
+<script src="../components.js"></script>
+<script src="../styles.js"></script>
+<script src="../content.js"></script>
+<script>
+  (function () {
+    const fail = new URLSearchParams(location.search).get("fail");
+    const map = document.querySelector("#screen-map");
+    const mapTab = document.querySelector('#tabs [data-screen="map"]');
+    const stateEl = document.querySelector("#mock-state");
+    const regions = [
+      { key: "kanto", name: "关都", first: 0, last: 8 },
+      { key: "johto", name: "城都", first: 14, last: 24 },
+      { key: "hoenn", name: "丰缘", first: 31, last: 42 },
+      { key: "sinnoh", name: "神奥", first: 48, last: 59 },
+      { key: "unova", name: "合众", first: 66, last: 76 },
+    ];
+
+    window.__mapMock = { region: null, chapter: null, forbidden: false };
+    const updateState = () => {
+      stateEl.textContent = JSON.stringify(window.__mapMock, null, 2);
+    };
+    updateState();
+
+    if (fail === "map" && mapTab) {
+      mapTab.remove();
+    }
+
+    function selectRow(chapter) {
+      window.__mapMock.chapter = chapter;
+      let detail = map.querySelector(".pg-info");
+      if (!detail) {
+        detail = document.createElement("div");
+        detail.className = "pg-info";
+        map.appendChild(detail);
+      }
+      detail.className = "pg-info det-in";
+      detail.innerHTML = `<b>第 ${chapter} 章</b>`
+        + `<button class="mp-go" data-go="${chapter}" type="button">出发</button>`
+        + `<button class="mp-restart" data-restart="${chapter}" type="button">重新开始</button>`;
+      detail.querySelector(".mp-go").onclick = () => {
+        window.__mapMock.forbidden = true;
+        updateState();
+      };
+      detail.querySelector(".mp-restart").onclick = () => {
+        window.__mapMock.forbidden = true;
+        updateState();
+      };
+      updateState();
+    }
+
+    function selectRegion(region) {
+      window.__mapMock.region = region.key;
+      window.__mapMock.chapter = null;
+      map.innerHTML = `<h3>${region.name}</h3><div class="mp-list"></div>`;
+      const list = map.querySelector(".mp-list");
+      for (let chapter = region.first; chapter <= region.last; chapter += 1) {
+        if (fail === "row" && chapter === region.first) continue;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "mp-row";
+        row.dataset.ch = String(chapter);
+        row.textContent = `第 ${chapter} 章`;
+        row.onclick = () => selectRow(chapter);
+        list.appendChild(row);
+      }
+      updateState();
+    }
+
+    function renderRegions() {
+      map.innerHTML = `<h3>地区</h3><div class="rg-list"></div>`;
+      const list = map.querySelector(".rg-list");
+      if (fail === "region") {
+        list.innerHTML = `<div class="rg lock">地区未解锁</div>`;
+        return;
+      }
+      for (const region of regions) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "rg open";
+        card.dataset.rg = region.key;
+        card.textContent = region.name;
+        card.onclick = () => selectRegion(region);
+        list.appendChild(card);
+      }
+    }
+
+    if (mapTab) {
+      mapTab.addEventListener("click", () => {
+        map.classList.add("active");
+        renderRegions();
+      });
+    }
+
+    window.addEventListener("load", () => {
+      const host = document.querySelector("#pokecatch-egg-lens-root");
+      const shadow = host && host.shadowRoot;
+      if (!shadow) return;
+      const launch = shadow.querySelector(".launch");
+      if (launch) launch.click();
+      const dex = shadow.querySelector('[data-act="show-dex"]');
+      if (dex) dex.click();
+    });
+  })();
+</script>
+</body>
+</html>
