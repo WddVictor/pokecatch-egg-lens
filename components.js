@@ -236,6 +236,66 @@
         + dexSources(missing, ready, blocked);
     }
 
+    function roamPanel(model) {
+      if (!model || !model.hasSave) {
+        return `<div class="roam-empty">没有找到存档</div>`;
+      }
+      const options = (model.options || []).map((option) =>
+        `<option value="${esc(option.id)}"${option.selected ? " selected" : ""}>`
+        + `${esc(option.name)} · ${esc(option.label)}</option>`
+      ).join("");
+      const rows = (model.rows || []).map((row) => {
+        const art = row.id == null
+          ? ""
+          : `<img class="roam-art" src="${esc(assetUrl("mon", row.id))}" alt="">`;
+        const current = row.selected ? ` aria-current="true"` : "";
+        return `<li class="roam-row" data-roam-target="${esc(row.id)}" data-state="${esc(row.status)}"${current}>`
+          + `${art}`
+          + `<div class="roam-row-main"><b>${esc(row.name)}</b>`
+          + `<small>${esc(row.chapterLabel)}${row.weatherName ? ` · ${esc(row.weatherName)}` : ""}</small></div>`
+          + `<span class="roam-row-side">`
+          + `<span class="roam-row-state">${esc(row.statusText)}</span>`
+          + `<span class="roam-remain" data-roam-remain="${esc(row.id)}">${esc(row.remainText)}</span>`
+          + `</span></li>`;
+      }).join("");
+      const log = (model.log || []).map((entry) =>
+        `<li data-level="${esc(entry.level || "info")}">`
+        + `<time>${esc(entry.time)}</time>${esc(entry.text)}</li>`
+      ).join("");
+      const live = model.status.live
+        ? `<span class="roam-live" data-roam-live>${esc(model.status.live)}</span>`
+        : "";
+      return `<div class="roam">`
+        + `<div class="roam-status" data-kind="${esc(model.status.kind || "idle")}">`
+        + `<b>${esc(model.status.text || "")}</b>${live}</div>`
+        + (model.message ? `<p class="roam-message">${esc(model.message)}</p>` : "")
+        + `<div class="roam-controls">`
+        + `<label class="roam-field"><span>目标</span>`
+        + (options
+          ? `<select class="roam-target"${model.running ? " disabled" : ""}>${options}</select>`
+          : `<span class="roam-muted">暂无可挂机目标</span>`)
+        + `</label>`
+        + `<div class="roam-actions">`
+        + `<button class="roam-btn primary" type="button" data-act="roam-start"`
+        + `${model.running || !model.canStart ? " disabled" : ""}>开始挂机</button>`
+        + `<button class="roam-btn" type="button" data-act="roam-stop"`
+        + `${model.running ? "" : " disabled"}>停止</button>`
+        + `</div></div>`
+        + `<div class="roam-stats">`
+        + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`
+        + `<div><small>累计尝试</small><b>${esc(model.tries && model.tries.total != null ? model.tries.total : "—")}</b></div>`
+        + `<div><small>捕获率</small><b>${esc(model.rateText || "—")}</b></div>`
+        + `<div><small>捕获果</small><b>${esc(model.rateNote || "无")}</b></div>`
+        + `</div>`
+        + `<ul class="roam-list">${rows}</ul>`
+        + (log
+          ? `<details class="roam-log-wrap" open><summary>日志 · ${(model.log || []).length}</summary>`
+            + `<ol class="roam-log">${log}</ol></details>`
+          : "")
+        + `<p class="roam-note">${esc(model.note || "")}</p>`
+        + `</div>`;
+    }
+
     function dexSources(missing, ready, blocked) {
       const evolution = new Map([...ready, ...blocked].map((row) => [row.targetId, row]));
       const readyTargets = new Set(ready.map((row) => row.targetId));
@@ -283,6 +343,7 @@
       laidStrip,
       legend,
       dexChecklist,
+      roamPanel,
       assetUrl,
     };
   }

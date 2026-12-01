@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.2.0",
-  "description": "只读 PokeCatch 本地存档，提供培育屋的蛋镜预测和图鉴补全清单。",
+  "version": "0.3.0",
+  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴补全和游走神兽挂机。",
   "content_scripts": [
     {
       "matches": [
@@ -14,6 +14,7 @@
         "dex-planner.js",
         "dex-source-data.js",
         "dex-acquisition.js",
+        "roam.js",
         "view-model.js",
         "components.js",
         "styles.js",

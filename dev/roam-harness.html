@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>游走挂机 · 开发预览</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; min-height: 100%; background: #0a0b0f; color: #8b90a0;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif; }
+  .game { width: min(760px, calc(100vw - 40px)); margin: 24px; border: 1px solid #252a34; border-radius: 14px; overflow: hidden; background: #11141b; }
+  .topbar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #252a34; background: #171a21; }
+  #chapter-btn { padding: 7px 12px; border: 1px solid #3b3424; border-radius: 8px; background: #1d1e21; color: #f4e1b5; font: inherit; cursor: pointer; }
+  #tabs button { padding: 6px 10px; border: 1px solid #252a34; border-radius: 7px; background: #1a1e27; color: #e8eaf0; font: inherit; cursor: pointer; }
+  .screen { display: none; min-height: 420px; padding: 18px; }
+  .screen.active { display: block; }
+  .hint { color: #6f7482; font-size: 12px; }
+  #sim { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  #sim button { padding: 7px 11px; border: 1px solid #333a49; border-radius: 8px; background: #1a1e27; color: #e8eaf0; font: inherit; cursor: pointer; }
+  #sim button:hover { background: #212632; }
+  #battle-log { margin-top: 14px; padding: 10px 12px; min-height: 22px; border: 1px solid #252a34; border-radius: 8px; background: #15171d; color: #b9bfcc; }
+  .map-head { margin-bottom: 10px; color: #f0dfb6; font-weight: 700; }
+  .rg-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .rg { padding: 6px 10px; border: 1px solid #252a34; border-radius: 999px; background: #1a1e27; color: #b9bfcc; font: inherit; cursor: pointer; }
+  .rg.active { background: rgba(255, 192, 71, .12); border-color: #d8b45a; color: #f4e1b5; }
+  .mp-list { display: grid; gap: 6px; max-width: 420px; }
+  .mp-row { padding: 8px 10px; border: 1px solid #252a34; border-radius: 8px; background: #1a1e27; color: #e8eaf0; cursor: pointer; }
+  .mp-row:hover { background: #212632; }
+  .pg-info { margin-top: 12px; padding: 10px 12px; border: 1px solid #252a34; border-radius: 8px; background: #15171d; min-height: 42px; color: #b9bfcc; }
+  .mp-restart, .mp-go { margin-right: 8px; padding: 7px 11px; border: 1px solid #d8b45a; border-radius: 8px; background: #1d1e21; color: #f4e1b5; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="game">
+  <div class="topbar">
+    <button id="chapter-btn" type="button">合众 · 第18章</button>
+    <div id="tabs"><button type="button" data-screen="adventure">冒险</button></div>
+    <span class="hint">模拟游戏页面（不是真实游戏）</span>
+  </div>
+
+  <div id="screen-adventure" class="screen active">
+    <p class="hint">用下面的按钮模拟雷公战与捕获结果；扩展面板在右下角。</p>
+    <div id="sim">
+      <button type="button" id="sim-battle">模拟遭遇雷公</button>
+      <button type="button" id="sim-fail">模拟未捕获</button>
+      <button type="button" id="sim-catch">模拟捕获</button>
+      <button type="button" id="sim-move">模拟雷公换章</button>
+      <button type="button" id="sim-reset">重置存档</button>
+    </div>
+    <div id="battle-log">等待模拟事件…</div>
+  </div>
+
+  <div id="screen-map" class="screen">
+    <div class="map-head">进度（模拟）</div>
+    <div class="rg-list" id="map-regions">
+      <button class="rg open" type="button" data-rg="kanto">关都</button>
+      <button class="rg open" type="button" data-rg="johto">城都</button>
+      <button class="rg open" type="button" data-rg="hoenn">丰缘</button>
+      <button class="rg open" type="button" data-rg="sinnoh">神奥</button>
+      <button class="rg open" type="button" data-rg="unova">合众</button>
+    </div>
+    <div class="mp-list" id="map-rows"></div>
+    <div class="pg-info">点击章节查看详情</div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const SAVE_KEY = "gachamon-save-v1";
+    const now = Date.now();
+    const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+    const REGION_FIRST = { kanto: 0, johto: 14, hoenn: 31, sinnoh: 48, unova: 66 };
+    const REGION_CHAPTERS = {
+      kanto: [0, 1],
+      johto: [14, 15, 20],
+      hoenn: [31, 36],
+      sinnoh: [55],
+      unova: [75, 83],
+    };
+    const regionOf = (ch) => (ch < 14 ? "kanto" : ch < 31 ? "johto" : ch < 48 ? "hoenn" : ch < 66 ? "sinnoh" : "unova");
+    const chapterNo = (ch) => ch - REGION_FIRST[regionOf(ch)] + 1;
+    const chapterLabel = (ch) => `${REGION_NAMES[regionOf(ch)]} · 第${chapterNo(ch)}章`;
+    const mkNodes = () => [
+      { type: "wild", roamer: 243 },
+      { type: "wild" },
+      { type: "item" },
+      { type: "trainer" },
+    ];
+
+    const initial = () => ({
+      v: 2,
+      money: 0,
+      mons: [],
+      team: [],
+      dex: {},
+      items: {},
+      trainer: { since: "s", id: "1" },
+      travel: { to: ["johto", "hoenn", "sinnoh", "unova"] },
+      adv: {
+        chapter: 83,
+        unlocked: 83,
+        badges: ["Maître Johto", "Maître Hoenn", "Maître Sinnoh", "Maître Unys"],
+        nodes: mkNodes(),
+        node: 0,
+        battle: null,
+        pending: null,
+        gifts: {},
+        speed: 4,
+      },
+      roam: {
+        at: {
+          243: { ch: 20, until: now + 10 * 60e3 },
+          244: { ch: 15, until: now + 8 * 60e3 },
+          245: { ch: 14, until: now - 1000 },
+          380: { ch: 31, until: now + 5 * 60e3 },
+          381: { ch: 36, until: now + 5 * 60e3 },
+          481: { ch: 55, until: now + 5 * 60e3 },
+          641: { ch: 75, until: now + 5 * 60e3 },
+          642: { ch: 72, until: now + 5 * 60e3 },
+        },
+        caught: [],
+      },
+      legTries: { 243: 0 },
+      pension: { mons: [], eggs: [], open: { eggs: 4 }, egg: 0, tick: now, bx: 0 },
+      stats: { battles: 0, caught: 0, wins: 0, throws: 0, hatched: 0 },
+      wildN: 0,
+    });
+
+    const read = () => {
+      try {
+        return JSON.parse(localStorage.getItem(SAVE_KEY) || "null") || initial();
+      } catch {
+        return initial();
+      }
+    };
+    const write = (save) => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    const log = (text) => {
+      const el = document.querySelector("#battle-log");
+      if (el) el.textContent = text;
+    };
+    const screen = (id) => {
+      document.querySelectorAll(".screen").forEach((el) => el.classList.toggle("active", el.id === id));
+    };
+    const updateChapterButton = () => {
+      const save = read();
+      document.querySelector("#chapter-btn").textContent = chapterLabel(save.adv.chapter);
+    };
+
+    localStorage.setItem(SAVE_KEY, JSON.stringify(initial()));
+
+    function goChapter(chapter, restart) {
+      const save = read();
+      save.adv.chapter = chapter;
+      save.adv.node = 0;
+      save.adv.nodes = mkNodes();
+      save.adv.battle = null;
+      write(save);
+      updateChapterButton();
+      screen("screen-adventure");
+      log(`${restart ? "重新开始" : "前往"}第 ${chapter} 章（模拟）`);
+    }
+
+    function bindRows() {
+      document.querySelectorAll("#map-rows .mp-row[data-ch]").forEach((row) => {
+        row.onclick = () => {
+          const chapter = Number(row.dataset.ch);
+          const info = document.querySelector(".pg-info");
+          info.innerHTML = `<button class="mp-restart" type="button" data-restart="${chapter}">重新开始</button>`
+            + `<button class="mp-go" type="button" data-go="${chapter}">前往章节</button>`
+            + ` <span>模拟章节详情 · ${chapterLabel(chapter)}</span>`;
+          info.querySelector(".mp-restart").onclick = () => goChapter(chapter, true);
+          info.querySelector(".mp-go").onclick = () => goChapter(chapter, false);
+        };
+      });
+    }
+
+    function renderMap(region) {
+      document.querySelectorAll("#map-regions .rg").forEach((tab) => {
+        tab.classList.toggle("active", tab.dataset.rg === region);
+      });
+      const save = read();
+      const rows = document.querySelector("#map-rows");
+      rows.innerHTML = (REGION_CHAPTERS[region] || []).map((chapter) =>
+        `<div class="mp-row" data-ch="${chapter}">${chapterLabel(chapter)}${
+          chapter === save.adv.chapter ? "（当前）" : ""
+        }</div>`
+      ).join("");
+      document.querySelector(".pg-info").textContent = "点击章节查看详情";
+      bindRows();
+    }
+
+    document.querySelector("#chapter-btn").onclick = () => {
+      const save = read();
+      renderMap(regionOf(save.adv.chapter));
+      screen("screen-map");
+    };
+    document.querySelector('#tabs [data-screen="adventure"]').onclick = () => screen("screen-adventure");
+    document.querySelector("#map-regions").onclick = (event) => {
+      const tab = event.target.closest?.(".rg.open[data-rg]");
+      if (!tab) return;
+      renderMap(tab.dataset.rg);
+    };
+
+    document.querySelector("#sim-battle").onclick = () => {
+      const save = read();
+      save.adv.battle = {
+        kind: "wild",
+        roam: 243,
+        enemies: [{ id: 243, level: 100 }],
+        allies: [],
+        foes: [],
+        queue: [],
+        turn: 0,
+        calm: 0,
+        slots: 1,
+      };
+      write(save);
+      log("雷公出现了！（模拟）");
+    };
+    document.querySelector("#sim-fail").onclick = () => {
+      const save = read();
+      save.adv.battle = null;
+      save.legTries = save.legTries || {};
+      save.legTries[243] = (save.legTries[243] || 0) + 1;
+      save.stats.battles = (save.stats.battles || 0) + 1;
+      write(save);
+      log("Oh non ! 雷公挣脱了！它还在附近游荡……（模拟）");
+    };
+    document.querySelector("#sim-catch").onclick = () => {
+      const save = read();
+      save.adv.battle = null;
+      save.roam.caught = save.roam.caught || [];
+      if (!save.roam.caught.includes(243)) save.roam.caught.push(243);
+      save.dex[243] = 1;
+      save.mons = [{ id: 243, level: 100, tries: (save.legTries && save.legTries[243]) || 0 }];
+      delete save.legTries[243];
+      write(save);
+      log("Gotcha ! 雷公捕获成功！（模拟）");
+    };
+    document.querySelector("#sim-move").onclick = () => {
+      const save = read();
+      save.roam.at[243] = { ch: 14, until: Date.now() + 5 * 60e3 };
+      write(save);
+      log("雷公换到了城都 · 第1章（模拟）");
+    };
+    document.querySelector("#sim-reset").onclick = () => {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(initial()));
+      location.reload();
+    };
+
+    self.__eggLensAssetBase = "https://pokecatch-online.app";
+  })();
+</script>
+
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../dex-planner.js"></script>
+<script src="../dex-source-data.js"></script>
+<script src="../dex-acquisition.js"></script>
+<script src="../roam.js"></script>
+<script src="../view-model.js"></script>
+<script src="../components.js"></script>
+<script src="../styles.js"></script>
+<script src="../content.js"></script>
+<script>
+  // 开发预览：自动打开助手菜单和游走挂机页，省去手点。
+  window.addEventListener("load", function () {
+    const host = document.querySelector("#pokecatch-egg-lens-root");
+    const root = host && host.shadowRoot;
+    if (!root) return;
+    root.querySelector(".launch")?.click();
+    root.querySelector('[data-act="show-roam"]')?.click();
+  });
+</script>
+</body>
+</html>

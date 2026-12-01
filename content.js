@@ -5,6 +5,10 @@
   const engine = self.PokecatchEggEngine.create(self.PokecatchEggData);
   const dex = self.PokecatchDexPlanner.create(self.PokecatchEggData);
   const acquisition = self.PokecatchDexAcquisition.create(self.PokecatchEggData.pokemon);
+  const roam = self.PokecatchRoam.create({
+    pokemon: self.PokecatchEggData.pokemon,
+    chapters: self.PokecatchDexSourceData.chapters,
+  });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
@@ -12,6 +16,12 @@
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
   const SAVE_KEY = "gachamon-save-v1";
   const POLL_MS = 2000;
+  const ROAM_TARGET_KEY = "pokecatch-egg-lens-roam-target";
+  const ROAM_POLL_MS = 5000;
+  const ROAM_CONFIRM_POLLS = 1;
+  const ROAM_RESTART_DELAY = 2500;
+  const ROAM_MAX_ATTEMPTS = 50;
+  const ROAM_MAX_MS = 30 * 60 * 1000;
 
   let host = null;
   let shadow = null;
@@ -25,6 +35,28 @@
   let incubatingEggs = [];
   let activeKey = null;
   let pinnedKey = null;
+  let roamTargetId = 0;
+  try {
+    roamTargetId = Number(localStorage.getItem(ROAM_TARGET_KEY)) || 0;
+  } catch (error) {
+    roamTargetId = 0;
+  }
+  const roamBot = {
+    running: false,
+    session: 0,
+    phase: "idle",
+    message: "",
+    attempts: 0,
+    startedAt: 0,
+    sawBattle: false,
+    gonePolls: 0,
+    restarting: false,
+    log: [],
+    timer: null,
+    restartTimer: null,
+    toastTimer: null,
+    lastRenderKey: "",
+  };
 
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
@@ -359,9 +391,598 @@
     if (empty) empty.hidden = !query || !rows.length || matches > 0;
   }
 
+  // ---- 游走挂机 ---------------------------------------------------------
+
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function waitFor(find, timeoutMs) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const value = find();
+      if (value) return value;
+      await delay(100);
+    }
+    return null;
+  }
+
+  function roamLog(text, level = "info") {
+    roamBot.log.push({ at: Date.now(), text, level });
+    if (roamBot.log.length > 40) roamBot.log.shift();
+  }
+
+  function roamRowStatus(row) {
+    switch (row.status) {
+      case "caught": return "已捕获";
+      case "locked": return "未解锁";
+      case "here": return "在本章";
+      case "away": return "在别章";
+      case "expired": return "待刷新";
+      default: return "未知";
+    }
+  }
+
+  function roamStatusText(st) {
+    if (!st || st.kind === "no-save") return { text: "没有找到存档", kind: "stopped" };
+    const row = st.row;
+    const name = row ? row.name : "目标";
+    if (roamBot.running) {
+      switch (roamBot.phase) {
+        case "battle":
+          return { text: "战斗中", kind: "battle", live: row ? `${name} · ${row.chapterLabel}` : name };
+        case "navigating":
+          return { text: "正在前往", kind: "restarting", live: row ? row.chapterLabel : "" };
+        case "restarting":
+          return { text: "未捕获，正在重开本章", kind: "restarting" };
+        case "battle-end":
+          return { text: "确认战斗结果…", kind: "battle" };
+        case "hidden":
+          return { text: "页面隐藏，游戏暂停", kind: "hidden" };
+        default:
+          return {
+            text: `等待${name}`,
+            kind: "here",
+            live: row ? `${row.chapterLabel} · ${roam.formatDuration(row.remainMs)}` : "",
+          };
+      }
+    }
+    switch (st.kind) {
+      case "caught": return { text: `${name} 已捕获`, kind: "caught" };
+      case "locked": return { text: `${name} 未解锁`, kind: "stopped", live: row ? `需要 ${row.unlock}` : "" };
+      case "away":
+        return {
+          text: `${name} 不在本章`,
+          kind: "stopped",
+          live: row ? `${row.chapterLabel} · ${roam.formatDuration(row.remainMs)}` : "",
+        };
+      case "expired": return { text: "本窗口已结束", kind: "stopped", live: "等游戏刷新位置" };
+      case "battle":
+        return { text: `正在与${name}战斗`, kind: "battle", live: row ? row.chapterLabel : "" };
+      case "here":
+        return {
+          text: `${name} 在本章`,
+          kind: "here",
+          live: row ? `${row.chapterLabel} · ${roam.formatDuration(row.remainMs)}` : "",
+        };
+      default: return { text: "等待存档更新", kind: "idle" };
+    }
+  }
+
+  function stopMessageFor(result) {
+    const row = result && result.row;
+    switch (result && result.reason) {
+      case "no-save": return "没有找到存档";
+      case "locked": return "目标尚未解锁";
+      case "timeout": return "已到本次挂机时间上限";
+      case "max-attempts": return `已重开 ${roamBot.attempts} 次，先停下`;
+      case "no-target": return "存档里没有目标的游走位置，等游戏刷新后再试";
+      case "moved": return row ? `${row.name} 已换到 ${row.chapterLabel}` : "目标已换章";
+      case "navigate-failed": return "没能前往目标章节，已停止";
+      case "expired": return "本窗口已结束，等游戏刷新位置";
+      default: return "已停止";
+    }
+  }
+
+  function startBlockedMessage(st) {
+    if (!st) return "现在不能开始";
+    const name = st.row ? st.row.name : "目标";
+    switch (st.kind) {
+      case "caught": return `${name} 已经捕获过了`;
+      case "locked": return `${name} 尚未解锁`;
+      case "away": return `先前往 ${st.row ? st.row.chapterLabel : "目标所在章节"}`;
+      case "expired": return "本窗口已结束，等游戏刷新位置";
+      case "unknown": return "存档里还没有目标的游走位置";
+      default: return "现在不能开始";
+    }
+  }
+
+  function roamModel(save) {
+    const now = Date.now();
+    const info = roam.analyze(save, now);
+    if (!roamTargetId || !info.byId.has(roamTargetId)) {
+      const preferred = info.targets.find((row) => row.id === 243)
+        || info.targets[0]
+        || info.rows.find((row) => row.id === 243)
+        || info.rows[0];
+      roamTargetId = preferred ? preferred.id : 243;
+    }
+    const st = roam.state(save, roamTargetId, now);
+    const gate = roam.canStart(save, roamTargetId, now);
+    const rate = roam.captureRate(save, now);
+    const tries = roam.tries(save, roamTargetId);
+    const status = roamStatusText(st);
+    if (!roamBot.running && gate.ok && st.kind === "away" && status.live) {
+      status.live += " · 开始后前往";
+    }
+    const options = info.unlocked.map((row) => ({
+      id: row.id,
+      name: row.name,
+      label: `${row.chapterLabel}${row.caught ? " · 已捕获" : ""}`,
+      selected: row.id === roamTargetId,
+    }));
+    const rows = info.rows.map((row) => ({
+      ...row,
+      remainText: roam.formatDuration(row.remainMs),
+      statusText: roamRowStatus(row),
+      selected: row.id === roamTargetId,
+    }));
+    const log = roamBot.log.slice(-8).reverse().map((entry) => ({
+      time: view.formatClock(entry.at),
+      text: entry.text,
+      level: entry.level,
+    }));
+    const canStart = !roamBot.running && gate.ok;
+    return {
+      hasSave: !!save,
+      running: roamBot.running,
+      targetId: roamTargetId,
+      options,
+      rows,
+      status,
+      message: roamBot.message,
+      canStart,
+      attempts: roamBot.attempts,
+      tries,
+      rateText: `${(rate.rate * 100).toFixed(1)}%`,
+      rateNote: rate.berry || "无",
+      log,
+      note: "只点游戏自己的地图与“重新开始”按钮，不修改存档。挂机时保持游戏标签页可见；目标换章会自动前往，失败后约 2.5 秒重开本章。",
+    };
+  }
+
+  function updateRoamLive() {
+    if (screen !== "roam" || !shadow) return;
+    const save = readSave();
+    if (!save) return;
+    const info = roam.analyze(save, Date.now());
+    for (const el of shadow.querySelectorAll("[data-roam-remain]")) {
+      const row = info.byId.get(Number(el.dataset.roamRemain));
+      el.textContent = row ? roam.formatDuration(row.remainMs) : "—";
+    }
+    const target = info.byId.get(roamTargetId);
+    const live = shadow.querySelector("[data-roam-live]");
+    if (live && target) {
+      const suffix = !roamBot.running && target.status === "away" ? " · 开始后前往" : "";
+      live.textContent = `${target.chapterLabel}${
+        target.remainMs != null ? ` · ${roam.formatDuration(target.remainMs)}` : ""
+      }${suffix}`;
+    }
+  }
+
+  function updateRoamBadges() {
+    if (!shadow) return;
+    const badge = shadow.querySelector(".roam-badge");
+    if (badge) {
+      const text = roamBot.running ? "挂机中" : roamBot.phase === "caught" ? "已捕获" : "";
+      badge.textContent = text;
+      badge.hidden = !text;
+    }
+    const launch = shadow.querySelector(".launch");
+    if (launch) launch.classList.toggle("roam-running", roamBot.running);
+  }
+
+  function renderRoam(save) {
+    const model = roamModel(save);
+    const logKey = model.log.map((entry) => `${entry.time}:${entry.text}`).join("|");
+    const key = JSON.stringify([
+      model.running,
+      model.targetId,
+      model.status.text,
+      model.status.kind,
+      model.message,
+      model.canStart,
+      model.attempts,
+      model.tries.total,
+      model.rateText,
+      model.rateNote,
+      model.rows.map((row) => [
+        row.id, row.status, row.statusText, row.chapterLabel, row.selected, row.weatherName,
+      ]),
+      logKey,
+    ]);
+    if (key === roamBot.lastRenderKey) {
+      updateRoamLive();
+      updateRoamBadges();
+      return;
+    }
+    roamBot.lastRenderKey = key;
+    const viewEl = shadow.querySelector(".roam-view");
+    if (viewEl) {
+      const top = viewEl.scrollTop;
+      viewEl.innerHTML = components.roamPanel(model);
+      viewEl.scrollTop = top;
+    }
+    updateRoamLive();
+    updateRoamBadges();
+  }
+
+  function setRoamTarget(id) {
+    if (roamBot.running) return;
+    const save = readSave();
+    if (!save) return;
+    const info = roam.analyze(save, Date.now());
+    const row = info.byId.get(id);
+    if (!row || !row.unlocked || row.caught) return;
+    roamTargetId = id;
+    try {
+      localStorage.setItem(ROAM_TARGET_KEY, String(id));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+    roamBot.message = "";
+    roamBot.phase = "idle";
+    roamBot.lastRenderKey = "";
+    renderRoam(save);
+  }
+
+  function showRoamToast(text) {
+    if (!shadow) return;
+    const el = shadow.querySelector("#roam-toast");
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    if (roamBot.toastTimer) clearTimeout(roamBot.toastTimer);
+    roamBot.toastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 10000);
+  }
+
+  function startRoam() {
+    if (roamBot.running) return;
+    const save = readSave();
+    if (!save) return;
+    const gate = roam.canStart(save, roamTargetId, Date.now());
+    const st = gate.st;
+    if (!gate.ok) {
+      roamBot.message = startBlockedMessage(st);
+      roamBot.phase = "blocked";
+      roamBot.lastRenderKey = "";
+      renderRoam(save);
+      return;
+    }
+    if (roamBot.restartTimer) {
+      clearTimeout(roamBot.restartTimer);
+      roamBot.restartTimer = null;
+    }
+    roamBot.session += 1;
+    roamBot.running = true;
+    roamBot.attempts = 0;
+    roamBot.startedAt = Date.now();
+    roamBot.sawBattle = false;
+    roamBot.gonePolls = 0;
+    roamBot.restarting = false;
+    roamBot.phase = st.kind === "battle" ? "battle" : "waiting";
+    roamBot.message = "";
+    roamBot.log = [];
+    roamLog(`开始挂机：${st.row.name} · ${st.row.chapterLabel}`);
+    if (!roamBot.timer) roamBot.timer = setInterval(roamTick, ROAM_POLL_MS);
+    roamBot.lastRenderKey = "";
+    renderRoam(save);
+    roamTick();
+  }
+
+  function stopRoam(reason, message) {
+    roamBot.session += 1;
+    roamBot.running = false;
+    if (roamBot.timer) {
+      clearInterval(roamBot.timer);
+      roamBot.timer = null;
+    }
+    if (roamBot.restartTimer) {
+      clearTimeout(roamBot.restartTimer);
+      roamBot.restartTimer = null;
+    }
+    roamBot.restarting = false;
+    roamBot.phase = reason === "caught" ? "caught" : "stopped";
+    roamBot.message = message || "";
+    if (message) roamLog(message, reason === "caught" ? "caught" : "info");
+    if (reason === "caught") {
+      showRoamToast(message || "已捕获目标！");
+    }
+    roamBot.lastRenderKey = "";
+    const save = readSave();
+    if (screen === "roam") renderRoam(save);
+    else updateRoamBadges();
+  }
+
+  function roamTick() {
+    if (!roamBot.running) return;
+    if (document.visibilityState === "hidden") {
+      roamBot.phase = "hidden";
+      if (screen === "roam") renderRoam(readSave());
+      return;
+    }
+    const save = readSave();
+    if (!save) {
+      stopRoam("no-save", "没有找到存档");
+      return;
+    }
+    const adv = save.adv || {};
+    // 刚打完目标战时，后面的礼物/道馆会被下一次重开重置，不在这里拦。
+    if (!roamBot.sawBattle && !adv.battle && adv.pending
+      && (adv.pending.type === "gift" || (adv.pending.type === "riddle" && adv.pending.waitAt))) {
+      stopRoam("pending", "有礼物/剧情需要手动选择");
+      return;
+    }
+    if (!roamBot.sawBattle && !adv.battle
+      && Array.isArray(adv.nodes) && adv.nodes[adv.node]?.type === "gym") {
+      stopRoam("gym", "需要手动开始道馆战");
+      return;
+    }
+    const beforeBattle = roamBot.sawBattle;
+    const result = roam.next(save, roamTargetId, roamBot, Date.now(), {
+      maxAttempts: ROAM_MAX_ATTEMPTS,
+      maxMs: ROAM_MAX_MS,
+      confirmPolls: ROAM_CONFIRM_POLLS,
+    });
+    roamBot.sawBattle = result.prev.sawBattle;
+    roamBot.gonePolls = result.prev.gonePolls;
+    roamBot.attempts = result.prev.attempts;
+
+    switch (result.action) {
+      case "caught": {
+        const name = result.row ? result.row.name : "目标";
+        stopRoam("caught", `已捕获${name}！`);
+        return;
+      }
+      case "battle": {
+        if (!beforeBattle) roamLog(`${result.row ? result.row.name : "目标"} 遭遇战开始`);
+        roamBot.phase = "battle";
+        break;
+      }
+      case "wait": {
+        roamBot.phase = result.phase === "battle-end" ? "battle-end" : "waiting";
+        break;
+      }
+      case "navigate": {
+        if (roamBot.restarting) return;
+        const session = roamBot.session;
+        roamBot.restarting = true;
+        roamBot.phase = "navigating";
+        const target = result.row;
+        roamLog(`${target ? target.name : "目标"} 换到 ${
+          target ? target.chapterLabel : "新章节"
+        }，正在前往`);
+        navigateChapter(result.chapter, session)
+          .then((ok) => {
+            if (!roamBot.running || roamBot.session !== session) return;
+            if (!ok) {
+              stopRoam("navigate-failed", "没能前往目标章节，已停止");
+              return;
+            }
+            roamLog("已到达目标章节");
+            roamBot.phase = "waiting";
+            if (screen === "roam") renderRoam(readSave());
+            else updateRoamBadges();
+          })
+          .catch(() => {
+            if (roamBot.running && roamBot.session === session) {
+              stopRoam("navigate-failed", "前往目标章节时出错，已停止");
+            }
+          })
+          .finally(() => {
+            if (roamBot.session === session) roamBot.restarting = false;
+          });
+        return;
+      }
+      case "restart": {
+        const battleLog = document.querySelector("#battle-log");
+        const text = battleLog ? String(battleLog.textContent || "") : "";
+        if (/PC|plein|满|complet/i.test(text)) {
+          stopRoam("pc-full", "PC 已满，先腾出空间");
+          return;
+        }
+        roamBot.phase = "restarting";
+        roamLog(`未捕获，准备重开（第 ${roamBot.attempts} 次）`);
+        scheduleRestart();
+        break;
+      }
+      case "stop": {
+        stopRoam(result.reason, stopMessageFor(result));
+        return;
+      }
+      default:
+        break;
+    }
+    if (screen === "roam") renderRoam(save);
+    else updateRoamBadges();
+  }
+
+  function scheduleRestart() {
+    if (roamBot.restarting) return;
+    const session = roamBot.session;
+    roamBot.restarting = true;
+    roamBot.restartTimer = setTimeout(async () => {
+      roamBot.restartTimer = null;
+      const alive = () => roamBot.running && roamBot.session === session;
+      try {
+        if (!alive()) return;
+        const save = readSave();
+        const st = roam.state(save, roamTargetId, Date.now());
+        if (!alive()) return;
+        if (!save || st.kind === "no-save") {
+          stopRoam("no-save", "没有找到存档");
+          return;
+        }
+        if (st.kind === "caught") {
+          stopRoam("caught", `已捕获${st.row.name}！`);
+          return;
+        }
+        if (st.kind === "battle") {
+          roamBot.phase = "battle";
+          return;
+        }
+        if (st.kind !== "here") {
+          stopRoam(st.kind, stopMessageFor({ reason: st.kind, row: st.row, snap: st.snap }));
+          return;
+        }
+        const ok = await restartChapter(st.snap.chapter, session);
+        if (!alive()) return;
+        if (!ok) {
+          stopRoam("restart-failed", "没找到“重新开始”按钮，已停止");
+          return;
+        }
+        roamLog("已重开本章");
+        roamBot.phase = "waiting";
+        if (screen === "roam") renderRoam(readSave());
+        else updateRoamBadges();
+      } catch (error) {
+        if (!alive()) return;
+        stopRoam("restart-error", "重开时出错，已停止");
+      } finally {
+        if (roamBot.session === session) roamBot.restarting = false;
+      }
+    }, ROAM_RESTART_DELAY);
+  }
+
+  async function navigateChapter(chapter, session) {
+    const alive = () => roamBot.running && roamBot.session === session;
+    if (!alive() || document.visibilityState === "hidden") return false;
+    const region = roam.chapterInfo(chapter).region;
+    if (!region) {
+      roamLog("目标章节没有地区信息", "error");
+      return false;
+    }
+    if (!document.querySelector("#screen-adventure.active")) {
+      const tab = document.querySelector('#tabs [data-screen="adventure"]');
+      if (tab) {
+        tab.click();
+        await delay(400);
+      }
+    }
+    if (!alive()) return false;
+    const chapterBtn = document.querySelector("#chapter-btn");
+    if (!chapterBtn) {
+      roamLog("找不到章节按钮", "error");
+      return false;
+    }
+    chapterBtn.click();
+    const map = await waitFor(() => {
+      const el = document.querySelector("#screen-map");
+      return el && el.classList.contains("active") ? el : null;
+    }, 2000);
+    if (!alive()) return false;
+    if (!map) {
+      roamLog("进度地图没有打开", "error");
+      return false;
+    }
+
+    let row = document.querySelector(`.mp-row[data-ch="${chapter}"]`);
+    if (!row) {
+      const regionTab = document.querySelector(`.rg.open[data-rg="${region}"]`);
+      if (!regionTab) {
+        roamLog(`找不到地区标签 ${region}`, "error");
+        return false;
+      }
+      regionTab.click();
+      row = await waitFor(
+        () => document.querySelector(`.mp-row[data-ch="${chapter}"]`),
+        2000,
+      );
+    }
+    if (!alive()) return false;
+    if (!row) {
+      roamLog(`找不到章节行 ${chapter}`, "error");
+      return false;
+    }
+    row.click();
+    const go = await waitFor(() => {
+      const el = document.querySelector(`.mp-go[data-go="${chapter}"]`);
+      return el && !el.disabled ? el : null;
+    }, 2000);
+    if (!alive()) return false;
+    if (!go) {
+      roamLog("找不到“前往章节”按钮", "error");
+      return false;
+    }
+    go.click();
+    const switched = await waitFor(() => {
+      const save = readSave();
+      return save && save.adv && save.adv.chapter === chapter ? save : null;
+    }, 2500);
+    if (!alive()) return false;
+    if (!switched) {
+      roamLog(`前往后章节未切换（${readSave()?.adv?.chapter ?? "?"}）`, "error");
+      return false;
+    }
+    return true;
+  }
+
+  async function restartChapter(chapter, session) {
+    const alive = () => roamBot.running && roamBot.session === session;
+    if (!alive() || document.visibilityState === "hidden") return false;
+    if (!document.querySelector("#screen-adventure.active")) {
+      const tab = document.querySelector('#tabs [data-screen="adventure"]');
+      if (tab) {
+        tab.click();
+        await delay(400);
+      }
+    }
+    if (!alive()) return false;
+    const chapterBtn = document.querySelector("#chapter-btn");
+    if (!chapterBtn) {
+      roamLog("找不到章节按钮", "error");
+      return false;
+    }
+    chapterBtn.click();
+    const map = await waitFor(() => {
+      const el = document.querySelector("#screen-map");
+      return el && el.classList.contains("active") ? el : null;
+    }, 2000);
+    if (!alive()) return false;
+    if (!map) {
+      roamLog("进度地图没有打开", "error");
+      return false;
+    }
+    const row = await waitFor(
+      () => document.querySelector(`.mp-row[data-ch="${chapter}"]`),
+      2000,
+    );
+    if (!alive()) return false;
+    if (!row) {
+      roamLog(`找不到章节行 ${chapter}`, "error");
+      return false;
+    }
+    row.click();
+    const restart = await waitFor(() => {
+      const el = document.querySelector(`.mp-restart[data-restart="${chapter}"]`);
+      return el && !el.disabled ? el : null;
+    }, 2000);
+    if (!alive()) return false;
+    if (!restart) {
+      roamLog("找不到“重新开始”按钮", "error");
+      return false;
+    }
+    restart.click();
+    await delay(800);
+    return alive();
+  }
+
   function render(save = readSave()) {
     if (screen === "eggs") renderEggs(save);
-    else if (screen) renderDex(save);
+    else if (screen === "dex") renderDex(save);
+    else if (screen === "roam") renderRoam(save);
   }
 
   function showScreen(next) {
@@ -378,18 +999,30 @@
     }
 
     panel.dataset.screen = screen;
-    const title = screen === "eggs" ? "蛋镜" : (screen === "dex" ? "图鉴补全" : "助手");
+    const title = screen === "eggs"
+      ? "蛋镜"
+      : screen === "dex"
+        ? "图鉴补全"
+        : screen === "roam"
+          ? "游走挂机"
+          : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
     shadow.querySelector(".egg-view").hidden = screen !== "eggs";
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
+    shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
-    const focus = screen === "menu" ? shadow.querySelector('[data-act="show-eggs"]') : back;
+    const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
+    const focus = screen === "menu"
+      ? shadow.querySelector('[data-act="show-eggs"]')
+      : screen === "roam"
+        ? (roamStart || back)
+        : back;
     focus.focus({ preventScroll: true });
   }
 
@@ -415,6 +1048,9 @@
           <button class="assistant-choice" data-act="show-dex" type="button">
             <span>图鉴补全</span><span class="dex-badge" hidden></span>
           </button>
+          <button class="assistant-choice" data-act="show-roam" type="button">
+            <span>游走挂机</span><span class="roam-badge" hidden></span>
+          </button>
         </div>
         <div class="egg-view" hidden>
           <div class="action"></div>
@@ -433,12 +1069,19 @@
           </div>
           <div class="dex-results"></div>
         </div>
+        <div class="roam-view" hidden></div>
       </section>
+      <div class="roam-toast" id="roam-toast" hidden></div>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
     shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
+    shadow.addEventListener("change", (event) => {
+      const select = event.target instanceof Element ? event.target.closest(".roam-target") : null;
+      if (!select || roamBot.running) return;
+      setRoamTarget(Number(select.value));
+    });
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
@@ -449,11 +1092,19 @@
           case "back": showScreen("menu"); break;
           case "show-eggs": showScreen("eggs"); break;
           case "show-dex": showScreen("dex"); break;
+          case "show-roam": showScreen("roam"); break;
+          case "roam-start": startRoam(); break;
+          case "roam-stop": stopRoam("manual", "已停止"); break;
           case "refresh":
             unpinAndHide();
             render();
             break;
         }
+        return;
+      }
+      const roamRow = target.closest("[data-roam-target]");
+      if (roamRow) {
+        setRoamTarget(Number(roamRow.dataset.roamTarget));
         return;
       }
       const anchor = resolveAnchor(target);
@@ -534,8 +1185,13 @@
       if (!changed) return;
       const save = parseSave(text);
       if (engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
-    } else if (changed || new Date().getHours() !== lastDexHour) {
-      renderDex(changed ? parseSave(text) : lastSave);
+    } else if (screen === "dex") {
+      if (changed || new Date().getHours() !== lastDexHour) {
+        renderDex(changed ? parseSave(text) : lastSave);
+      }
+    } else if (screen === "roam") {
+      if (changed) renderRoam(parseSave(text));
+      else updateRoamLive();
     }
   }
 
@@ -545,6 +1201,10 @@
     mount();
   }
   document.addEventListener("visibilitychange", () => {
+    if (roamBot.running && document.visibilityState === "hidden") {
+      roamBot.phase = "hidden";
+      if (screen === "roam") renderRoam(lastSave);
+    }
     // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
     if (screen && document.visibilityState === "visible") render();
   });
