@@ -1,0 +1,74 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.PokecatchEggView = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  const PENDING_MAX = 4;
+
+  function classify(row) {
+    const eff = row.effective || row.natural;
+    const parentShiny = !!(eff && eff.parent && eff.parent.mon && eff.parent.mon.shiny);
+    const appliedByPending = !!row.appliedByPending;
+    const naturalShiny = !!(row.natural && row.natural.shiny);
+    const berryShiny = !!(row.berry && row.berry.shiny);
+    const needsFeed = berryShiny && !naturalShiny && !appliedByPending;
+    // 颜色表示亲本类型：自然闪或喂果才闪都要上色（Spec §6.1），普通蛋无色。
+    const anyShiny = !!(eff && eff.shiny) || naturalShiny || berryShiny;
+    const color = anyShiny ? (parentShiny ? "gold" : "red") : null;
+    return { color, needsFeed, appliedByPending };
+  }
+
+  function firstHatchOf(eggs) {
+    let min = null;
+    for (const egg of eggs || []) {
+      const hatchAt = egg && egg.hatchAt;
+      if (hatchAt == null) continue;
+      if (min == null || hatchAt < min) min = hatchAt;
+    }
+    return min;
+  }
+
+  function planAt(plan) {
+    return plan.windowEnd != null ? plan.windowEnd : plan.layAt;
+  }
+
+  function actionState(analysis, now) {
+    if (!analysis || analysis.error) return { kind: "no-save" };
+    if (!analysis.parents || !analysis.parents.length || analysis.ditto === false) {
+      return { kind: "no-parents" };
+    }
+    if (analysis.paused) {
+      return { kind: "paused", firstHatchAt: firstHatchOf(analysis.currentEggs) };
+    }
+    const plan = analysis.berryPlan && analysis.berryPlan[0];
+    const stock = Math.max(0, +analysis.berryCount || 0);
+    if (plan && stock > 0) {
+      return {
+        kind: "feed",
+        k: plan.k,
+        at: planAt(plan),
+        windowStart: plan.windowStart,
+        windowEnd: plan.windowEnd,
+        stock,
+      };
+    }
+    const pendingBx = Math.max(0, +analysis.pendingBx || 0);
+    if (pendingBx > 0) {
+      const row = analysis.timeline && analysis.timeline[0];
+      return {
+        kind: "pending",
+        n: pendingBx,
+        max: PENDING_MAX,
+        at: row ? row.layAt : null,
+        shiny: !!(row && row.effective && row.effective.shiny),
+      };
+    }
+    if (plan) return { kind: "no-berries", at: planAt(plan) };
+    return {
+      kind: "no-opportunity",
+      scanCount: analysis.timeline ? analysis.timeline.length : 0,
+      stock,
+    };
+  }
+
+  return { classify, actionState };
+});
