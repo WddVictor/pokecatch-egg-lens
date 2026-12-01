@@ -1,0 +1,93 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
+const { create } = require("../dex-planner.js");
+
+const scope = { self: {} };
+runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
+const planner = create(scope.self.PokecatchEggData);
+
+function localSave(overrides = {}) {
+  return {
+    mons: [
+      { uid: "seed", id: 1, level: 16 },
+      { uid: "mouse", id: 25, level: 20 },
+      { uid: "eevee", id: 133, level: 20 },
+      { uid: "puppy", id: 58, level: 20 },
+      { uid: "lizard", id: 4, level: 14 },
+    ],
+    dex: {},
+    items: { "thunder-stone": 1 },
+    ...overrides,
+  };
+}
+
+test("只把能同时完成的进化计入顶部，并列出缺道具和缺等级", () => {
+  const save = localSave();
+  const before = JSON.stringify(save);
+  const result = planner.analyze(save);
+  assert.equal(result.region, "关都");
+  assert.equal(result.readyCount, 2);
+  assert.deepEqual(result.ready.map(({ targetId }) => targetId).sort((a, b) => a - b), [2, 26, 135]);
+  assert.match(result.ready.find(({ alternative }) => alternative).alternative, /共用.*雷之石/);
+  assert.match(result.blocked.find(({ targetId }) => targetId === 59).detail, /缺 1 颗火之石/);
+  assert.match(result.blocked.find(({ targetId }) => targetId === 5).detail, /还差 2 级/);
+  assert.equal(JSON.stringify(save), before);
+});
+
+test("同一只伊布的进化分支最多补一格，登记过的目标从清单移除", () => {
+  const save = localSave({
+    mons: [{ uid: "eevee", id: 133, level: 20 }],
+    items: { "thunder-stone": 1, "water-stone": 1, "fire-stone": 1 },
+    dex: { 134: { caught: 1 } },
+  });
+  const result = planner.analyze(save);
+  assert.equal(result.readyCount, 1);
+  assert.deepEqual(result.ready.map(({ targetId }) => targetId), [135, 136]);
+  assert.match(result.ready[1].alternative, /同一只伊布/);
+});
+
+test("选择能补最多格的道具分配组合", () => {
+  const save = localSave({
+    mons: [{ uid: "eevee", id: 133, level: 20 }, { uid: "mouse", id: 25, level: 20 }],
+    items: { "thunder-stone": 1, "fire-stone": 1 },
+  });
+  const result = planner.analyze(save);
+  assert.equal(result.readyCount, 2);
+  assert.deepEqual(result.ready.filter(({ alternative }) => !alternative).map(({ targetId }) => targetId), [26, 136]);
+});
+
+test("等级上限、另一地区的道具和时段不会被算成现在能补", () => {
+  const save = localSave({
+    mons: [{ uid: "wartortle", id: 8, level: 20, reg: "kanto" }, { uid: "puppy", id: 58, level: 20, reg: "kanto" }],
+    items: {},
+    adv: { chapter: 0, unlocked: 0 },
+    link: { side: "from", from: "kanto", to: "johto", stash: { items: { "fire-stone": 1 } } },
+  });
+  const result = planner.analyze(save);
+  assert.equal(result.readyCount, 0);
+  assert.match(result.blocked.find(({ targetId }) => targetId === 9).detail, /等级上限 Lv\.20/);
+  assert.match(result.blocked.find(({ targetId }) => targetId === 59).detail, /火之石在另一地区/);
+
+  const johto = localSave({
+    mons: [{ uid: "eevee", id: 133, level: 18, reg: "johto" }],
+    items: { "soothe-bell": 1 },
+    adv: { chapter: 14, unlocked: 14 },
+  });
+  const night = planner.analyze(johto, new Date(2026, 11, 1, 23).getTime());
+  assert.deepEqual(night.ready.map(({ targetId }) => targetId), [197]);
+  assert.match(night.blocked.find(({ targetId }) => targetId === 196).detail, /白天/);
+});
+
+test("从压缩存档读取持有个体并按登记过的图鉴去重", () => {
+  const save = {
+    fmt: 2,
+    mz: { m: [["seed", 1, 16, 0, 0], ["mouse", 25, 20, 0, 0]], r: ["kanto"], dx: 1 },
+    dex: { 2: [1] },
+    items: { "thunder-stone": 1 },
+  };
+  const result = planner.analyze(save);
+  assert.equal(result.readyCount, 1);
+  assert.deepEqual(result.ready.map(({ targetId }) => targetId), [26]);
+});

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
   "version": "0.2.0",
-  "description": "只读本地存档，在一个蛋盘中查看 PokeCatch 培育屋的已有蛋、未来蛋、自然闪光预测与靛莓果喂果窗口。",
+  "description": "只读 PokeCatch 本地存档，提供培育屋的蛋镜预测和图鉴补全清单。",
   "content_scripts": [
     {
       "matches": [
@@ -11,6 +11,9 @@
       "js": [
         "data.js",
         "engine.js",
+        "dex-planner.js",
+        "dex-source-data.js",
+        "dex-acquisition.js",
         "view-model.js",
         "components.js",
         "styles.js",

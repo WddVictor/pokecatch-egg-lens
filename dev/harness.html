@@ -40,7 +40,15 @@
         bx: 0,
       },
       travel: { to: [] },
-      items: { "belue-berry": 3 },
+      items: { "belue-berry": 3, "thunder-stone": 1 },
+      dex: {},
+      mons: [
+        { uid: "seed", id: 1, level: 16 },
+        { uid: "mouse", id: 25, level: 20 },
+        { uid: "eevee", id: 133, level: 20 },
+        { uid: "puppy", id: 58, level: 20 },
+        { uid: "lizard", id: 4, level: 14 },
+      ],
     };
 
     switch (testCase) {
@@ -75,6 +83,9 @@
 </script>
 <script src="../data.js"></script>
 <script src="../engine.js"></script>
+<script src="../dex-planner.js"></script>
+<script src="../dex-source-data.js"></script>
+<script src="../dex-acquisition.js"></script>
 <script src="../view-model.js"></script>
 <script src="../components.js"></script>
 <script src="../styles.js"></script>

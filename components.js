@@ -214,12 +214,75 @@
         + `</div>`;
     }
 
+    function dexChecklist(summary, missing = []) {
+      if (!summary) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
+      const { region, readyCount, itemCount, levelCount, ready, blocked } = summary;
+      const row = (entry) => `<li class="dex-row">`
+        + `<div class="dex-target"><strong>${esc(entry.targetName)}</strong>`
+        + `${entry.alternative ? `<span class="dex-alternative">备选</span>` : ""}</div>`
+        + `<div class="dex-source">${esc(entry.sourceName)} Lv.${esc(entry.sourceLevel)}${entry.shiny ? " · 闪光" : ""}</div>`
+        + `<div class="dex-detail">${esc(entry.detail)}${entry.alternative ? ` · ${esc(entry.alternative)}` : ""}</div>`
+        + `</li>`;
+      const section = (label, rows) => rows.length
+        ? `<section class="dex-group"><h3>${label}</h3><ul>${rows.map(row).join("")}</ul></section>`
+        : "";
+      const lists = section("现在能补", ready) + section("还差条件", blocked);
+      return `<div class="dex-summary">`
+        + `<div class="dex-region">${esc(region)}图鉴</div>`
+        + `<div class="dex-count">现在最多补 <strong>${esc(readyCount)}</strong> 格</div>`
+        + `<div class="dex-gaps">一步进化 · 差道具 ${esc(itemCount)} 格 · 差等级 ${esc(levelCount)} 格</div>`
+        + `</div>`
+        + (lists || `<p class="dex-empty">当前持有的宝可梦暂无可补全的进化目标</p>`)
+        + dexSources(missing, ready, blocked);
+    }
+
+    function dexSources(missing, ready, blocked) {
+      const evolution = new Map([...ready, ...blocked].map((row) => [row.targetId, row]));
+      const readyTargets = new Set(ready.map((row) => row.targetId));
+      const labels = { ready: "现在可去", conditional: "需确认", blocked: "待满足条件", used: "已用机会" };
+      const sections = missing.map(({ id, name, sources }) => {
+        const number = String(id).padStart(3, "0");
+        const from = evolution.get(id);
+        const ways = from ? [{
+          type: "进化", place: from.sourceName,
+          status: readyTargets.has(id) ? "ready" : "blocked",
+          detail: from.detail + (from.alternative ? ` · 备选 · ${from.alternative}` : ""),
+        }, ...sources] : sources;
+        const preferred = ways.find(({ status }) => status === "ready") ?? ways[0];
+        const hint = preferred ? `${label(preferred)} · ${preferred.place}` : "暂无本地来源";
+        const rows = ways.map((source) => {
+          const location = [source.region, source.chapter, source.place].filter(Boolean).join(" · ");
+          return `<li class="dex-way"><div><strong>${esc(source.type)}</strong>`
+            + `<span class="dex-way-status" data-status="${esc(source.status)}">${esc(label(source))}</span></div>`
+            + `<div>${esc(location)}</div>`
+            + (source.detail ? `<div class="dex-detail">${esc(source.detail)}</div>` : "")
+            + `</li>`;
+        });
+        return `<details class="dex-species" data-id="${esc(id)}" data-search="${esc(`${number} ${id} ${name}`)}">`
+          + `<summary><span class="dex-species-name"><small>#${esc(number)}</small> ${esc(name)}</span><span class="dex-hint">${esc(hint)}</span></summary>`
+          + (rows.length ? `<ul>${rows.join("")}</ul>` : `<p class="dex-empty">本地资料暂无这只的获取方式</p>`)
+          + `</details>`;
+      });
+      return `<section class="dex-group dex-directory"><h3>缺失图鉴 · ${missing.length} 格</h3>`
+        + (sections.length ? sections.join("") : `<p class="dex-empty">这个地区的图鉴已补齐</p>`)
+        + `<p class="dex-no-matches dex-empty" hidden>没有符合搜索的缺失宝可梦</p></section>`;
+
+      function label(source) {
+        if (source.status !== "ready") return labels[source.status];
+        if (source.type === "进化") return "可进化";
+        if (source.kind === "gift" || source.kind === "egg") return "可前往领取";
+        if (source.kind === "fossil") return "可前往复活";
+        return "可前往捕捉";
+      }
+    }
+
     return {
       actionBar,
       eggCell,
       tooltip,
       laidStrip,
       legend,
+      dexChecklist,
       assetUrl,
     };
   }

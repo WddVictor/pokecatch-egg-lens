@@ -3,6 +3,9 @@
   window.__pokecatchEggLens = true;
 
   const engine = self.PokecatchEggEngine.create(self.PokecatchEggData);
+  const dex = self.PokecatchDexPlanner.create(self.PokecatchEggData);
+  const acquisition = self.PokecatchDexAcquisition.create(self.PokecatchEggData.pokemon);
+  const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
@@ -12,11 +15,14 @@
 
   let host = null;
   let shadow = null;
-  let panelOpen = false;
+  let screen = null;
   let lastSaveText = "";
+  let lastSave = null;
   let lastSaveKey = "";
+  let lastDexHour = null;
+  let lastDexHtml = "";
   let renderRows = new Map();
-  let renderEggs = [];
+  let incubatingEggs = [];
   let activeKey = null;
   let pinnedKey = null;
 
@@ -42,16 +48,17 @@
 
   function parseSave(text) {
     lastSaveText = text;
-    if (!text) return null;
     try {
-      return engine.readSave(text);
+      lastSave = text ? engine.readSave(text) : null;
     } catch (error) {
-      return null;
+      lastSave = null;
     }
+    return lastSave;
   }
 
   function readSave() {
-    return parseSave(readSaveText());
+    const text = readSaveText();
+    return text === lastSaveText ? lastSave : parseSave(text);
   }
 
   // components 的行构建器期望扁平字段；timeline 行本身把数据挂在 natural 下。
@@ -162,7 +169,7 @@
     }
     if (key.startsWith("laid:")) {
       const index = Number(key.slice(5));
-      const egg = renderEggs[index];
+      const egg = incubatingEggs[index];
       return egg ? laidTooltip(egg, index) : "";
     }
     return "";
@@ -277,10 +284,8 @@
     stock.textContent = `靛莓果 ${analysis.berryCount}${pending}`;
   }
 
-  function render(saveArg) {
-    if (!shadow || !panelOpen) return;
+  function renderEggs(save) {
     const now = Date.now();
-    const save = saveArg === undefined ? readSave() : saveArg;
     lastSaveKey = engine.saveSignature(save);
     let analysis = null;
     if (save) {
@@ -292,7 +297,7 @@
     }
     const rows = analysis ? timelineRows(analysis) : [];
     renderRows = new Map(rows.map((row) => [String(row.k), row]));
-    renderEggs = analysis && Array.isArray(analysis.currentEggs) ? analysis.currentEggs : [];
+    incubatingEggs = analysis && Array.isArray(analysis.currentEggs) ? analysis.currentEggs : [];
     const actionEl = shadow.querySelector(".action");
     const laidEl = shadow.querySelector(".laid-slot");
     const viewEl = shadow.querySelector(".view");
@@ -312,18 +317,80 @@
     refreshTipAfterRender();
   }
 
-  function togglePanel(force) {
-    panelOpen = force == null ? !panelOpen : force;
-    if (!shadow) return;
+  function renderDex(save) {
+    const now = new Date();
+    lastDexHour = now.getHours();
+    let summary = null;
+    const region = shadow.querySelector(".dex-filter-region");
+    try {
+      summary = dex.analyze(save, now.getTime(), screen === "dex" ? region.value : undefined);
+    } catch (error) {
+      // 保留入口，让存档恢复或升级格式后可以重新计算。
+    }
+    const badge = shadow.querySelector(".dex-badge");
+    badge.hidden = !summary;
+    if (summary) badge.textContent = `可补 ${summary.readyCount} 格`;
+
+    if (screen !== "dex") return;
+    const filters = shadow.querySelector(".dex-filters");
+    filters.hidden = !summary;
+    const html = components.dexChecklist(summary, summary ? acquisition.missing(save, summary.regionKey, now.getTime()) : []);
+    if (html === lastDexHtml) return;
+    const list = shadow.querySelector(".dex-view");
+    const scrollTop = list.scrollTop;
+    const results = list.querySelector(".dex-results");
+    const opened = new Set([...results.querySelectorAll(".dex-species[open]")].map(({ dataset }) => dataset.id));
+    results.innerHTML = html;
+    for (const detail of results.querySelectorAll(".dex-species")) detail.open = opened.has(detail.dataset.id);
+    filterDex();
+    list.scrollTop = scrollTop;
+    lastDexHtml = html;
+  }
+
+  function filterDex() {
+    const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
+    const rows = shadow.querySelectorAll(".dex-species");
+    let matches = 0;
+    for (const row of rows) {
+      row.hidden = !row.dataset.search.includes(query);
+      if (!row.hidden) matches++;
+    }
+    const empty = shadow.querySelector(".dex-no-matches");
+    if (empty) empty.hidden = !query || !rows.length || matches > 0;
+  }
+
+  function render(save = readSave()) {
+    if (screen === "eggs") renderEggs(save);
+    else if (screen) renderDex(save);
+  }
+
+  function showScreen(next) {
+    unpinAndHide();
+    screen = next;
     const panel = shadow.querySelector(".panel");
     const launch = shadow.querySelector(".launch");
-    if (panel) panel.classList.toggle("open", panelOpen);
-    if (launch) {
-      launch.classList.toggle("open", panelOpen);
-      launch.setAttribute("aria-expanded", String(panelOpen));
+    panel.classList.toggle("open", !!screen);
+    launch.classList.toggle("open", !!screen);
+    launch.setAttribute("aria-expanded", String(!!screen));
+    if (!screen) {
+      launch.focus({ preventScroll: true });
+      return;
     }
-    if (panelOpen) render();
-    else unpinAndHide();
+
+    panel.dataset.screen = screen;
+    const title = screen === "eggs" ? "蛋镜" : (screen === "dex" ? "图鉴补全" : "助手");
+    shadow.querySelector(".brand").textContent = title;
+    panel.setAttribute("aria-label", title);
+    shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
+    shadow.querySelector(".egg-view").hidden = screen !== "eggs";
+    shadow.querySelector(".dex-view").hidden = screen !== "dex";
+    shadow.querySelector(".stock").hidden = screen !== "eggs";
+    const back = shadow.querySelector('[data-act="back"]');
+    back.hidden = screen === "menu";
+    shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
+    render();
+    const focus = screen === "menu" ? shadow.querySelector('[data-act="show-eggs"]') : back;
+    focus.focus({ preventScroll: true });
   }
 
   function mount() {
@@ -333,31 +400,61 @@
     document.documentElement.appendChild(host);
     shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `<style>${STYLES}</style>
-      <button class="launch" type="button" aria-expanded="false">🥚 蛋镜</button>
-      <section class="panel" aria-label="PokeCatch 蛋镜">
+      <button class="launch" type="button" aria-expanded="false" aria-controls="assistant-panel">助手</button>
+      <section class="panel" id="assistant-panel" aria-label="助手">
         <div class="bar">
-          <span class="brand">蛋镜</span>
+          <button class="ghost" data-act="back" type="button" title="返回" aria-label="返回" hidden>‹</button>
+          <span class="brand">助手</span>
           <span class="push"></span>
-          <span class="stock"></span>
-          <button class="ghost" data-act="refresh" type="button" title="刷新">↻</button>
-          <button class="ghost" data-act="close" type="button" title="关闭">✕</button>
+          <span class="stock" hidden></span>
+          <button class="ghost" data-act="refresh" type="button" title="刷新" aria-label="刷新" hidden>↻</button>
+          <button class="ghost" data-act="close" type="button" title="关闭" aria-label="关闭">✕</button>
         </div>
-        <div class="action"></div>
-        <div class="laid-slot"></div>
-        <div class="view"></div>
-        <div class="legend-slot"></div>
-        <div class="foot-slot"></div>
+        <div class="assistant-menu">
+          <button class="assistant-choice" data-act="show-eggs" type="button">蛋镜</button>
+          <button class="assistant-choice" data-act="show-dex" type="button">
+            <span>图鉴补全</span><span class="dex-badge" hidden></span>
+          </button>
+        </div>
+        <div class="egg-view" hidden>
+          <div class="action"></div>
+          <div class="laid-slot"></div>
+          <div class="view"></div>
+          <div class="legend-slot"></div>
+          <div class="foot-slot"></div>
+        </div>
+        <div class="dex-view" hidden>
+          <div class="dex-filters" hidden>
+            <select class="dex-filter-region" aria-label="图鉴地区">
+              <option value="">当前地区</option>
+              ${Object.entries(dexRegions).map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
+            </select>
+            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索缺失宝可梦 / 编号">
+          </div>
+          <div class="dex-results"></div>
+        </div>
       </section>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
-    shadow.querySelector(".launch").addEventListener("click", () => togglePanel(true));
+    shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
+    shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
+    shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
       const action = target.closest("[data-act]");
       if (action) {
-        if (action.dataset.act === "close") togglePanel(false);
-        else render();
+        switch (action.dataset.act) {
+          case "close": showScreen(null); break;
+          case "back": showScreen("menu"); break;
+          case "show-eggs": showScreen("eggs"); break;
+          case "show-dex": showScreen("dex"); break;
+          case "refresh":
+            unpinAndHide();
+            render();
+            break;
+        }
+        return;
       }
       const anchor = resolveAnchor(target);
       if (!anchor) {
@@ -430,12 +527,16 @@
   }
 
   function tick() {
-    if (!shadow || !panelOpen || document.visibilityState === "hidden") return;
+    if (!screen || document.visibilityState === "hidden") return;
     const text = readSaveText();
-    if (text === lastSaveText) return;
-    const save = parseSave(text);
-    if (engine.saveSignature(save) === lastSaveKey) return;
-    render(save);
+    const changed = text !== lastSaveText;
+    if (screen === "eggs") {
+      if (!changed) return;
+      const save = parseSave(text);
+      if (engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
+    } else if (changed || new Date().getHours() !== lastDexHour) {
+      renderDex(changed ? parseSave(text) : lastSave);
+    }
   }
 
   if (document.readyState === "loading") {
@@ -445,7 +546,7 @@
   }
   document.addEventListener("visibilitychange", () => {
     // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
-    if (document.visibilityState === "visible") render();
+    if (screen && document.visibilityState === "visible") render();
   });
   setInterval(tick, POLL_MS);
 })();

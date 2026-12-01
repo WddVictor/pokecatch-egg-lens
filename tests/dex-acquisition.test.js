@@ -1,0 +1,72 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
+const { create } = require("../dex-acquisition.js");
+
+const scope = { self: {} };
+runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
+const acquisition = create(scope.self.PokecatchEggData.pokemon);
+const DAY = new Date(2026, 11, 1, 12).getTime();
+const NIGHT = new Date(2026, 11, 1, 23).getTime();
+const dex = (save, region = "kanto", now = DAY) => acquisition.missing(save, region, now);
+const entry = (rows, id) => rows.find((row) => row.id === id);
+const at = (rows, id, where, kind) => entry(rows, id).sources.find((source) =>
+  source.place === where && (!kind || source.kind === kind));
+
+test("当前缺失图鉴显示已开放路线、锁定章节与未知来源", () => {
+  const save = { dex: { 19: { caught: 1 } }, adv: { chapter: 0, unlocked: 0 } };
+  const rows = dex(save);
+  assert.equal(rows.length, 150);
+  assert.equal(entry(rows, 19), undefined);
+  assert.equal(at(rows, 16, "1号道路").status, "ready");
+  const eevee = at(rows, 133, "玉虹公寓");
+  assert.equal(eevee.type, "剧情赠送");
+  assert.equal(eevee.status, "blocked");
+  assert.match(eevee.detail, /彩虹徽章/);
+  assert.deepEqual(entry(rows, 151).sources, []);
+});
+
+test("初始伙伴三选一，已有选择时显示不能重复领取", () => {
+  const save = { dex: {}, adv: { chapter: 0, unlocked: 0, gifts: {} } };
+  assert.match(at(dex(save), 4, "大木博士的研究所", "gift").detail, /3 选 1/);
+  save.adv.gifts.starter = 1;
+  const gift = entry(dex(save), 4).sources.find(({ kind, index }) => kind === "gift" && index === 0);
+  assert.equal(gift.status, "used");
+  assert.match(gift.detail, /已选妙蛙种子/);
+});
+
+test("夜间限定和天气限定按实际条件标记", () => {
+  const save = { dex: {}, adv: { chapter: 1, unlocked: 1 } };
+  const day = at(dex(save), 4, "3号道路");
+  assert.equal(day.status, "blocked");
+  assert.match(day.detail, /夜晚/);
+  assert.equal(at(dex(save, "kanto", NIGHT), 4, "3号道路").status, "ready");
+  const weather = at(dex(save), 7, "1号道路");
+  assert.equal(weather.status, "conditional");
+  assert.match(weather.detail, /雨天/);
+});
+
+test("剧情礼物读取徽章、奖励前置和已领取状态", () => {
+  const save = { dex: {}, travel: { to: ["hoenn"] }, adv: { chapter: 39, unlocked: 39, badges: [], gifts: {} } };
+  const gift = (save) => entry(dex(save, "hoenn"), 374).sources.find(({ type }) => type === "剧情赠送");
+  assert.equal(gift(save).status, "blocked");
+  assert.match(gift(save).detail, /丰缘/);
+  save.adv.badges.push("Maître Hoenn");
+  assert.equal(gift(save).status, "ready");
+  save.adv.gifts.beldum = true;
+  assert.equal(gift(save).status, "used");
+
+  const cubone = at(dex({ dex: {}, adv: { chapter: 4, unlocked: 5, gifts: {} } }), 104, "宝可梦塔", "gift");
+  assert.equal(cubone.status, "blocked");
+  assert.match(cubone.detail, /西尔佛/);
+});
+
+test("未开放地区和依初始伙伴决定的赠品显示各自的条件", () => {
+  const gift = (save) => entry(dex(save, "unova"), 515).sources.find(({ type }) => type === "剧情赠送");
+  assert.match(gift({ dex: {}, adv: { chapter: 0, unlocked: 0 } }).detail, /解锁合众/);
+  const save = { dex: {}, travel: { to: ["unova"] }, adv: { chapter: 66, unlocked: 66, gifts: { "starter-unova": 498 } } };
+  assert.equal(gift(save).status, "used");
+  save.adv.gifts["starter-unova"] = 495;
+  assert.equal(gift(save).status, "ready");
+});
