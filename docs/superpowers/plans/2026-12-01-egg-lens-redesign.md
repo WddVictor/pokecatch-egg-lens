@@ -351,8 +351,10 @@ function classify(row) {
   const eff = row.effective || row.natural;
   const parentShiny = !!(eff && eff.parent && eff.parent.mon && eff.parent.mon.shiny);
   const appliedByPending = !!row.appliedByPending;
-  const needsFeed = !!row.berry && row.berry.shiny && !row.natural.shiny && !appliedByPending;
-  const color = eff && eff.shiny ? (parentShiny ? "gold" : "red") : null;
+  const naturalShiny = !!(row.natural && row.natural.shiny);
+  const berryShiny = !!(row.berry && row.berry.shiny);
+  const needsFeed = berryShiny && !naturalShiny && !appliedByPending;
+  const color = (naturalShiny || berryShiny) ? (parentShiny ? "gold" : "red") : null;
   return { color, needsFeed, appliedByPending };
 }
 ```
