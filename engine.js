@@ -106,7 +106,8 @@
     function isEligible(mon) {
       if (!mon || mon.id === DITTO) return false;
       if (mon.noEgg || NO_EGG.includes(mon.id)) return false;
-      return !isLegendary(baseEvolution(mon.id));
+      // 与游戏规则保持一致：LAYS 放行的幻兽（玛纳霏）也能产蛋。
+      return canBreed(mon.id);
     }
 
     function canBreed(id) {
@@ -405,6 +406,8 @@
         naturalRate: base.naturalRate,
         berryRate: base.berryRate,
         nextK,
+        paused,
+        nextLayAt,
         firstNatural,
         firstBerry,
         shinyVariant: {

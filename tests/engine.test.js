@@ -10,6 +10,13 @@ test("canBreed：玛纳霏按 LAYS 放行，百变怪与 NO_EGG 不可产", () =
   assert.equal(eng.canBreed(137), false);
 });
 
+test("parentsOf：玛纳霏与百变怪可配对，产物为霏欧纳", () => {
+  const a = eng.analyze(makeSave({ mons: [{ mon: { id: 490 } }, { mon: { id: 132 } }] }), NOW);
+  assert.equal(a.parents.length, 1);
+  assert.equal(a.parents[0].mon.id, 490);
+  assert.equal(a.parents[0].eggId, 489);
+});
+
 test("待用果覆盖的蛋用喂果结果，且不再进入喂果方案", () => {
   const a = eng.analyze(makeSave({ laid: 36, bx: 1 }), NOW, { lookahead: 5, scan: 300 });
   assert.equal(a.timeline[0].k, 36);
@@ -86,8 +93,16 @@ test("planFor：蛋槽满时暂停，不预测首闪", () => {
   const eggs = [1, 2, 3, 4].map((n) => ({ id: 133, k: n, hatchAt: NOW + 1000 * n }));
   const p = eng.planFor(makeSave({ eggs }), 133, NOW, { scan: 3000 });
   assert.equal(p.ok, true);
+  assert.equal(p.paused, true);
+  assert.equal(p.nextLayAt, null);
   assert.equal(p.firstNatural, null);
   assert.equal(p.firstBerry, null);
+});
+
+test("planFor：未暂停时返回 paused=false 与下一颗产出时间", () => {
+  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
+  assert.equal(p.paused, false);
+  assert.equal(p.nextLayAt, NOW + EGG_GOAL);
 });
 
 test("planFor：待用果覆盖的蛋按喂果结果算首闪", () => {

@@ -162,7 +162,7 @@
         ? ""
         : `<img class="mini" src="${esc(assetUrl(parent.shiny ? "shiny" : "mon", parent.id))}" alt="">`;
 
-      const feedNeeded = !!(row.berry && row.berry.shiny) && !(row.natural && row.natural.shiny);
+      const feedNeeded = cls.needsFeed;
       let windowStart = row.windowStart;
       let windowEnd = row.windowEnd;
       if (windowEnd == null) windowEnd = row.layAt;
@@ -170,12 +170,15 @@
         const span = row.hatchAt != null && row.hatchAt > row.layAt
           ? row.hatchAt - row.layAt
           : EGG_GOAL;
-        windowStart = row.layAt - span;
+        // 窗口已经过去的蛋不再提示，起点不早于现在。
+        windowStart = Math.max(Date.now(), row.layAt - span);
       }
       const feedWindow = feedNeeded && windowStart != null && windowEnd != null
         ? `<div class="tip-feed"><img class="feed-berry" src="${esc(assetUrl("berry"))}" alt="">`
           + `${esc(clockOf(windowStart))}–${esc(clockOf(windowEnd))} 喂 1 个靛莓果</div>`
-        : "";
+        : (cls.appliedByPending
+          ? `<div class="tip-feed">已由待用果覆盖，无需再喂</div>`
+          : "");
 
       const k = row.k == null ? "—" : row.k;
       return `<div class="tip">`
@@ -241,7 +244,7 @@
       const berryFirst = !!berry && (!natural || earlierOf(berry, natural) === berry);
       const primary = berryFirst ? berry : natural;
       const other = berryFirst ? natural : berry;
-      const resultText = (r) => `第 ${esc(r.k == null ? "—" : r.k)} 颗 · ${esc(weekdayOf(r.at))}`;
+      const resultText = (r) => `第 ${esc(r.k == null ? "—" : r.k)} 颗 · ${esc(dateTime(r.at))}`;
 
       const name = p.targetName || p.eggName || "";
       const dexId = p.targetId == null ? p.eggId : p.targetId;
@@ -261,13 +264,23 @@
       const prob = `普通亲本：自然 ${esc(rateText(p.naturalRate))} · 喂果 ${esc(rateText(p.berryRate))}`
         + `<br>闪光亲本：自然 ${esc(rateText(shiny.naturalRate))} · 喂果 ${esc(rateText(shiny.berryRate))}`;
 
+      const eggLine = p.eggId != null && p.targetId != null && +p.eggId !== +p.targetId
+        ? `<div class="res-line">蛋：${esc(p.eggName || "")} #${esc(String(p.eggId).padStart(3, "0"))}</div>`
+        : "";
+      // 蛋槽满时引擎不预测任何结果，卡面要说明是暂停而不是扫不到。
+      const bigText = primary
+        ? resultText(primary)
+        : (p.paused ? "蛋槽已满 · 孵出一颗后再查" : "扫描范围内没有");
+
       return `<div class="res">`
         + `<div class="res-top"><b>${esc(name)}</b>${dex}${pill}</div>`
-        + `<div class="res-big">${primary ? resultText(primary) : "扫描范围内没有"}</div>`
+        + eggLine
+        + `<div class="res-big">${bigText}</div>`
         + (feedHint ? `<div class="res-line">${feedHint}</div>` : "")
         + (secondary ? `<div class="res-line">${secondary}</div>` : "")
         + (compare ? `<div class="res-compare">${compare}</div>` : "")
         + `<div class="res-prob">${prob}</div>`
+        + `<div class="res-note">假设现在替换亲本，k 从当前计数继续</div>`
         + `</div>`;
     }
 

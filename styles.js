@@ -149,6 +149,7 @@
   background:rgba(255,192,74,.07);border:1px solid rgba(255,192,74,.22)}
 .res-prob{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:10.5px;
   color:var(--dim);line-height:1.6;font-variant-numeric:tabular-nums}
+.res-note{margin-top:10px;font-size:10.5px;color:var(--dim);line-height:1.55}
 
 .search-input{display:block;width:calc(100% - 28px);margin:12px 14px 0;padding:8px 10px;
   border:1px solid var(--line);border-radius:8px;background:#0f1117;color:var(--text);

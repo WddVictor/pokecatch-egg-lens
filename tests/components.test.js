@@ -141,6 +141,7 @@ test("actionBar：库存为零与扫描无机会", () => {
 
 const ratedRow = {
   ...row,
+  windowStart: BASE,
   natural: sim(false, false, 1 / 512),
   berry: sim(true, false, 1 / 256),
   effective: sim(false, false, 1 / 512),
@@ -157,6 +158,22 @@ test("tooltip：闪光用 shiny 图，含产出/孵化、亲本、两种概率�
   assert.match(html, /自然 0\.195% · 喂果 0\.391%/);
   assert.match(html, /21:14–01:14 喂 1 个靛莓果/);
   assert.match(html, /第 36 颗/);
+});
+
+test("tooltip：待用果已覆盖的蛋显示已生效文案，不再提示喂果", () => {
+  const html = comp.tooltip({
+    ...ratedRow,
+    appliedByPending: true,
+    effective: { ...ratedRow.berry },
+  });
+  assert.match(html, /已由待用果覆盖，无需再喂/);
+  assert.doesNotMatch(html, /喂 1 个靛莓果/);
+});
+
+test("tooltip：需要喂果且给出 windowStart 时显示窗口", () => {
+  const html = comp.tooltip({ ...ratedRow, appliedByPending: false });
+  assert.match(html, /21:14–01:14 喂 1 个靛莓果/);
+  assert.doesNotMatch(html, /已由待用果覆盖，无需再喂/);
 });
 
 test("tooltip：普通蛋用正常图，无喂果窗口", () => {
@@ -214,12 +231,13 @@ test("speciesCard：喂果更早时主行带窗口，并列出不喂果对比与
   });
   assert.match(html, /class="res"/);
   assert.match(html, /<b>伊布<\/b>/);
-  assert.match(html, /第 36 颗 · 周三 01:14/);
+  assert.match(html, /第 36 颗 · 12\/02 01:14/);
   assert.match(html, /21:14–01:14 喂 1 个靛莓果/);
   assert.match(html, /不喂果：第 2040 颗 · /);
-  assert.match(html, /换成闪光亲本：第 36 颗 · 周三 01:14/);
+  assert.match(html, /换成闪光亲本：第 36 颗 · 12\/02 01:14/);
   assert.match(html, /普通亲本：自然 0\.20% · 喂果 0\.39%/);
   assert.match(html, /闪光亲本：自然 6\.25% · 喂果 12\.5%/);
+  assert.match(html, /class="res-note">假设现在替换亲本，k 从当前计数继续</);
 });
 
 test("speciesCard：自然闪更早时主行是自然，喂果仅作次要行且不显示窗口", () => {
@@ -234,7 +252,7 @@ test("speciesCard：自然闪更早时主行是自然，喂果仅作次要行且
     },
     shinyVariant: { ...plan.shinyVariant, firstNatural: null },
   });
-  assert.match(html, /第 89 颗 · 周三 21:14/);
+  assert.match(html, /第 89 颗 · 12\/02 21:14/);
   assert.match(html, /喂果：第 240 颗 · /);
   assert.doesNotMatch(html, /喂 1 个靛莓果/);
   assert.doesNotMatch(html, /换成闪光亲本/);
@@ -249,6 +267,32 @@ test("speciesCard：两种结果都没有时显示扫描范围内没有", () => 
   });
   assert.match(html, /扫描范围内没有/);
   assert.doesNotMatch(html, /换成闪光亲本/);
+});
+
+test("speciesCard：蛋槽已满时显示暂停文案而不是扫描范围内没有", () => {
+  const html = comp.speciesCard({
+    ...plan,
+    paused: true,
+    nextLayAt: null,
+    firstNatural: null,
+    firstBerry: null,
+    shinyVariant: { ...plan.shinyVariant, firstNatural: null },
+  });
+  assert.match(html, /<b>伊布<\/b>/);
+  assert.match(html, /蛋槽已满 · 孵出一颗后再查/);
+  assert.doesNotMatch(html, /扫描范围内没有/);
+});
+
+test("speciesCard：产物物种与目标不同时显示蛋物种并转义", () => {
+  const html = comp.speciesCard({
+    ...plan,
+    targetId: 490,
+    targetName: "玛纳霏",
+    eggId: 489,
+    eggName: "霏<欧>纳",
+  });
+  assert.match(html, /蛋：霏&lt;欧&gt;纳 #489/);
+  assert.doesNotMatch(html, /蛋：霏<欧>纳/);
 });
 
 test("speciesCard：不可产时只输出转义后的错误文案", () => {
