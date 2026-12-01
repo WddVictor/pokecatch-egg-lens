@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蛋镜 · 开发预览</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #0a0b0f; color: #8b90a0;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif; }
+  .harness { padding: 28px; }
+  .harness h1 { margin: 0 0 6px; font-size: 16px; color: #e8eaf0; font-weight: 650; }
+  .harness p { margin: 0; font-size: 12px; }
+  .harness code { color: #f0dfb6; }
+</style>
+</head>
+<body>
+<div class="harness">
+  <h1>蛋镜 · 开发预览</h1>
+  <p>假存档写入 <code>localStorage["gachamon-save-v1"]</code>，case：<code id="case-name"></code>。
+  用 <code>?case=normal|pending|paused|no-ditto|no-berries|no-save</code> 切换场景。</p>
+</div>
+
+<script>
+  (function () {
+    const SAVE_KEY = "gachamon-save-v1";
+    const HOUR = 60 * 60 * 1000;
+    const now = Date.now();
+    const testCase = new URLSearchParams(location.search).get("case") || "normal";
+    document.getElementById("case-name").textContent = testCase;
+
+    const save = {
+      trainer: { since: "s", id: "1" },
+      pension: {
+        mons: [{ mon: { id: 298 } }, { mon: { id: 132 } }],
+        eggs: [],
+        open: { eggs: 4 },
+        egg: 0,
+        tick: now,
+        laid: 36,
+        bx: 0,
+      },
+      travel: { to: [] },
+      items: { "belue-berry": 3 },
+    };
+
+    switch (testCase) {
+      case "pending":
+        save.pension.bx = 1;
+        break;
+      case "paused":
+        save.pension.eggs = [0, 1, 2, 3].map((i) => ({
+          id: 298,
+          k: 32 + i,
+          hatchAt: now + (i + 1) * HOUR,
+        }));
+        break;
+      case "no-ditto":
+        save.pension.mons = [{ mon: { id: 298 } }];
+        break;
+      case "no-berries":
+        save.items = {};
+        break;
+      case "no-save":
+        break;
+    }
+
+    if (testCase === "no-save") {
+      localStorage.removeItem(SAVE_KEY);
+    } else {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    }
+
+    self.__eggLensAssetBase = "../dev";
+  })();
+</script>
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../view-model.js"></script>
+<script src="../components.js"></script>
+<script src="../styles.js"></script>
+<script src="../content.js"></script>
+<script>
+  // 开发预览：自动点开面板，省去每次手点悬浮按钮。
+  window.addEventListener("load", function () {
+    const host = document.querySelector("#pokecatch-egg-lens-root");
+    const launch = host && host.shadowRoot && host.shadowRoot.querySelector(".launch");
+    if (launch) launch.click();
+  });
+</script>
+</body>
+</html>

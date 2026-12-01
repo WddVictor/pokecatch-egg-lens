@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "只读本地存档，预测 PokeCatch 培育屋蛋的物种、自然闪光与谜芝果闪光。",
   "content_scripts": [
     {
@@ -11,6 +11,9 @@
       "js": [
         "data.js",
         "engine.js",
+        "view-model.js",
+        "components.js",
+        "styles.js",
         "content.js"
       ],
       "run_at": "document_idle"
