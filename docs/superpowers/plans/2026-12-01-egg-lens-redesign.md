@@ -182,7 +182,7 @@ function canBreed(id) {
 在 `analyze()` 中：
 
 - 计算 `const appliedByPending = k < nextK + pendingBx;`
-- `simulate(k, useBerry)` 调用时，`useBerry` 传 `k < nextK + pendingBx`（“现实”结果）；同时保留原有的自然/喂果两种假设。
+- `simulate(k, false)` 与 `simulate(k, true)` 仍分别代表“不喂 / 喂”两种假设，**不要改 `simulate` 本身**；`effective = appliedByPending ? berry : natural` 在 timeline 行上派生。
 - 每个 timeline 行加 `appliedByPending` 与 `effective`（`appliedByPending ? berry : natural`）。
 - `berryPlan` 条件改为 `!row.natural.shiny && row.berry.shiny && !row.appliedByPending`；`windowStart = Math.max(now, row.layAt - EGG_GOAL)`。
 - `paused` 时 `nextLayAt` 保持 `null`，且不产生 timeline（现有 `layAt` 已返回 null）。
@@ -575,6 +575,7 @@ Expected: 全绿。
 - Rewrite: `content.js`
 - Modify: `manifest.json`（`js` 顺序与 `version`）
 - Create: `dev/harness.html`
+- Create: `dev/assets/items/mystery-egg.png`、`dev/assets/items/belue-berry.png`、`dev/assets/pokemon/art/still/298.png`、`dev/assets/pokemon/art/shiny/still/298.png`、`dev/assets/pokemon/art/still/172.png`（本地副本）
 
 **Interfaces:**
 - Consumes: `self.PokecatchEggEngine`、`self.PokecatchEggView`、`self.PokecatchEggComponents.create(view)`、`self.PokecatchEggStyles`。
@@ -616,7 +617,7 @@ Expected: 全绿。
 - `no-berries`：`items: {}`
 - `no-save`：不写存档
 
-页面内设置 `self.__eggLensAssetBase = "../design"`（复用 `design/assets` 的蛋、298、172、靛莓果）。
+在 `dev/assets/` 下按游戏的路径结构放本地副本：`items/mystery-egg.png`、`items/belue-berry.png`、`pokemon/art/still/298.png`、`pokemon/art/shiny/still/298.png`、`pokemon/art/still/172.png`（从 `design/assets/` 复制并改名）。页面内设置 `self.__eggLensAssetBase = "../dev"`。
 
 - [ ] **Step 5: 手工验证（时间视图）**
 
