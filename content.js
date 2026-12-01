@@ -416,10 +416,10 @@
     document.documentElement.appendChild(host);
     shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `<style>${STYLES}</style>
-      <button class="launch" type="button" aria-expanded="false">🥚 蛋镜 <span class="local">LOCAL</span></button>
+      <button class="launch" type="button" aria-expanded="false">🥚 蛋镜</button>
       <section class="panel" aria-label="PokeCatch 蛋镜">
         <div class="bar">
-          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="brand">蛋镜</span>
           <span class="push"></span>
           <span class="stock"></span>
           <button class="ghost" data-act="refresh" type="button" title="刷新">↻</button>

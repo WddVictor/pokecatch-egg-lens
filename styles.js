@@ -31,8 +31,6 @@
 .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);
   border-radius:14px 14px 0 0;flex:none}
 .brand{font-weight:700;font-size:14px;color:#f0dfb6;letter-spacing:.02em}
-.local{font-size:9px;font-weight:800;letter-spacing:.09em;color:#82d9a6;
-  border:1px solid #2c5f45;background:#0f241a;border-radius:4px;padding:1px 5px}
 .grow{flex:1}
 .push{flex:1}
 .stock{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
