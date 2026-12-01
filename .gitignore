@@ -1,3 +1,9 @@
 .DS_Store
 node_modules/
 .claude/
+.superpowers/
+
+# 游戏图片不在仓库里保存：扩展运行时直接从游戏 CDN 加载，
+# 本地副本仅供设计稿 / dev harness 离线使用。
+design/assets/
+dev/assets/
