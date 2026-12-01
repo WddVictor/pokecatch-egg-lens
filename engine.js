@@ -123,6 +123,30 @@
       return value && typeof value === "object" ? value : null;
     }
 
+    // 只看会改变蛋镜输出的字段；存档的时间戳推进、统计等不应触发整盘重绘。
+    // tick 与 egg 一起推进时 nextLayAt 不变，所以合并成同一个进度锚点。
+    function saveSignature(save) {
+      if (!save) return "";
+      const pension = save.pension || {};
+      const tick = +pension.tick || 0;
+      const egg = +pension.egg || 0;
+      return JSON.stringify([
+        save.trainer?.since ?? "",
+        save.trainer?.id ?? "",
+        save.travel?.to || [],
+        pension.mons || [],
+        pension.eggs || [],
+        pension.open || {},
+        tick + EGG_GOAL - egg,
+        pension.laid ?? null,
+        +pension.bx || 0,
+        Math.max(0, Math.floor(+(save.items?.[BERRY_ITEM] || 0))),
+        Number.isFinite(pension.laid)
+          ? null
+          : Math.max(0, Math.floor(+(save.stats?.hatched || 0))),
+      ]);
+    }
+
     function parentsOf(save) {
       const mons = [...(save.pension?.mons || [])].sort(
         (a, b) => (b.mon.id === DITTO) - (a.mon.id === DITTO)
@@ -430,6 +454,7 @@
       analyze,
       planFor,
       readSave,
+      saveSignature,
       nameOf,
       baseEvolution,
       eggSpecies,

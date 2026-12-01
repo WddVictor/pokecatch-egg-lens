@@ -600,7 +600,7 @@ Expected: 全绿。
 
 - `mount()`：建 `#pokecatch-egg-lens-root` + shadow root；注入 `<style>`、悬浮按钮、面板（bar、seg、行动条容器、视图容器）。
 - `render()`：`readSave()` → `engine.analyze(save, Date.now(), { lookahead: 60, scan: 3000 })`；时间视图渲染 `actionBar + laidStrip + tray + legend + footer`；重绘保留滚动位置。
-- `tick()`：每秒比较 `localStorage` 文本，变化且面板打开才重绘。
+- `tick()`：每 2 秒比较 `localStorage`；面板打开、页面可见，且存档签名（影响预测的字段）变化才重绘。
 - 删除四标签实现。
 
 - [ ] **Step 3: 更新 `manifest.json`**

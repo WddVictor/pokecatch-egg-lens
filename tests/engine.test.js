@@ -10,6 +10,46 @@ test("canBreed：玛纳霏按 LAYS 放行，百变怪与 NO_EGG 不可产", () =
   assert.equal(eng.canBreed(137), false);
 });
 
+test("saveSignature：时间戳与统计推进不触发重绘", () => {
+  const a = makeSave({ laid: 36 });
+  const b = {
+    ...a,
+    stats: { playedMs: 123456, hatched: 99 },
+    pension: {
+      ...a.pension,
+      tick: a.pension.tick + 5000,
+      egg: (a.pension.egg || 0) + 5000,
+    },
+  };
+  assert.equal(eng.saveSignature(a), eng.saveSignature(b));
+  // 只推进 tick、没有同步推进 egg 时，下一颗产出时间真的会变，不能忽略。
+  const tickOnly = { ...a, pension: { ...a.pension, tick: a.pension.tick + 5000 } };
+  assert.notEqual(eng.saveSignature(a), eng.saveSignature(tickOnly));
+});
+
+test("saveSignature：影响预测的字段变化会产生新签名", () => {
+  const base = makeSave({ laid: 36, items: { "belue-berry": 3 } });
+  const variants = [
+    makeSave({ laid: 37, items: { "belue-berry": 3 } }),
+    makeSave({ laid: 36, bx: 1, items: { "belue-berry": 3 } }),
+    makeSave({ laid: 36, items: { "belue-berry": 2 } }),
+    makeSave({ laid: 36, items: { "belue-berry": 3 }, mons: [{ mon: { id: 25 } }, { mon: { id: 132 } }] }),
+    { ...base, travel: { to: ["johto"] } },
+    { ...base, pension: { ...base.pension, open: { eggs: 3 } } },
+    { ...base, pension: { ...base.pension, eggs: [{ id: 133, k: 36 }] } },
+  ];
+  for (const variant of variants) {
+    assert.notEqual(eng.saveSignature(base), eng.saveSignature(variant));
+  }
+});
+
+test("saveSignature：缺少 laid 时统计孵化数参与签名", () => {
+  const base = makeSave({ laid: undefined, items: { "belue-berry": 3 } });
+  delete base.pension.laid;
+  const changed = { ...base, stats: { hatched: 100 } };
+  assert.notEqual(eng.saveSignature(base), eng.saveSignature(changed));
+});
+
 test("parentsOf：玛纳霏与百变怪可配对，产物为霏欧纳", () => {
   const a = eng.analyze(makeSave({ mons: [{ mon: { id: 490 } }, { mon: { id: 132 } }] }), NOW);
   assert.equal(a.parents.length, 1);

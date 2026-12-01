@@ -9,11 +9,13 @@
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
   const SAVE_KEY = "gachamon-save-v1";
+  const POLL_MS = 2000;
 
   let host = null;
   let shadow = null;
   let panelOpen = false;
   let lastSaveText = "";
+  let lastSaveKey = "";
   let renderRows = new Map();
   let renderEggs = [];
   let renderSave = null;
@@ -38,13 +40,15 @@
       "'": "&#39;",
     }[char]));
 
-  function readSave() {
-    let text = "";
+  function readSaveText() {
     try {
-      text = localStorage.getItem(SAVE_KEY) || "";
+      return localStorage.getItem(SAVE_KEY) || "";
     } catch (error) {
-      text = "";
+      return "";
     }
+  }
+
+  function parseSave(text) {
     lastSaveText = text;
     if (!text) return null;
     try {
@@ -52,6 +56,10 @@
     } catch (error) {
       return null;
     }
+  }
+
+  function readSave() {
+    return parseSave(readSaveText());
   }
 
   // components 的行构建器期望扁平字段；timeline 行本身把数据挂在 natural 下。
@@ -322,10 +330,11 @@
       + `</div>`;
   }
 
-  function render() {
+  function render(saveArg) {
     if (!shadow || !panelOpen) return;
     const now = Date.now();
-    const save = readSave();
+    const save = saveArg === undefined ? readSave() : saveArg;
+    lastSaveKey = engine.saveSignature(save);
     let analysis = null;
     if (save) {
       try {
@@ -547,14 +556,12 @@
   }
 
   function tick() {
-    if (!shadow || !panelOpen) return;
-    let text = "";
-    try {
-      text = localStorage.getItem(SAVE_KEY) || "";
-    } catch (error) {
-      return;
-    }
-    if (text !== lastSaveText) render();
+    if (!shadow || !panelOpen || document.visibilityState === "hidden") return;
+    const text = readSaveText();
+    if (text === lastSaveText) return;
+    const save = parseSave(text);
+    if (engine.saveSignature(save) === lastSaveKey) return;
+    render(save);
   }
 
   if (document.readyState === "loading") {
@@ -562,5 +569,9 @@
   } else {
     mount();
   }
-  setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => {
+    // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
+    if (document.visibilityState === "visible") render();
+  });
+  setInterval(tick, POLL_MS);
 })();
