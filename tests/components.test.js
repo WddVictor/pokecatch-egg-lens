@@ -203,121 +203,6 @@ test("tooltip：转义物种与亲本名称", () => {
   assert.match(html, /&lt;b&gt;亲本&lt;\/b&gt;（普通）/);
 });
 
-// ---------- speciesCard / searchBox / quickChips ----------
-
-const plan = {
-  ok: true, targetId: 133, targetName: "伊布", eggId: 133, eggName: "伊布", parentName: "伊布",
-  naturalRate: 1 / 512, berryRate: 1 / 256, nextK: 36,
-  firstNatural: { k: 2040, at: 1 },
-  firstBerry: { k: 36, at: 2, windowStart: 0, windowEnd: 2 },
-  shinyVariant: { naturalRate: 1 / 16, berryRate: 1 / 8, firstNatural: { k: 36, at: 2 } },
-};
-
-test("speciesCard：主数字、窗口、对比与不可产", () => {
-  const html = comp.speciesCard(plan);
-  assert.match(html, /伊布/);
-  assert.match(html, /第 36 颗/);
-  assert.match(html, /换成闪光亲本/);
-  assert.match(html, /喂 1 个靛莓果/);
-  assert.match(comp.speciesCard({ ok: false, error: "这只宝可梦不能产蛋" }), /不能产蛋/);
-});
-
-test("speciesCard：喂果更早时主行带窗口，并列出不喂果对比与两组概率", () => {
-  const html = comp.speciesCard({
-    ...plan,
-    firstNatural: { k: 2040, at: BASE + 300 * 24 * 3600e3 },
-    firstBerry: { k: 36, at: BASE + 4 * 3600e3, windowStart: BASE, windowEnd: BASE + 4 * 3600e3 },
-    shinyVariant: { ...plan.shinyVariant, firstNatural: { k: 36, at: BASE + 4 * 3600e3 } },
-  });
-  assert.match(html, /class="res"/);
-  assert.match(html, /<b>伊布<\/b>/);
-  assert.match(html, /第 36 颗 · 12\/02 01:14/);
-  assert.match(html, /21:14–01:14 喂 1 个靛莓果/);
-  assert.match(html, /不喂果：第 2040 颗 · /);
-  assert.match(html, /换成闪光亲本：第 36 颗 · 12\/02 01:14/);
-  assert.match(html, /普通亲本：自然 0\.20% · 喂果 0\.39%/);
-  assert.match(html, /闪光亲本：自然 6\.25% · 喂果 12\.5%/);
-  assert.match(html, /class="res-note">假设现在替换亲本，k 从当前计数继续</);
-});
-
-test("speciesCard：自然闪更早时主行是自然，喂果仅作次要行且不显示窗口", () => {
-  const html = comp.speciesCard({
-    ...plan,
-    firstNatural: { k: 89, at: BASE + 24 * 3600e3 },
-    firstBerry: {
-      k: 240,
-      at: BASE + 8 * 24 * 3600e3,
-      windowStart: BASE + 8 * 24 * 3600e3 - 4 * 3600e3,
-      windowEnd: BASE + 8 * 24 * 3600e3,
-    },
-    shinyVariant: { ...plan.shinyVariant, firstNatural: null },
-  });
-  assert.match(html, /第 89 颗 · 12\/02 21:14/);
-  assert.match(html, /喂果：第 240 颗 · /);
-  assert.doesNotMatch(html, /喂 1 个靛莓果/);
-  assert.doesNotMatch(html, /换成闪光亲本/);
-});
-
-test("speciesCard：两种结果都没有时显示扫描范围内没有", () => {
-  const html = comp.speciesCard({
-    ...plan,
-    firstNatural: null,
-    firstBerry: null,
-    shinyVariant: { ...plan.shinyVariant, firstNatural: null },
-  });
-  assert.match(html, /扫描范围内没有/);
-  assert.doesNotMatch(html, /换成闪光亲本/);
-});
-
-test("speciesCard：蛋槽已满时显示暂停文案而不是扫描范围内没有", () => {
-  const html = comp.speciesCard({
-    ...plan,
-    paused: true,
-    nextLayAt: null,
-    firstNatural: null,
-    firstBerry: null,
-    shinyVariant: { ...plan.shinyVariant, firstNatural: null },
-  });
-  assert.match(html, /<b>伊布<\/b>/);
-  assert.match(html, /蛋槽已满 · 孵出一颗后再查/);
-  assert.doesNotMatch(html, /扫描范围内没有/);
-});
-
-test("speciesCard：产物物种与目标不同时显示蛋物种并转义", () => {
-  const html = comp.speciesCard({
-    ...plan,
-    targetId: 490,
-    targetName: "玛纳霏",
-    eggId: 489,
-    eggName: "霏<欧>纳",
-  });
-  assert.match(html, /蛋：霏&lt;欧&gt;纳 #489/);
-  assert.doesNotMatch(html, /蛋：霏<欧>纳/);
-});
-
-test("speciesCard：不可产时只输出转义后的错误文案", () => {
-  assert.equal(comp.speciesCard({ ok: false, error: "这只<宝可梦>不能产蛋" }), "这只&lt;宝可梦&gt;不能产蛋");
-});
-
-test("searchBox：输入框带固定 placeholder，并转义给定值", () => {
-  const html = comp.searchBox('伊布 "x"');
-  assert.match(html, /^<input/);
-  assert.match(html, /placeholder="输入名字或图鉴号，如 伊布 \/ 133"/);
-  assert.match(html, /value="伊布 &quot;x&quot;"/);
-  assert.match(comp.searchBox(), /value=""/);
-});
-
-test("quickChips：每个已知 id 一个 chip，跳过未知 id 并转义名称", () => {
-  const pokemon = { 25: { name: "皮卡丘" }, 133: { name: "伊布" } };
-  assert.equal(
-    comp.quickChips([133, 999, 25], pokemon),
-    '<button class="chip">伊布</button><button class="chip">皮卡丘</button>',
-  );
-  assert.match(comp.quickChips([1], { 1: { name: "<b>" } }), /&lt;b&gt;/);
-  assert.equal(comp.quickChips([], pokemon), "");
-  assert.equal(comp.quickChips([1], null), "");
-});
-
 // ---------- laidStrip / legend ----------
 
 test("laidStrip：蛋槽标题、每颗剩余时间、最多 4 个", () => {
@@ -361,9 +246,6 @@ test("所有构建器都不输出内联事件或内联样式", () => {
     comp.tooltip(ratedRow),
     comp.laidStrip([{ speciesName: "伊布", hatchAt: BASE + 60e3 }], BASE),
     comp.legend(),
-    comp.speciesCard(plan),
-    comp.searchBox("伊布"),
-    comp.quickChips([133], { 133: { name: "伊布" } }),
   ];
   for (const html of outputs) {
     assert.doesNotMatch(html, /\son[a-z]+=/i);

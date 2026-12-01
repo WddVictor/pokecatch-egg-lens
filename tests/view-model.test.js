@@ -101,23 +101,3 @@ test("formatRemain：非有限值、负数与不足一小时", () => {
   assert.equal(view.formatRemain(5 * 60e3), "5分");
   assert.equal(view.formatRemain(59e3), "0分");
 });
-
-test("searchSpecies：名字、图鉴号、英文 key", () => {
-  const { DATA } = require("./fixtures.js");
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "伊布").map((x) => x.id), [133]);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "133").map((x) => x.id), [133]);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "eevee").map((x) => x.id), [133]);
-});
-
-test("searchSpecies：空查询、去空格、升序与 limit", () => {
-  const { DATA } = require("./fixtures.js");
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, ""), []);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "   "), []);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, " EEVEE ").map((x) => x.id), [133]);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "i").map((x) => x.id), [25, 132, 172, 489]);
-  assert.deepEqual(view.searchSpecies(DATA.pokemon, "i", 2).map((x) => x.id), [25, 132]);
-  assert.deepEqual(
-    view.searchSpecies(DATA.pokemon, "伊布"),
-    [{ id: 133, name: "伊布", key: "eevee" }],
-  );
-});

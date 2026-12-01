@@ -94,26 +94,5 @@
     return h ? `${h}小时${m}分` : `${m}分`;
   }
 
-  function searchSpecies(pokemon, query, limit = 8) {
-    const q = String(query == null ? "" : query).trim();
-    if (!q) return [];
-    const qLower = q.toLowerCase();
-    const seen = new Set();
-    const results = [];
-    for (const [rawId, entry] of Object.entries(pokemon || {})) {
-      if (!entry) continue;
-      const id = Number(rawId);
-      if (seen.has(id)) continue;
-      const name = String(entry.name || "");
-      const key = String(entry.key || "");
-      if (name.includes(q) || String(rawId).startsWith(q) || key.includes(qLower)) {
-        seen.add(id);
-        results.push({ id, name, key });
-      }
-    }
-    results.sort((a, b) => a.id - b.id);
-    return results.slice(0, Math.max(0, limit));
-  }
-
-  return { classify, actionState, formatClock, formatWeekdayTime, formatRemain, searchSpecies };
+  return { classify, actionState, formatClock, formatWeekdayTime, formatRemain };
 });

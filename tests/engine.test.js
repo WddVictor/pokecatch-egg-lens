@@ -101,83 +101,11 @@ test("存档字段缺失时不抛错", () => {
   assert.equal(a.berryCount, 0);
 });
 
-test("planFor：沿用当前进度，给出首颗自然闪与喂果闪", () => {
-  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
-  assert.equal(p.ok, true);
-  assert.equal(p.eggId, 133);
-  assert.equal(p.nextK, 36);
-  assert.equal(p.firstBerry.k, 36);
-  assert.equal(p.firstBerry.at, NOW + EGG_GOAL); // 进度不重置
-  assert.equal(p.firstBerry.windowStart, NOW);
-  assert.equal(p.firstNatural.k, 2040);
-});
+test("当前亲本的后续蛋只向已开放地区回溯", () => {
+  const save = makeSave({ mons: [{ mon: { id: 25 } }, { mon: { id: 132 } }] });
+  const closed = eng.analyze(save, NOW, { lookahead: 1 });
+  assert.equal(closed.timeline[0].natural.speciesName, "皮卡丘");
 
-test("planFor：闪光亲本变体的首闪更早", () => {
-  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
-  assert.equal(p.shinyVariant.firstNatural.k, 36);
-});
-
-test("planFor：不可产目标返回错误", () => {
-  const p = eng.planFor(makeSave({}), 132, NOW);
-  assert.equal(p.ok, false);
-});
-
-test("planFor：假设已有百变怪，存档里没有也能预测", () => {
-  const p = eng.planFor(makeSave({ mons: [{ mon: { id: 133 } }] }), 133, NOW, { scan: 3000 });
-  assert.equal(p.ok, true);
-  assert.equal(p.firstBerry.k, 36);
-  assert.equal(p.firstBerry.at, NOW + EGG_GOAL);
-});
-
-test("planFor：蛋槽满时暂停，不预测首闪", () => {
-  const eggs = [1, 2, 3, 4].map((n) => ({ id: 133, k: n, hatchAt: NOW + 1000 * n }));
-  const p = eng.planFor(makeSave({ eggs }), 133, NOW, { scan: 3000 });
-  assert.equal(p.ok, true);
-  assert.equal(p.paused, true);
-  assert.equal(p.nextLayAt, null);
-  assert.equal(p.firstNatural, null);
-  assert.equal(p.firstBerry, null);
-});
-
-test("planFor：未暂停时返回 paused=false 与下一颗产出时间", () => {
-  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
-  assert.equal(p.paused, false);
-  assert.equal(p.nextLayAt, NOW + EGG_GOAL);
-});
-
-test("planFor：待用果覆盖的蛋按喂果结果算首闪", () => {
-  const p = eng.planFor(makeSave({ laid: 36, bx: 2 }), 133, NOW, { scan: 3000 });
-  assert.equal(p.firstNatural.k, 36);
-  assert.equal(p.firstBerry.k >= 38, true); // 不把已覆盖的蛋当作喂果机会
-  const q = eng.planFor(makeSave({ laid: 36, bx: 0 }), 133, NOW, { scan: 3000 });
-  assert.equal(q.firstNatural.k, 2040);
-});
-
-test("planFor：地区未开放时按 eggSpecies 返回实际产物", () => {
-  const p = eng.planFor(makeSave({ travel: { to: [] } }), 25, NOW, { scan: 3000 });
-  assert.equal(p.ok, true);
-  assert.equal(p.eggId, 25);
-  assert.equal(p.eggName, "皮卡丘");
-});
-
-test("planFor：沿用存档里的产蛋进度", () => {
-  const save = makeSave({ laid: 36 });
-  save.pension.egg = EGG_GOAL / 2;
-  save.pension.tick = NOW;
-  const p = eng.planFor(save, 133, NOW, { scan: 3000 });
-  assert.equal(p.firstBerry.at, NOW + EGG_GOAL / 2);
-  assert.equal(p.firstBerry.windowStart, NOW);
-});
-
-test("planFor：返回字段与概率契约", () => {
-  const p = eng.planFor(makeSave({}), 133, NOW, { scan: 3000 });
-  assert.equal(p.targetName, "伊布");
-  assert.equal(p.eggName, "伊布");
-  assert.equal(p.parentName, "伊布");
-  assert.equal(p.naturalRate, 1 / 512);
-  assert.equal(p.berryRate, 1 / 256);
-  assert.equal(p.shinyVariant.naturalRate, 1 / 16);
-  assert.equal(p.shinyVariant.berryRate, 1 / 8);
-  assert.equal(p.firstBerry.windowEnd, p.firstBerry.at);
-  assert.equal(eng.planFor(makeSave({}), 132, NOW).error, "这只宝可梦不能产蛋");
+  const opened = eng.analyze({ ...save, travel: { to: ["johto"] } }, NOW, { lookahead: 1 });
+  assert.equal(opened.timeline[0].natural.speciesName, "皮丘");
 });

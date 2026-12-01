@@ -348,100 +348,6 @@
       };
     }
 
-    // 假设现在把 targetId + 百变怪放进培育屋：沿当前产蛋进度（nextK/nextLayAt），
-    // 分别给出自然/喂果两种假设下首颗闪的 k 与时间，以及闪光亲本变体。
-    function planFor(save, targetId, now = Date.now(), options = {}) {
-      if (!canBreed(targetId)) return { ok: false, error: "这只宝可梦不能产蛋" };
-      if (!save) return { ok: false, error: "没有找到保存数据" };
-      const seed = seedOf(save);
-      const openRegions = openRegionsOf(save);
-      const eggs = save.pension?.eggs || [];
-      const capacity = eggCapacity(save);
-      const paused = eggs.length >= capacity;
-      const nextK = nextEggK(save);
-      const lastTick = +save.pension?.tick || now;
-      const elapsed = Math.max(0, now - lastTick);
-      const progress = Math.min(EGG_GOAL, (+save.pension?.egg || 0) + elapsed);
-      // 假设里面已经有百变怪，只受蛋槽是否已满影响。
-      const nextLayAt = paused ? null : now + Math.max(0, EGG_GOAL - progress);
-      const pendingBx = Math.max(0, +save.pension?.bx || 0);
-      const eggId = eggSpecies(targetId, openRegions);
-      const rawScan = +options.scan;
-      const scan = Number.isFinite(rawScan) ? Math.floor(Math.max(1, Math.min(5000, rawScan))) : 5000;
-
-      function scenario(shiny) {
-        const mon = { id: targetId, shiny };
-        const parent = { slot: 0, entry: { mon }, mon, eligible: true, eggId };
-        return {
-          ctx: { seed, openRegions, parents: [parent], nextK, nextLayAt },
-          naturalRate: rateFor({ sp: shiny ? 2 : undefined }),
-          berryRate: rateFor({ sp: shiny ? 2 : undefined, bx: 1 }),
-        };
-      }
-
-      function atOf(k) {
-        return nextLayAt == null ? null : nextLayAt + (k - nextK) * EGG_GOAL;
-      }
-
-      // 存档里排队中的靛莓果覆盖前 pendingBx 颗蛋：这些 k 的现实结果就是喂果结果。
-      // 首颗自然闪按现实结果算（不再额外喂果）；喂果机会只算覆盖范围之后、且自然不闪的蛋。
-      function realityShiny(k, ctx) {
-        return simulate(k, k < nextK + pendingBx, ctx);
-      }
-
-      function firstRealityShiny(ctx) {
-        if (nextLayAt == null) return null;
-        for (let k = nextK; k < nextK + scan; k++) {
-          const sim = realityShiny(k, ctx);
-          if (sim && sim.shiny) return { k, at: atOf(k) };
-        }
-        return null;
-      }
-
-      function firstFeedOpportunity(ctx) {
-        if (nextLayAt == null) return null;
-        for (let k = nextK + pendingBx; k < nextK + scan; k++) {
-          const natural = simulate(k, false, ctx);
-          const berry = simulate(k, true, ctx);
-          if (natural && berry && !natural.shiny && berry.shiny) return { k, at: atOf(k) };
-        }
-        return null;
-      }
-
-      const base = scenario(false);
-      const shiny = scenario(true);
-      const firstNatural = firstRealityShiny(base.ctx);
-      const berryHit = firstFeedOpportunity(base.ctx);
-      const firstBerry = berryHit
-        ? {
-            ...berryHit,
-            windowStart: Math.max(now, berryHit.at - EGG_GOAL),
-            windowEnd: berryHit.at,
-          }
-        : null;
-
-      return {
-        ok: true,
-        targetId,
-        targetName: nameOf(targetId),
-        eggId,
-        eggName: nameOf(eggId),
-        parentName: nameOf(targetId),
-        naturalRate: base.naturalRate,
-        berryRate: base.berryRate,
-        nextK,
-        paused,
-        nextLayAt,
-        firstNatural,
-        firstBerry,
-        shinyVariant: {
-          naturalRate: shiny.naturalRate,
-          berryRate: shiny.berryRate,
-          firstNatural: firstRealityShiny(shiny.ctx),
-        },
-      };
-    }
-
     return {
       REGIONS,
       NO_EGG,
@@ -452,7 +358,6 @@
       qs,
       create,
       analyze,
-      planFor,
       readSave,
       saveSignature,
       nameOf,

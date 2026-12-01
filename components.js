@@ -80,14 +80,6 @@
     const clockOf = (ms) => (ms == null || !Number.isFinite(+ms) ? "—" : view.formatClock(+ms));
     const weekdayOf = (ms) =>
       (ms == null || !Number.isFinite(+ms) ? "—" : view.formatWeekdayTime(+ms));
-    // 复用 pct，再按 Spec §5.5 的结果卡文案处理尾零与两位小数（0.195% → 0.20%，12.50% → 12.5%）。
-    const rateText = (rate) => {
-      const text = pct(rate);
-      if (text === "—") return text;
-      const value = parseFloat(text);
-      return `${value < 1 ? value.toFixed(2) : parseFloat(value.toFixed(2))}%`;
-    };
-
     function actionBar(state) {
       const s = state || { kind: "no-save" };
       let body;
@@ -222,93 +214,12 @@
         + `</div>`;
     }
 
-    // PlanResult 的 at 与 k 单调对应；按更早的第 k 颗比较，at 作为兜底。
-    function earlierOf(a, b) {
-      if (!a) return b;
-      if (!b) return a;
-      const ak = Number(a.k);
-      const bk = Number(b.k);
-      if (Number.isFinite(ak) && Number.isFinite(bk) && ak !== bk) return ak < bk ? a : b;
-      const aa = Number(a.at);
-      const ba = Number(b.at);
-      if (Number.isFinite(aa) && Number.isFinite(ba)) return aa <= ba ? a : b;
-      return a;
-    }
-
-    function speciesCard(plan) {
-      const p = plan || {};
-      if (p.ok === false) return esc(p.error || "");
-
-      const natural = p.firstNatural || null;
-      const berry = p.firstBerry || null;
-      const berryFirst = !!berry && (!natural || earlierOf(berry, natural) === berry);
-      const primary = berryFirst ? berry : natural;
-      const other = berryFirst ? natural : berry;
-      const resultText = (r) => `第 ${esc(r.k == null ? "—" : r.k)} 颗 · ${esc(dateTime(r.at))}`;
-
-      const name = p.targetName || p.eggName || "";
-      const dexId = p.targetId == null ? p.eggId : p.targetId;
-      const dex = dexId == null ? "" : `<em>#${esc(String(dexId).padStart(3, "0"))}</em>`;
-      const pill = primary && berryFirst ? `<span class="pill amber">喂果 ✦</span>` : "";
-
-      const feedHint = primary && berryFirst
-        ? `${esc(clockOf(berry.windowStart))}–${esc(clockOf(berry.windowEnd))} 喂 1 个靛莓果`
-        : "";
-      const secondary = primary && other
-        ? `${berryFirst ? "不喂果" : "喂果"}：${resultText(other)}`
-        : "";
-      const shinyFirst = p.shinyVariant && p.shinyVariant.firstNatural;
-      const compare = shinyFirst ? `换成闪光亲本：${resultText(shinyFirst)}` : "";
-
-      const shiny = p.shinyVariant || {};
-      const prob = `普通亲本：自然 ${esc(rateText(p.naturalRate))} · 喂果 ${esc(rateText(p.berryRate))}`
-        + `<br>闪光亲本：自然 ${esc(rateText(shiny.naturalRate))} · 喂果 ${esc(rateText(shiny.berryRate))}`;
-
-      const eggLine = p.eggId != null && p.targetId != null && +p.eggId !== +p.targetId
-        ? `<div class="res-line">蛋：${esc(p.eggName || "")} #${esc(String(p.eggId).padStart(3, "0"))}</div>`
-        : "";
-      // 蛋槽满时引擎不预测任何结果，卡面要说明是暂停而不是扫不到。
-      const bigText = primary
-        ? resultText(primary)
-        : (p.paused ? "蛋槽已满 · 孵出一颗后再查" : "扫描范围内没有");
-
-      return `<div class="res">`
-        + `<div class="res-top"><b>${esc(name)}</b>${dex}${pill}</div>`
-        + eggLine
-        + `<div class="res-big">${bigText}</div>`
-        + (feedHint ? `<div class="res-line">${feedHint}</div>` : "")
-        + (secondary ? `<div class="res-line">${secondary}</div>` : "")
-        + (compare ? `<div class="res-compare">${compare}</div>` : "")
-        + `<div class="res-prob">${prob}</div>`
-        + `<div class="res-note">假设现在替换亲本，k 从当前计数继续</div>`
-        + `</div>`;
-    }
-
-    function searchBox(query) {
-      return `<input class="search-input" type="text"`
-        + ` placeholder="输入名字或图鉴号，如 伊布 / 133"`
-        + ` value="${esc(query)}">`;
-    }
-
-    function quickChips(ids, pokemon) {
-      const list = Array.isArray(ids) ? ids : [];
-      return list.map((id) => {
-        const entry = pokemon && pokemon[id];
-        return entry && entry.name
-          ? `<button class="chip">${esc(entry.name)}</button>`
-          : "";
-      }).join("");
-    }
-
     return {
       actionBar,
       eggCell,
       tooltip,
       laidStrip,
       legend,
-      speciesCard,
-      searchBox,
-      quickChips,
       assetUrl,
     };
   }
