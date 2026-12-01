@@ -13,7 +13,7 @@
 
 ## Global Constraints
 
-- 本目录**不是 git 仓库**：计划用“检查点”代替提交；是否 `git init` 由用户另行决定。
+- 仓库已 `git init`（分支 `main`，基线提交 `a761593`）。每个任务结束时提交一次：`git add -A && git commit -m "task N: <一句话>"`，消息末尾固定加一行 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
 - 零构建：manifest 的 `js` 顺序必须是 `data.js → engine.js → view-model.js → components.js → styles.js → content.js`。
 - 只读：不写 `localStorage`，不调用任何游戏接口，不发 XHR/WebSocket。唯一网络行为是加载游戏自身的图片。
 - 图标基址：`const ASSET_BASE = self.__eggLensAssetBase || "https://pokecatch-online.app"`；路径 `assets/items/mystery-egg.png`、`assets/pokemon/art/still/{id}.png`、`assets/pokemon/art/shiny/still/{id}.png`、`assets/items/belue-berry.png`。
@@ -196,7 +196,7 @@ Expected: PASS（5 tests）
 - [ ] **Step 6: 检查点**
 
 Run: `TZ=Asia/Shanghai node --test tests/`
-Expected: 全绿。（目录非 git 仓库，不做提交。）
+Expected: 全绿。然后提交：`git add -A && git commit -m "task 1: pending berry simulation + canBreed"`（附 Co-Authored-By 行）。
 
 ---
 
