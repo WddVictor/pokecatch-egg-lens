@@ -322,11 +322,21 @@
         + group("blocked", "等条件", groups.blocked)
         + group("unknown", "暂无来源", groups.unknown);
 
+      const errorNote = model.missingError && body
+        ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>`
+        : "";
+      const empty = body
+        ? ""
+        : model.missingError
+          ? `<p class="dex-note">来源数据读取失败，无法判断这个地区是否已经补齐。</p>`
+          : `<p class="dex-empty">这个地区的图鉴已经补齐了</p>`;
       return summary
         + (model.plannerAvailable === false
           ? `<p class="dex-note">无法读取持有宝可梦，进化来源未计算</p>`
           : "")
-        + (body || `<p class="dex-empty">这个地区的图鉴已经补齐了</p>`)
+        + errorNote
+        + body
+        + empty
         + `<p class="dex-no-matches dex-empty" hidden>没有符合搜索的缺失宝可梦</p>`;
     }
 

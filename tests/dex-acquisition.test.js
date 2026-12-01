@@ -89,3 +89,11 @@ test("来源带结构化 chips、regionKey 与 regionOpen", () => {
     .sources.find((source) => source.type === "剧情赠送");
   assert.equal(locked.regionOpen, false);
 });
+
+test("季节与潮汐来源带对应 chip", () => {
+  const unova = at(dex({ dex: {}, adv: { chapter: 74, unlocked: 74 } }, "unova"), 585, "龙螺旋之塔");
+  assert.ok(unova.chips.some((chip) => chip.kind === "season"));
+
+  const hoenn = at(dex({ dex: {}, adv: { chapter: 39, unlocked: 39 } }, "hoenn"), 361, "冰之间");
+  assert.ok(hoenn.chips.some((chip) => chip.kind === "tide"));
+});

@@ -70,10 +70,28 @@ test("dexChecklist：摘要、分组、卡片、跳转与 used 子组", () => {
   assert.match(html, /<h4 class="dex-subtitle">机会已用<\/h4>/);
   assert.match(html, /<h4 class="dex-subtitle">资料未收录<\/h4>/);
   assert.match(html, /全部 2 处来源/);
+  assert.match(html, /data-id="1" data-status="ready"/);
+  assert.match(html, /class="dex-no">#001/);
+  assert.match(html, /class="dex-name">妙蛙种子/);
+  assert.match(html, /class="dex-pill" data-status="ready">现在能补/);
+  assert.match(html, /data-dex-toggle="1" aria-expanded="false"/);
+  assert.match(html, /data-dex-ways="1" hidden/);
+  assert.match(html, /class="dex-way" data-status="ready"/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /style=|onclick=/);
 });
 
 test("dexChecklist：没有模型时显示无存档", () => {
   assert.match(comp.dexChecklist(null), /没有找到可读取的本地存档/);
+});
+
+test("dexChecklist：来源读取失败显示错误提示，不显示已补齐", () => {
+  const html = comp.dexChecklist({
+    ...model,
+    entries: [],
+    counts: { ready: 0, blocked: 0, unknown: 0 },
+    missingError: true,
+  });
+  assert.match(html, /来源数据读取失败/);
+  assert.doesNotMatch(html, /这个地区的图鉴已经补齐了/);
 });

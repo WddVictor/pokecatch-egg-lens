@@ -53,11 +53,9 @@
       return total;
     }
 
-    function formatRoamDuration(ms) {
-      if (roam && typeof roam.formatDuration === "function") return roam.formatDuration(ms);
-      if (ms == null || !Number.isFinite(+ms)) return "—";
-      const total = Math.max(0, Math.floor(+ms / 60000));
-      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+    function formatRoamMinutes(ms) {
+      if (ms == null || !Number.isFinite(+ms) || +ms <= 0) return "";
+      return `剩 ${Math.max(1, Math.ceil(+ms / 60000))} 分`;
     }
 
     function nowInfo(now) {
@@ -153,8 +151,9 @@
       if (row.chapterLabel) {
         chips.push({ kind: "roam", label: row.chapterLabel, state: row.status === "here" ? "active" : "met" });
       }
-      if (row.remainMs != null) {
-        chips.push({ kind: "roam", label: `剩 ${formatRoamDuration(row.remainMs)}`, state: "met" });
+      const remain = formatRoamMinutes(row.remainMs);
+      if (remain) {
+        chips.push({ kind: "roam", label: remain, state: "met" });
       }
       if (row.weatherName) {
         chips.push({ kind: "weather", label: row.weatherName, state: "met" });
@@ -176,11 +175,7 @@
         chapter,
         chapterName: row.chapterName || "",
         chips,
-        detail: [
-          row.chapterLabel,
-          row.remainMs != null ? `剩 ${formatRoamDuration(row.remainMs)}` : "",
-          row.weatherName,
-        ].filter(Boolean).join(" · "),
+        detail: [row.chapterLabel, remain, row.weatherName].filter(Boolean).join(" · "),
         alternative: null,
         jump: ready && chapter != null ? { regionKey, chapter } : null,
         jumpBlocked: !unlocked ? `先解锁${regionName}` : null,
@@ -295,10 +290,12 @@
       }
 
       let missing = [];
+      let missingError = false;
       try {
         missing = acquisition.missing(save, region, now) || [];
       } catch (error) {
         missing = [];
+        missingError = true;
       }
 
       let roamRows = [];
@@ -333,6 +330,7 @@
         missingCount: entries.length,
         counts,
         plannerAvailable: !!plan,
+        missingError,
         now: nowInfo(now),
         entries,
       };

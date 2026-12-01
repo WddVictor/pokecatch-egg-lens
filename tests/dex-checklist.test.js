@@ -179,6 +179,28 @@ test("游走神兽合并为 ready 来源，天气只展示", () => {
   assert.equal(entry.primary.kind, "roamer");
   assert.deepEqual(entry.primary.jump, { regionKey: "johto", chapter: 20 });
   assert.ok(entry.primary.chips.some((chip) => chip.label === "雷雨" && chip.state === "met"));
+  const remain = entry.primary.chips.find((chip) => chip.label.startsWith("剩 "));
+  assert.equal(remain.label, "剩 2 分");
+});
+
+test("游走神兽：到期时不给倒计时，只标位置待刷新", () => {
+  const roam = {
+    analyze: () => ({ rows: [{
+      id: 243, name: "雷公", region: "johto", regionName: "城都", status: "expired",
+      at: { ch: 20 }, chapter: 20, chapterName: "第7章", chapterLabel: "城都 · 第7章",
+      remainMs: -1000, weatherName: "雷雨", unlocked: true, caught: false,
+    }] }),
+    formatDuration: () => "12:00",
+  };
+  const entry = make({
+    planner: { analyze: () => emptyPlan("johto") },
+    acquisition: { missing: () => [{ id: 243, name: "雷公", sources: [] }] },
+    roam,
+  }).build(makeSave({ adv: { chapter: 14, unlocked: 14, badges: [], gifts: {} } }), NOW, "johto").entries[0];
+  assert.equal(entry.status, "blocked");
+  assert.equal(entry.primary.jump, null);
+  assert.ok(entry.primary.chips.some((chip) => chip.label === "位置待刷新" && chip.state === "waiting"));
+  assert.ok(!entry.primary.chips.some((chip) => chip.label.startsWith("剩 ")));
 });
 
 test("jumpRefusal 顺序：jumping → roam → chapter", () => {
@@ -196,4 +218,76 @@ test("build 不修改输入存档", () => {
   const before = JSON.stringify(save);
   checklist.build(save, NOW, "kanto");
   assert.equal(JSON.stringify(save), before);
+});
+
+test("blocked 条目的首选来源优先 conditional", () => {
+  const conditional = {
+    kind: "wild", type: "野外捕捉", place: "常青森林", region: "关都", regionKey: "kanto",
+    chapter: "灰色徽章", index: 0, status: "conditional", detail: "看游戏天气",
+    regionOpen: true, chips: [{ kind: "weather", label: "看游戏天气", state: "unknown" }],
+  };
+  const lockedGift = {
+    kind: "gift", type: "剧情赠送", place: "大木博士的研究所", region: "城都", regionKey: "johto",
+    chapter: "飞翼徽章", index: 14, status: "blocked", detail: "先解锁城都",
+    regionOpen: false, chips: [{ kind: "region", label: "先解锁城都", state: "waiting" }],
+  };
+  const entry = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [lockedGift, conditional] }] },
+  }).build(makeSave(), NOW, "kanto").entries[0];
+  assert.equal(entry.status, "blocked");
+  assert.equal(entry.primary.status, "conditional");
+});
+
+test("游走神兽：locked/away/expired/caught 的归类", () => {
+  const base = {
+    id: 243, name: "雷公", region: "johto", regionName: "城都", at: { ch: 20 },
+    chapter: 20, chapterName: "第7章", chapterLabel: "城都 · 第7章",
+    remainMs: 72000, weatherName: "雷雨", caught: false,
+  };
+  const build = (row) => make({
+    planner: { analyze: () => emptyPlan("johto") },
+    acquisition: { missing: () => [{ id: 243, name: "雷公", sources: [] }] },
+    roam: { analyze: () => ({ rows: [{ ...base, ...row }] }), formatDuration: () => "12:00" },
+  }).build(makeSave({ adv: { chapter: 14, unlocked: 14, badges: [], gifts: {} } }), NOW, "johto").entries[0];
+
+  const locked = build({ unlocked: false, status: "locked" });
+  assert.equal(locked.status, "blocked");
+  assert.equal(locked.primary.status, "blocked");
+  assert.match(locked.primary.jumpBlocked, /^先解锁/);
+
+  const away = build({ unlocked: true, status: "away" });
+  assert.equal(away.status, "ready");
+  assert.deepEqual(away.primary.jump, { regionKey: "johto", chapter: 20 });
+
+  const expired = build({ unlocked: true, status: "expired", remainMs: -1 });
+  assert.equal(expired.status, "blocked");
+  assert.equal(expired.primary.jump, null);
+  assert.ok(expired.primary.chips.some((chip) => chip.label === "位置待刷新"));
+
+  const caught = build({ unlocked: true, status: "caught" });
+  assert.equal(caught.status, "unknown");
+  assert.equal(caught.usedOnly, true);
+  assert.equal(caught.primary.status, "used");
+});
+
+test("混合状态的条目按 ready → blocked → unknown 排序", () => {
+  const model = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [
+      { id: 6, name: "喷火龙", sources: [] },
+      { id: 2, name: "妙蛙草", sources: [blocked] },
+      { id: 1, name: "妙蛙种子", sources: [wild] },
+    ] },
+  }).build(makeSave(), NOW, "kanto");
+  assert.deepEqual(model.entries.map((entry) => entry.id), [1, 2, 6]);
+});
+
+test("来源读取失败时标记 missingError，而不是假装地区已补齐", () => {
+  const model = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => { throw new Error("boom"); } },
+  }).build(makeSave(), NOW, "kanto");
+  assert.equal(model.missingError, true);
+  assert.deepEqual(model.entries, []);
 });
