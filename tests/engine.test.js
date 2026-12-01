@@ -74,3 +74,18 @@ test("planFor：不可产目标返回错误", () => {
   const p = eng.planFor(makeSave({}), 132, NOW);
   assert.equal(p.ok, false);
 });
+
+test("planFor：假设已有百变怪，存档里没有也能预测", () => {
+  const p = eng.planFor(makeSave({ mons: [{ mon: { id: 133 } }] }), 133, NOW, { scan: 3000 });
+  assert.equal(p.ok, true);
+  assert.equal(p.firstBerry.k, 36);
+  assert.equal(p.firstBerry.at, NOW + EGG_GOAL);
+});
+
+test("planFor：蛋槽满时暂停，不预测首闪", () => {
+  const eggs = [1, 2, 3, 4].map((n) => ({ id: 133, k: n, hatchAt: NOW + 1000 * n }));
+  const p = eng.planFor(makeSave({ eggs }), 133, NOW, { scan: 3000 });
+  assert.equal(p.ok, true);
+  assert.equal(p.firstNatural, null);
+  assert.equal(p.firstBerry, null);
+});

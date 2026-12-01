@@ -334,11 +334,11 @@
       const capacity = eggCapacity(save);
       const paused = eggs.length >= capacity;
       const nextK = nextEggK(save);
-      const ditto = (save.pension?.mons || []).some((entry) => entry.mon.id === DITTO);
       const lastTick = +save.pension?.tick || now;
       const elapsed = Math.max(0, now - lastTick);
       const progress = Math.min(EGG_GOAL, (+save.pension?.egg || 0) + elapsed);
-      const nextLayAt = paused || !ditto ? null : now + Math.max(0, EGG_GOAL - progress);
+      // 假设里面已经有百变怪，只受蛋槽是否已满影响。
+      const nextLayAt = paused ? null : now + Math.max(0, EGG_GOAL - progress);
       const eggId = eggSpecies(targetId, openRegions);
       const rawScan = +options.scan;
       const scan = Number.isFinite(rawScan) ? Math.floor(Math.max(1, Math.min(5000, rawScan))) : 5000;
