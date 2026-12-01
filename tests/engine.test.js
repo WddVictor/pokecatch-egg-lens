@@ -33,6 +33,13 @@ test("蛋槽满时暂停且 nextLayAt 为 null，不抛错", () => {
   assert.equal(a.nextLayAt, null);
 });
 
+test("暂停时不产生时间线与喂果方案", () => {
+  const eggs = [1, 2, 3, 4].map((n) => ({ id: 133, k: n, hatchAt: NOW + 1000 * n }));
+  const a = eng.analyze(makeSave({ eggs, items: { "belue-berry": 3 } }), NOW, { lookahead: 5, scan: 300 });
+  assert.deepEqual(a.timeline, []);
+  assert.deepEqual(a.berryPlan, []);
+});
+
 test("没有百变怪时不产蛋：nextLayAt 为 null，时间线为空", () => {
   const a = eng.analyze(makeSave({ mons: [{ mon: { id: 133 } }] }), NOW);
   assert.equal(a.ditto, false);

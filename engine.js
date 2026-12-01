@@ -224,8 +224,9 @@
         remainingMs: egg.hatchAt != null ? Math.max(0, egg.hatchAt - now) : null,
       }));
 
+      // 暂停（蛋槽满）、无百变怪或无可育亲本时下一颗没有产出时间，也就不预测后续任何蛋。
       const timeline = [];
-      if (ditto) {
+      if (nextLayAt != null) {
         for (let i = 0; i < lookahead; i++) {
           const k = nextK + i;
           const natural = simulate(k, false, ctx);
