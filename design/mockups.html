@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蛋镜 · 版式候选</title>
+<style>
+  :root{
+    --bg:#0b0c10; --panel:#15171d; --card:#1a1d25; --line:#262a34;
+    --text:#e9eaf0; --muted:#8d91a0; --dim:#636775;
+    --amber:#e9b85f; --amber-soft:rgba(233,184,95,.09);
+    --green:#7fdca7;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .page{max-width:1480px;margin:0 auto;padding:36px 28px 64px}
+  .page > header{margin-bottom:30px;max-width:640px}
+  .page h1{font-size:22px;margin:0 0 6px;letter-spacing:.01em}
+  .page header p{margin:0;color:var(--muted);font-size:13px}
+  .stack{display:flex;flex-wrap:wrap;gap:40px;align-items:flex-start}
+  .variant{width:470px;max-width:100%}
+  .vhead{margin-bottom:12px;min-height:58px}
+  .vhead h2{font-size:14px;margin:8px 0 4px;font-weight:650;letter-spacing:.01em}
+  .vhead p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+  .tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.08em;
+    color:#1b1508;background:var(--amber);padding:2px 7px;border-radius:4px}
+  .tag.alt{background:#2a2e3a;color:var(--muted)}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    overflow:hidden;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+  .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line)}
+  .brand{font-weight:700;font-size:14px;color:#f0dfb6;letter-spacing:.02em}
+  .local{font-size:9px;font-weight:800;letter-spacing:.09em;color:#82d9a6;
+    border:1px solid #2c5f45;background:#0f241a;border-radius:4px;padding:1px 5px}
+  .grow{flex:1}
+  .ghost{border:0;background:none;color:var(--dim);font-size:14px;cursor:pointer;padding:2px 4px}
+  .ghost:hover{color:var(--text)}
+
+  .act{margin:12px 14px 0;padding:12px 14px;border-radius:11px;
+    background:var(--amber-soft);border:1px solid rgba(233,184,95,.28)}
+  .act-head{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#f3d79a}
+  .act-head .led{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none;
+    box-shadow:0 0 0 3px rgba(233,184,95,.16)}
+  .act-sub{margin:5px 0 8px 16px;color:#cfc6b1;font-size:12.5px}
+  .act-meta{margin-left:16px;display:flex;gap:14px;color:var(--muted);font-size:11.5px;
+    font-variant-numeric:tabular-nums}
+
+  .seg{display:flex;gap:3px;margin:12px 14px 0;background:#101218;border:1px solid var(--line);
+    border-radius:9px;padding:3px}
+  .seg button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;
+    padding:6px 0;border-radius:7px;cursor:pointer}
+  .seg button.on{background:#282c37;color:var(--text);font-weight:600}
+
+  .cols{display:grid;grid-template-columns:52px 1fr 38px 38px;gap:0 8px;
+    padding:12px 14px 0;color:var(--dim);font-size:10px;letter-spacing:.05em}
+  .cols span:nth-child(n+3){text-align:center}
+  .day{padding:13px 14px 3px;color:var(--muted);font-size:10.5px;font-weight:650;letter-spacing:.08em}
+  .row{display:grid;grid-template-columns:52px 1fr 38px 38px;gap:0 8px;align-items:center;
+    padding:8px 14px;border-top:1px solid #1d2028;position:relative}
+  .row .time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .row .mon b{display:block;font-size:13px;font-weight:600;color:var(--text)}
+  .row .mon em{display:block;font-style:normal;font-size:10.5px;color:var(--dim);margin-top:1px}
+  .row .col{text-align:center;color:#3f434f;font-size:13px}
+  .row .col.green{color:var(--green)}
+  .row .col.amber{color:var(--amber)}
+  .row.flip{background:linear-gradient(90deg,var(--amber-soft),transparent 72%)}
+  .row.flip::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--amber)}
+  .row.flip .time{color:#f0d698}
+  .more{padding:9px 14px;color:var(--dim);font-size:11.5px;border-top:1px solid #1d2028;text-align:center}
+  .foot{padding:11px 14px 13px;color:var(--dim);font-size:10.5px;line-height:1.6;border-top:1px solid #1d2028}
+
+  .banner{display:flex;align-items:center;gap:8px;margin:12px 14px 0;padding:8px 12px;
+    border-radius:9px;background:var(--amber-soft);border:1px solid rgba(233,184,95,.22);
+    color:#e7cf9e;font-size:12px;font-variant-numeric:tabular-nums}
+  .footbar{padding:10px 14px 13px;border-top:1px solid var(--line);margin-top:6px}
+  .footbar button{width:100%;padding:9px;border-radius:9px;border:1px solid var(--line);
+    background:#1b1e26;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer}
+  .footbar button:hover{color:var(--text);border-color:#343947}
+
+  .search{display:flex;align-items:center;gap:8px;margin:12px 14px 0;padding:8px 11px;
+    background:#101218;border:1px solid var(--line);border-radius:9px}
+  .search span{color:var(--dim);font-size:13px}
+  .search input{flex:1;border:0;background:none;outline:0;color:var(--text);font:inherit;font-size:12.5px}
+  .search input::placeholder{color:var(--dim)}
+  .chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 14px 0;font-size:11px;color:var(--dim)}
+  .chip{border:1px solid var(--line);background:#1a1d25;color:#b9bdc9;border-radius:999px;
+    padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
+  .chip:hover{color:var(--text);border-color:#343947}
+
+  .res{margin:12px 14px 14px;padding:13px 14px;border-radius:11px;background:var(--card);
+    border:1px solid var(--line)}
+  .res-top{display:flex;align-items:baseline;gap:6px}
+  .res-top b{font-size:15px}
+  .res-top em{font-style:normal;color:var(--dim);font-size:11px}
+  .res-top .push{margin-left:auto}
+  .pill{font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;letter-spacing:.02em}
+  .pill.amber{color:#f3d79a;background:var(--amber-soft);border:1px solid rgba(233,184,95,.3)}
+  .pill.green{color:#9de9bc;background:rgba(127,220,167,.09);border:1px solid rgba(127,220,167,.28)}
+  .res-big{margin-top:9px;font-size:18px;font-weight:650;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+  .res-big span{font-size:11px;color:var(--muted);font-weight:500;margin-left:6px}
+  .res-line{margin-top:4px;font-size:12px;color:#e7cf9e}
+  .res-prob{margin-top:3px;font-size:10.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .res-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin-top:11px;background:var(--line);
+    border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .res-grid > div{background:#191c23;padding:8px 10px}
+  .res-grid span{display:block;color:var(--dim);font-size:10px;margin-bottom:2px}
+  .res-grid b{font-size:11.5px;font-weight:600;color:#cfd2db}
+  .res-note{margin-top:10px;font-size:10.5px;color:var(--dim);line-height:1.55}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>蛋镜 · 版式候选</h1>
+    <p>示意数据，不是游戏截图。面板宽度按现在的 470px 画；时间为产蛋时间，孵化再 +4 小时。</p>
+  </header>
+
+  <div class="stack">
+
+    <!-- ============ A ============ -->
+    <section class="variant">
+      <div class="vhead">
+        <span class="tag">推荐</span>
+        <h2>A · 结论卡 + 切换</h2>
+        <p>打开就看到"要不要动手"，时间表紧随其后；查询是第二个视图。</p>
+      </div>
+      <div class="panel">
+        <div class="bar">
+          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="grow"></span><button class="ghost" title="刷新">↻</button>
+        </div>
+
+        <div class="act">
+          <div class="act-head"><span class="led"></span>现在喂 1 个谜芝果</div>
+          <div class="act-sub">21:14 这颗蛋自然不闪，喂果会闪</div>
+          <div class="act-meta"><span>窗口 17:14–21:14</span><span>库存 3</span><span>还剩 3 小时 44 分</span></div>
+        </div>
+
+        <div class="seg"><button class="on">时间</button><button>按宝可梦</button></div>
+
+        <div class="cols"><span></span><span>蛋</span><span>自然</span><span>喂果</span></div>
+
+        <div class="day">今天 · 12/01</div>
+        <div class="row flip">
+          <span class="time">21:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col amber">✦</span>
+        </div>
+
+        <div class="day">明天 · 12/02</div>
+        <div class="row">
+          <span class="time">01:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">05:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">09:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col green">✦</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">13:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">17:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+
+        <div class="more">还有 54 颗 · 展开</div>
+        <div class="foot">✦ 喂果 = 下一颗蛋带谜芝果 · 只读本地存档</div>
+      </div>
+    </section>
+
+    <!-- ============ B ============ -->
+    <section class="variant">
+      <div class="vhead">
+        <span class="tag alt">备选</span>
+        <h2>B · 一行提示 + 底部查询</h2>
+        <p>结论压成一行，省出约 40px 给列表；查询固定在底部，不占平时空间。</p>
+      </div>
+      <div class="panel">
+        <div class="bar">
+          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="grow"></span><button class="ghost" title="刷新">↻</button>
+        </div>
+
+        <div class="banner"><span>17:14–21:14 喂 1 个谜芝果</span><span style="color:var(--muted)">→ 21:14 会闪 · 库存 3</span></div>
+
+        <div class="cols"><span></span><span>蛋</span><span>自然</span><span>喂果</span></div>
+
+        <div class="day">今天 · 12/01</div>
+        <div class="row flip">
+          <span class="time">21:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col amber">✦</span>
+        </div>
+
+        <div class="day">明天 · 12/02</div>
+        <div class="row">
+          <span class="time">01:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">05:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">09:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col green">✦</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">13:14</span>
+          <span class="mon"><b>露力丽</b><em>#298 · 亲本 玛丽露</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+        <div class="row">
+          <span class="time">17:14</span>
+          <span class="mon"><b>皮丘</b><em>#172 · 亲本 皮卡丘</em></span>
+          <span class="col">—</span><span class="col">—</span>
+        </div>
+
+        <div class="more">还有 54 颗 · 展开</div>
+        <div class="footbar"><button>⌕ 查某只宝可梦</button></div>
+      </div>
+    </section>
+
+    <!-- ============ C ============ -->
+    <section class="variant">
+      <div class="vhead">
+        <span class="tag alt">配套</span>
+        <h2>C · 按宝可梦视图</h2>
+        <p>A / B 的第二个视图：搜任意一只，按"假设把它放进培育屋"来算。</p>
+      </div>
+      <div class="panel">
+        <div class="bar">
+          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="grow"></span><button class="ghost" title="刷新">↻</button>
+        </div>
+
+        <div class="seg"><button>时间</button><button class="on">按宝可梦</button></div>
+
+        <div class="search"><span>⌕</span><input placeholder="输入名字或图鉴号，如 露力丽 / 298"></div>
+        <div class="chips"><span>当前可产</span><button class="chip">露力丽</button><button class="chip">皮丘</button><button class="chip">伊布</button></div>
+
+        <div class="res">
+          <div class="res-top"><b>露力丽</b><em>#298</em><span class="push"></span><span class="pill amber">喂果 ✦</span></div>
+          <div class="res-big">12/03 14:02<span>第 12 颗</span></div>
+          <div class="res-line">在 12/03 10:02–14:02 之间喂 1 个谜芝果</div>
+          <div class="res-prob">普通亲本：自然 0.20% · 喂果 0.39%</div>
+
+          <div class="res-grid">
+            <div><span>不喂果</span><b>第 89 颗 · 12/16</b></div>
+            <div><span>换成闪光亲本</span><b>第 3 颗 · 12/01 23:00</b></div>
+          </div>
+          <div class="res-note">假设现在把 露力丽 + 百变怪 放进培育屋，k 从当前计数继续。闪光亲本的自然概率是 6.25%。</div>
+        </div>
+
+        <div class="foot">结果随存档重算；换亲本前先看这颗蛋是不是真的要等。</div>
+      </div>
+    </section>
+
+  </div>
+</div>
+</body>
+</html>

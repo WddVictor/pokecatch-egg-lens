@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蛋镜 · 蛋盘</title>
+<style>
+  :root{
+    --bg:#0a0b0f; --panel:#14161c; --line:#252a34;
+    --text:#e8eaf0; --muted:#8b90a0; --dim:#5e6371;
+    --red:#ff6464; --gold:#ffc247;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .page{max-width:1180px;margin:0 auto;padding:36px 28px 64px}
+  .page>header{margin-bottom:28px;max-width:660px}
+  .page h1{font-size:22px;margin:0 0 6px}
+  .page header p{margin:0;color:var(--muted);font-size:13px}
+  .stack{display:flex;flex-wrap:wrap;gap:40px;align-items:flex-start}
+  .variant{width:470px;max-width:100%}
+  .vhead{margin-bottom:12px;min-height:46px}
+  .vhead h2{font-size:14px;margin:0 0 4px;font-weight:650}
+  .vhead p{margin:0;color:var(--muted);font-size:12px}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    box-shadow:0 18px 48px rgba(0,0,0,.45)}
+  .panel.floating{overflow:visible}
+  .panel.clip{overflow:hidden}
+  .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);
+    border-radius:14px 14px 0 0}
+  .brand{font-weight:700;font-size:14px;color:#f0dfb6;letter-spacing:.02em}
+  .local{font-size:9px;font-weight:800;letter-spacing:.09em;color:#82d9a6;
+    border:1px solid #2c5f45;background:#0f241a;border-radius:4px;padding:1px 5px}
+  .grow{flex:1}
+  .stock{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .ghost{border:0;background:none;color:var(--dim);font-size:14px;cursor:pointer;padding:2px 4px}
+
+  .seg{display:flex;gap:3px;margin:12px 14px 0;background:#0f1117;border:1px solid var(--line);border-radius:9px;padding:3px}
+  .seg button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:5px 0;border-radius:7px;cursor:pointer}
+  .seg button.on{background:#272b35;color:var(--text);font-weight:600}
+  .banner{margin:10px 14px 0;padding:8px 11px;border-radius:9px;font-size:11.5px;color:#ecd6a2;
+    background:rgba(255,194,71,.07);border:1px solid rgba(255,194,71,.22);font-variant-numeric:tabular-nums}
+  .banner span{color:var(--muted)}
+
+  .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:16px 2px;padding:16px 14px 8px}
+  .cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px}
+  .eggwrap{position:relative;width:48px;height:48px;display:grid;place-items:center}
+  .egg{width:48px;height:48px;image-rendering:pixelated;position:relative;z-index:2;
+    filter:drop-shadow(0 2px 0 rgba(0,0,0,.45))}
+  .g-red .egg,.g-gold .egg{filter:
+    drop-shadow(1px 0 0 rgba(var(--g1),.95)) drop-shadow(-1px 0 0 rgba(var(--g1),.95))
+    drop-shadow(0 1px 0 rgba(var(--g1),.95)) drop-shadow(0 -1px 0 rgba(var(--g1),.95))
+    drop-shadow(1px 1px 0 rgba(var(--g1),.8)) drop-shadow(-1px -1px 0 rgba(var(--g1),.8))
+    drop-shadow(1px -1px 0 rgba(var(--g1),.8)) drop-shadow(-1px 1px 0 rgba(var(--g1),.8))
+    drop-shadow(3px 0 0 rgba(var(--g2),.42)) drop-shadow(-3px 0 0 rgba(var(--g2),.42))
+    drop-shadow(0 3px 0 rgba(var(--g2),.42)) drop-shadow(0 -3px 0 rgba(var(--g2),.42))
+    drop-shadow(3px 3px 0 rgba(var(--g2),.22)) drop-shadow(-3px -3px 0 rgba(var(--g2),.22))
+    drop-shadow(3px -3px 0 rgba(var(--g2),.22)) drop-shadow(-3px 3px 0 rgba(var(--g2),.22))}
+  .g-red .egg{--g1:255,96,90;--g2:255,140,125}
+  .g-gold .egg{--g1:255,196,84;--g2:255,214,132}
+  .berry{position:absolute;top:-7px;right:-8px;z-index:4;width:17px;height:17px;
+    filter:drop-shadow(0 1px 0 rgba(0,0,0,.55))}
+  .mon{height:28px;width:auto;image-rendering:auto;opacity:.95;margin-top:-5px;position:relative;z-index:3}
+  .when{font-size:9.5px;color:#6f7482;white-space:nowrap;margin-top:1px;letter-spacing:.01em}
+
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 14px 12px;font-size:10px;color:var(--muted)}
+  .legend b{font-weight:600;color:#b9bfcc;font-variant-numeric:tabular-nums}
+  .legend i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+  .legend i.red{background:var(--red);box-shadow:0 0 6px rgba(255,86,86,.85)}
+  .legend i.gold{background:var(--gold);box-shadow:0 0 6px rgba(255,192,74,.8)}
+  .legend .bleg{width:14px;height:14px;vertical-align:-3px;margin-right:5px}
+  .bleg-wrap{position:relative;display:inline-block;width:14px;height:14px;vertical-align:-3px;margin-right:4px}
+  .bleg-wrap .bleg{margin:0;vertical-align:top}
+  .bleg-wrap .chk{position:absolute;right:-4px;bottom:-4px;width:11px;height:11px;border-radius:50%;
+    background:#2f9e5f;color:#eafff2;font-size:7px;line-height:10px;text-align:center;font-style:normal;
+    font-weight:800;border:1px solid #0e2c1a;box-shadow:0 1px 0 rgba(0,0,0,.45)}
+  .foot{padding:10px 14px 12px;border-top:1px solid #1e222b;color:var(--dim);font-size:10px;
+    font-variant-numeric:tabular-nums}
+
+  .cell.showtip{z-index:30}
+  .tip{position:absolute;bottom:calc(100% + 12px);left:50%;transform:translateX(-50%);
+    width:238px;background:#1a1e27;border:1px solid #333a49;border-radius:11px;
+    padding:10px 12px 9px;box-shadow:0 16px 40px rgba(0,0,0,.62);z-index:40;text-align:left}
+  .tip::after{content:"";position:absolute;top:100%;left:50%;margin-left:-6px;
+    border:6px solid transparent;border-top-color:#333a49}
+  .tip-h{display:flex;align-items:center;gap:8px}
+  .tip-mon{height:40px;width:auto}
+  .tip-name b{display:block;font-size:13px;line-height:1.25}
+  .tip-name em{font-style:normal;font-size:10px;color:var(--dim)}
+  .pill{margin-left:auto;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+  .pill.gold{color:#f3d79a;background:rgba(255,192,74,.1);border:1px solid rgba(255,192,74,.32)}
+  .tip-when{margin-top:7px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .tip-row{display:flex;justify-content:space-between;gap:10px;margin-top:6px;font-size:10.5px;color:var(--dim)}
+  .tip-row b{font-weight:600;color:#c9cedb;display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+  .mini{height:16px;width:auto}
+  .tip-feed{margin-top:8px;padding:6px 8px;border-radius:7px;background:rgba(255,192,74,.07);
+    border:1px solid rgba(255,192,74,.22);color:#e7cf9e;font-size:10.5px;font-variant-numeric:tabular-nums}
+  .tip-foot{margin-top:8px;font-size:9.5px;color:#575c69}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>蛋镜 · 蛋盘</h1>
+    <p>蛋和宝可梦图标直接取自游戏自己的资源（mystery-egg 与 art/still）；红 = 普通亲本出闪，金 = 闪光亲本出闪，果标 = 要喂果，带勾 = 已生效。示例数据。</p>
+  </header>
+
+  <div class="stack">
+
+    <!-- 默认 -->
+    <section class="variant">
+      <div class="vhead">
+        <h2>蛋盘</h2>
+        <p>一颗蛋一个格子，悬停看详情；一行 6 颗 = 24 小时（4 小时一颗）。</p>
+      </div>
+      <div class="panel clip">
+        <div class="bar">
+          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="grow"></span><span class="stock">靛莓果 3</span>
+          <button class="ghost" title="刷新">↻</button>
+        </div>
+
+        <div class="seg"><button class="on">时间</button><button>按宝可梦</button></div>
+
+        <div class="banner">17:14–21:14 喂 1 个靛莓果 <span>→ 21:14 这颗会闪</span></div>
+
+        <div class="grid">
+          <div class="cell"><div class="eggwrap g-gold"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周二 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 01:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 05:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 09:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 17:14</span></div>
+
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 01:14</span></div>
+          <div class="cell"><div class="eggwrap g-red"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 05:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 09:14</span></div>
+          <div class="cell"><div class="eggwrap g-gold"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 17:14</span></div>
+
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周五 01:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 05:14</span></div>
+          <div class="cell"><div class="eggwrap g-gold"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 09:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周五 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 17:14</span></div>
+        </div>
+
+        <div class="legend">
+          <span><i class="red"></i>普通亲本出闪 <b>0.20%</b> · 喂果 <b>0.39%</b></span>
+          <span><i class="gold"></i>闪光亲本出闪 <b>6.25%</b> · 喂果 <b>12.5%</b></span>
+          <span><img class="bleg" src="assets/belue.png" alt="">需喂 1 个靛莓果</span>
+          <span><span class="bleg-wrap"><img class="bleg" src="assets/belue.png" alt=""><i class="chk">✓</i></span>已生效</span>
+        </div>
+        <div class="foot">蛋槽 2/4 · 下一颗 21:14 产出 · 孵化再 +4h · 悬停看详情，点击钉住</div>
+      </div>
+    </section>
+
+    <!-- 悬停 -->
+    <section class="variant">
+      <div class="vhead">
+        <h2>悬停 / 点击</h2>
+        <p>指针停在蛋上出浮窗：物种、产出与孵化、亲本、两种概率、喂果窗口。</p>
+      </div>
+      <div class="panel floating">
+        <div class="bar">
+          <span class="brand">蛋镜</span><span class="local">LOCAL</span>
+          <span class="grow"></span><span class="stock">靛莓果 3</span>
+          <button class="ghost" title="刷新">↻</button>
+        </div>
+
+        <div class="seg"><button class="on">时间</button><button>按宝可梦</button></div>
+
+        <div class="banner">17:14–21:14 喂 1 个靛莓果 <span>→ 21:14 这颗会闪</span></div>
+
+        <div class="grid">
+          <div class="cell"><div class="eggwrap g-gold"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周二 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 01:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 05:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 09:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周三 17:14</span></div>
+
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周三 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 01:14</span></div>
+          <div class="cell"><div class="eggwrap g-red"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 05:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 09:14</span></div>
+          <div class="cell"><div class="eggwrap g-gold"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周四 17:14</span></div>
+
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周四 21:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周五 01:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 05:14</span></div>
+          <div class="cell showtip">
+            <div class="eggwrap g-gold"><img class="berry" src="assets/belue.png" alt="靛莓果"><img class="egg" src="assets/egg.png" alt=""></div>
+            <img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 09:14</span>
+            <div class="tip">
+              <div class="tip-h">
+                <img class="tip-mon" src="assets/298-shiny.png" alt="">
+                <div class="tip-name"><b>露力丽</b><em>#298 · 闪光</em></div>
+                <span class="pill gold">喂果闪</span>
+              </div>
+              <div class="tip-when">周五 09:14 产出 · 13:14 孵化</div>
+              <div class="tip-row"><span>亲本</span><b><img class="mini" src="assets/183-shiny.png" alt="">玛丽露（闪光）</b></div>
+              <div class="tip-row"><span>概率</span><b>自然 6.25% · 喂果 12.5%</b></div>
+              <div class="tip-feed"><img src="assets/belue.png" alt="" style="width:14px;height:14px;vertical-align:-2px;margin-right:5px">05:14–09:14 喂 1 个靛莓果</div>
+              <div class="tip-foot">第 16 颗 · 点击钉住</div>
+            </div>
+          </div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/172.png" alt="皮丘"><span class="when">周五 13:14</span></div>
+          <div class="cell"><div class="eggwrap"><img class="egg" src="assets/egg.png" alt=""></div><img class="mon" src="assets/298.png" alt="露力丽"><span class="when">周五 17:14</span></div>
+        </div>
+
+        <div class="legend">
+          <span><i class="red"></i>普通亲本出闪 <b>0.20%</b> · 喂果 <b>0.39%</b></span>
+          <span><i class="gold"></i>闪光亲本出闪 <b>6.25%</b> · 喂果 <b>12.5%</b></span>
+          <span><img class="bleg" src="assets/belue.png" alt="">需喂 1 个靛莓果</span>
+          <span><span class="bleg-wrap"><img class="bleg" src="assets/belue.png" alt=""><i class="chk">✓</i></span>已生效</span>
+        </div>
+        <div class="foot">蛋槽 2/4 · 下一颗 21:14 产出 · 孵化再 +4h</div>
+      </div>
+    </section>
+
+  </div>
+</div>
+</body>
+</html>
