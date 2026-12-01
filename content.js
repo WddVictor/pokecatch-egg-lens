@@ -3,6 +3,7 @@
   window.__pokecatchEggLens = true;
 
   const engine = self.PokecatchEggEngine.create(self.PokecatchEggData);
+  const data = self.PokecatchEggData || {};
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const STYLES = self.PokecatchEggStyles || "";
@@ -14,8 +15,15 @@
   let lastSaveText = "";
   let renderRows = new Map();
   let renderEggs = [];
+  let renderSave = null;
+  let renderAnalysis = null;
   let activeKey = null;
   let pinnedKey = null;
+
+  // 视图与搜索是面板状态：切到时间视图再回来，搜索内容保持不变。
+  const state = { view: "time", query: "" };
+  const viewScroll = { time: 0, species: 0 };
+  let renderedView = null;
 
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
@@ -268,6 +276,51 @@
     stock.textContent = `靛莓果 ${analysis.berryCount}${pending}`;
   }
 
+  // 快捷项：当前培育屋能产的蛋物种（亲本的 eggId），顺带已有蛋槽里的物种。
+  function quickSpeciesIds(analysis) {
+    if (!analysis) return [];
+    const ids = [];
+    const add = (value) => {
+      if (value == null) return;
+      const id = Number(value);
+      if (!Number.isFinite(id) || ids.includes(id)) return;
+      ids.push(id);
+    };
+    for (const parent of analysis.parents || []) add(parent.eggId);
+    for (const egg of analysis.currentEggs || []) add(egg.speciesId);
+    return ids;
+  }
+
+  function speciesResultsHtml(save, analysis) {
+    if (!save) return `<div class="empty">没有找到存档</div>`;
+    const query = String(state.query || "").trim();
+    if (!query) {
+      const chips = components.quickChips(quickSpeciesIds(analysis), data.pokemon);
+      return `<div class="res"><div class="res-line">输入名字或图鉴号，或选择当前可产物种</div>${chips}</div>`;
+    }
+    const results = view.searchSpecies(data.pokemon, query);
+    if (!results.length) return `<div class="empty">没有找到这只宝可梦</div>`;
+    // 名字完全相等优先于子串命中：输入「伊布」直接看伊布，而不是水伊布等一列。
+    const exact = results.find((entry) => entry.name === query);
+    if (results.length === 1 || exact) {
+      const target = exact || results[0];
+      const plan = engine.planFor(save, target.id, Date.now(), { scan: 5000 });
+      return components.speciesCard(plan);
+    }
+    const chips = results.map((entry) => {
+      const dex = `#${String(entry.id).padStart(3, "0")}`;
+      return `<button class="chip" type="button" data-name="${esc(entry.name)}">${esc(entry.name)} ${esc(dex)}</button>`;
+    }).join("");
+    return `<div class="res">${chips}</div>`;
+  }
+
+  function speciesViewHtml(save, analysis) {
+    return `<div class="species">`
+      + components.searchBox(state.query)
+      + `<div class="species-results">${speciesResultsHtml(save, analysis)}</div>`
+      + `</div>`;
+  }
+
   function render() {
     if (!shadow || !panelOpen) return;
     const now = Date.now();
@@ -280,6 +333,8 @@
         analysis = null;
       }
     }
+    renderSave = save;
+    renderAnalysis = analysis;
     const rows = analysis ? timelineRows(analysis) : [];
     renderRows = new Map(rows.map((row) => [String(row.k), row]));
     renderEggs = analysis && Array.isArray(analysis.currentEggs) ? analysis.currentEggs : [];
@@ -288,14 +343,43 @@
     const viewEl = shadow.querySelector(".view");
     const legendEl = shadow.querySelector(".legend-slot");
     const footEl = shadow.querySelector(".foot-slot");
-    if (actionEl) actionEl.innerHTML = components.actionBar(view.actionState(analysis, now));
-    if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now) : "";
-    if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
-    if (footEl) footEl.innerHTML = analysis ? footer(analysis) : "";
-    const scrollTop = viewEl ? viewEl.scrollTop : 0;
-    if (viewEl) {
-      viewEl.innerHTML = gridView(analysis, rows);
-      viewEl.scrollTop = scrollTop;
+    const timeBtn = shadow.querySelector('[data-view="time"]');
+    const speciesBtn = shadow.querySelector('[data-view="species"]');
+    if (timeBtn) timeBtn.classList.toggle("on", state.view === "time");
+    if (speciesBtn) speciesBtn.classList.toggle("on", state.view === "species");
+
+    // 视图切换与每秒重绘都保持各自视图的滚动位置；搜索框焦点与光标也保持。
+    if (viewEl && renderedView) viewScroll[renderedView] = viewEl.scrollTop;
+    const input = shadow.querySelector(".search-input");
+    const hadFocus = !!(input && shadow.activeElement === input);
+    const caret = hadFocus ? input.selectionStart : 0;
+
+    if (state.view === "time") {
+      if (actionEl) actionEl.innerHTML = components.actionBar(view.actionState(analysis, now));
+      if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now) : "";
+      if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
+      if (footEl) footEl.innerHTML = analysis ? footer(analysis) : "";
+      if (viewEl) viewEl.innerHTML = gridView(analysis, rows);
+    } else {
+      if (actionEl) actionEl.innerHTML = "";
+      if (laidEl) laidEl.innerHTML = "";
+      if (legendEl) legendEl.innerHTML = "";
+      if (footEl) footEl.innerHTML = "";
+      if (viewEl) viewEl.innerHTML = speciesViewHtml(save, analysis);
+    }
+    if (viewEl) viewEl.scrollTop = viewScroll[state.view] || 0;
+    renderedView = state.view;
+
+    if (hadFocus) {
+      const next = shadow.querySelector(".search-input");
+      if (next) {
+        next.focus();
+        try {
+          next.setSelectionRange(caret, caret);
+        } catch (error) {
+          // 输入框不可选时忽略。
+        }
+      }
     }
     updateBar(analysis);
     refreshTipAfterRender();
@@ -352,6 +436,35 @@
         if (action.dataset.act === "close") togglePanel(false);
         else render();
       }
+      const seg = target.closest("[data-view]");
+      if (seg) {
+        const next = seg.dataset.view;
+        if ((next === "time" || next === "species") && state.view !== next) {
+          state.view = next;
+          unpinAndHide();
+          render();
+        }
+        return;
+      }
+      const chip = target.closest(".chip");
+      if (chip && state.view === "species") {
+        // 快捷项无 data-name，取按钮文字；多结果项带完整名字。
+        const name = chip.dataset.name || chip.textContent.trim();
+        if (name) {
+          state.query = name;
+          render();
+          const input = shadow.querySelector(".search-input");
+          if (input) {
+            input.focus();
+            try {
+              input.setSelectionRange(input.value.length, input.value.length);
+            } catch (error) {
+              // 输入框不可选时忽略。
+            }
+          }
+        }
+        return;
+      }
       const anchor = resolveAnchor(target);
       if (!anchor) {
         unpinAndHide();
@@ -382,6 +495,16 @@
       if (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) return;
       const key = keyOfElement(anchor);
       if (key === activeKey) hideTip();
+    });
+
+    // 搜索输入只换结果区，不重建输入框，避免每敲一个字就丢焦点。
+    shadow.addEventListener("input", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement) || !target.classList.contains("search-input")) return;
+      if (state.view !== "species") return;
+      state.query = target.value;
+      const resultsEl = shadow.querySelector(".species-results");
+      if (resultsEl) resultsEl.innerHTML = speciesResultsHtml(renderSave, renderAnalysis);
     });
 
     const viewEl = shadow.querySelector(".view");
