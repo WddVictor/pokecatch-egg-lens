@@ -89,3 +89,40 @@ test("planFor：蛋槽满时暂停，不预测首闪", () => {
   assert.equal(p.firstNatural, null);
   assert.equal(p.firstBerry, null);
 });
+
+test("planFor：待用果覆盖的蛋按喂果结果算首闪", () => {
+  const p = eng.planFor(makeSave({ laid: 36, bx: 2 }), 133, NOW, { scan: 3000 });
+  assert.equal(p.firstNatural.k, 36);
+  assert.equal(p.firstBerry.k >= 38, true); // 不把已覆盖的蛋当作喂果机会
+  const q = eng.planFor(makeSave({ laid: 36, bx: 0 }), 133, NOW, { scan: 3000 });
+  assert.equal(q.firstNatural.k, 2040);
+});
+
+test("planFor：地区未开放时按 eggSpecies 返回实际产物", () => {
+  const p = eng.planFor(makeSave({ travel: { to: [] } }), 25, NOW, { scan: 3000 });
+  assert.equal(p.ok, true);
+  assert.equal(p.eggId, 25);
+  assert.equal(p.eggName, "皮卡丘");
+});
+
+test("planFor：沿用存档里的产蛋进度", () => {
+  const save = makeSave({ laid: 36 });
+  save.pension.egg = EGG_GOAL / 2;
+  save.pension.tick = NOW;
+  const p = eng.planFor(save, 133, NOW, { scan: 3000 });
+  assert.equal(p.firstBerry.at, NOW + EGG_GOAL / 2);
+  assert.equal(p.firstBerry.windowStart, NOW);
+});
+
+test("planFor：返回字段与概率契约", () => {
+  const p = eng.planFor(makeSave({}), 133, NOW, { scan: 3000 });
+  assert.equal(p.targetName, "伊布");
+  assert.equal(p.eggName, "伊布");
+  assert.equal(p.parentName, "伊布");
+  assert.equal(p.naturalRate, 1 / 512);
+  assert.equal(p.berryRate, 1 / 256);
+  assert.equal(p.shinyVariant.naturalRate, 1 / 16);
+  assert.equal(p.shinyVariant.berryRate, 1 / 8);
+  assert.equal(p.firstBerry.windowEnd, p.firstBerry.at);
+  assert.equal(eng.planFor(makeSave({}), 132, NOW).error, "这只宝可梦不能产蛋");
+});

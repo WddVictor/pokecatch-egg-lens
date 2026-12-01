@@ -339,6 +339,7 @@
       const progress = Math.min(EGG_GOAL, (+save.pension?.egg || 0) + elapsed);
       // 假设里面已经有百变怪，只受蛋槽是否已满影响。
       const nextLayAt = paused ? null : now + Math.max(0, EGG_GOAL - progress);
+      const pendingBx = Math.max(0, +save.pension?.bx || 0);
       const eggId = eggSpecies(targetId, openRegions);
       const rawScan = +options.scan;
       const scan = Number.isFinite(rawScan) ? Math.floor(Math.max(1, Math.min(5000, rawScan))) : 5000;
@@ -357,20 +358,35 @@
         return nextLayAt == null ? null : nextLayAt + (k - nextK) * EGG_GOAL;
       }
 
-      // firstNatural / firstBerry 是假设，不受存档里 pendingBx 影响。
-      function firstShiny(ctx, useBerry) {
+      // 存档里排队中的靛莓果覆盖前 pendingBx 颗蛋：这些 k 的现实结果就是喂果结果。
+      // 首颗自然闪按现实结果算（不再额外喂果）；喂果机会只算覆盖范围之后、且自然不闪的蛋。
+      function realityShiny(k, ctx) {
+        return simulate(k, k < nextK + pendingBx, ctx);
+      }
+
+      function firstRealityShiny(ctx) {
         if (nextLayAt == null) return null;
         for (let k = nextK; k < nextK + scan; k++) {
-          const sim = simulate(k, useBerry, ctx);
+          const sim = realityShiny(k, ctx);
           if (sim && sim.shiny) return { k, at: atOf(k) };
+        }
+        return null;
+      }
+
+      function firstFeedOpportunity(ctx) {
+        if (nextLayAt == null) return null;
+        for (let k = nextK + pendingBx; k < nextK + scan; k++) {
+          const natural = simulate(k, false, ctx);
+          const berry = simulate(k, true, ctx);
+          if (natural && berry && !natural.shiny && berry.shiny) return { k, at: atOf(k) };
         }
         return null;
       }
 
       const base = scenario(false);
       const shiny = scenario(true);
-      const firstNatural = firstShiny(base.ctx, false);
-      const berryHit = firstShiny(base.ctx, true);
+      const firstNatural = firstRealityShiny(base.ctx);
+      const berryHit = firstFeedOpportunity(base.ctx);
       const firstBerry = berryHit
         ? {
             ...berryHit,
@@ -394,7 +410,7 @@
         shinyVariant: {
           naturalRate: shiny.naturalRate,
           berryRate: shiny.berryRate,
-          firstNatural: firstShiny(shiny.ctx, false),
+          firstNatural: firstRealityShiny(shiny.ctx),
         },
       };
     }
