@@ -9,6 +9,13 @@
     pokemon: self.PokecatchEggData.pokemon,
     chapters: self.PokecatchDexSourceData.chapters,
   });
+  const dexModel = self.PokecatchDexChecklist.create({
+    data: self.PokecatchEggData,
+    regions: self.PokecatchEggEngine.REGIONS,
+    planner: dex,
+    acquisition,
+    roam,
+  });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
@@ -29,8 +36,10 @@
   let lastSaveText = "";
   let lastSave = null;
   let lastSaveKey = "";
-  let lastDexHour = null;
+  let lastDexMinute = "";
   let lastDexHtml = "";
+  let dexStatus = "all";
+  const openedDex = new Set();
   let renderRows = new Map();
   let incubatingEggs = [];
   let activeKey = null;
@@ -349,31 +358,46 @@
     refreshTipAfterRender();
   }
 
+  function updateDexStatus() {
+    for (const chip of shadow.querySelectorAll("[data-dex-filter]")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.dexFilter === dexStatus));
+    }
+  }
+
   function renderDex(save) {
     const now = new Date();
-    lastDexHour = now.getHours();
-    let summary = null;
+    lastDexMinute = `${now.getHours()}:${now.getMinutes()}`;
+    let model = null;
     const region = shadow.querySelector(".dex-filter-region");
     try {
-      summary = dex.analyze(save, now.getTime(), screen === "dex" ? region.value : undefined);
+      model = dexModel.build(save, now.getTime(), region.value || undefined);
     } catch (error) {
       // 保留入口，让存档恢复或升级格式后可以重新计算。
     }
     const badge = shadow.querySelector(".dex-badge");
-    badge.hidden = !summary;
-    if (summary) badge.textContent = `可补 ${summary.readyCount} 格`;
+    badge.hidden = !model;
+    if (model) badge.textContent = `可补 ${model.counts.ready} 只`;
 
     if (screen !== "dex") return;
     const filters = shadow.querySelector(".dex-filters");
-    filters.hidden = !summary;
-    const html = components.dexChecklist(summary, summary ? acquisition.missing(save, summary.regionKey, now.getTime()) : []);
-    if (html === lastDexHtml) return;
+    filters.hidden = !model;
+    const html = components.dexChecklist(model);
+    if (html === lastDexHtml) {
+      updateDexStatus();
+      filterDex();
+      return;
+    }
     const list = shadow.querySelector(".dex-view");
     const scrollTop = list.scrollTop;
     const results = list.querySelector(".dex-results");
-    const opened = new Set([...results.querySelectorAll(".dex-species[open]")].map(({ dataset }) => dataset.id));
     results.innerHTML = html;
-    for (const detail of results.querySelectorAll(".dex-species")) detail.open = opened.has(detail.dataset.id);
+    for (const ways of results.querySelectorAll("[data-dex-ways]")) {
+      const open = openedDex.has(ways.dataset.dexWays);
+      ways.hidden = !open;
+      const toggle = results.querySelector(`[data-dex-toggle="${ways.dataset.dexWays}"]`);
+      if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    }
+    updateDexStatus();
     filterDex();
     list.scrollTop = scrollTop;
     lastDexHtml = html;
@@ -381,14 +405,27 @@
 
   function filterDex() {
     const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
-    const rows = shadow.querySelectorAll(".dex-species");
+    const cards = shadow.querySelectorAll(".dex-card");
     let matches = 0;
-    for (const row of rows) {
-      row.hidden = !row.dataset.search.includes(query);
-      if (!row.hidden) matches++;
+    for (const card of cards) {
+      const visible = dexModel.matches(
+        { search: card.dataset.search, status: card.dataset.status },
+        query,
+        dexStatus,
+      );
+      card.hidden = !visible;
+      if (visible) matches++;
+    }
+    for (const group of shadow.querySelectorAll("[data-dex-group]")) {
+      group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+    }
+    for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
+      subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
     }
     const empty = shadow.querySelector(".dex-no-matches");
-    if (empty) empty.hidden = !query || !rows.length || matches > 0;
+    if (empty) {
+      empty.hidden = !(query || dexStatus !== "all") || !cards.length || matches > 0;
+    }
   }
 
   // ---- 游走挂机 ---------------------------------------------------------
@@ -1065,7 +1102,7 @@
               <option value="">当前地区</option>
               ${Object.entries(dexRegions).map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
             </select>
-            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索缺失宝可梦 / 编号">
+            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 编号 / 地点">
           </div>
           <div class="dex-results"></div>
         </div>
@@ -1102,6 +1139,27 @@
         }
         return;
       }
+      const dexFilter = target.closest("[data-dex-filter]");
+      if (dexFilter) {
+        dexStatus = dexFilter.dataset.dexFilter;
+        updateDexStatus();
+        filterDex();
+        return;
+      }
+      const dexToggle = target.closest("[data-dex-toggle]");
+      if (dexToggle) {
+        const id = dexToggle.dataset.dexToggle;
+        const ways = shadow.querySelector(`[data-dex-ways="${id}"]`);
+        if (!ways) return;
+        const open = ways.hidden;
+        ways.hidden = !open;
+        dexToggle.setAttribute("aria-expanded", String(open));
+        if (open) openedDex.add(id);
+        else openedDex.delete(id);
+        return;
+      }
+      const dexJump = target.closest("[data-dex-jump]");
+      if (dexJump) return;
       const roamRow = target.closest("[data-roam-target]");
       if (roamRow) {
         setRoamTarget(Number(roamRow.dataset.roamTarget));
@@ -1186,7 +1244,9 @@
       const save = parseSave(text);
       if (engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
     } else if (screen === "dex") {
-      if (changed || new Date().getHours() !== lastDexHour) {
+      const now = new Date();
+      const minute = `${now.getHours()}:${now.getMinutes()}`;
+      if (changed || minute !== lastDexMinute) {
         renderDex(changed ? parseSave(text) : lastSave);
       }
     } else if (screen === "roam") {
