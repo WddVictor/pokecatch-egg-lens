@@ -109,6 +109,14 @@
       return !isLegendary(baseEvolution(mon.id));
     }
 
+    function canBreed(id) {
+      if (id === DITTO || NO_EGG.includes(id)) return false;
+      if (LAYS[id] != null) return true;
+      const entry = pokemon[id];
+      if (!entry || entry.noEgg) return false;
+      return !isLegendary(baseEvolution(id));
+    }
+
     function readSave(raw) {
       const value = typeof raw === "string" ? JSON.parse(raw) : raw;
       return value && typeof value === "object" ? value : null;
@@ -197,10 +205,11 @@
       const nextK = nextEggK(save);
       const paused = eggs.length >= capacity;
       const pendingBx = Math.max(0, +save.pension?.bx || 0);
+      const ditto = (save.pension?.mons || []).some((entry) => entry.mon.id === DITTO);
       const lastTick = +save.pension?.tick || now;
       const elapsed = Math.max(0, now - lastTick);
       const progress = Math.min(EGG_GOAL, (+save.pension?.egg || 0) + elapsed);
-      const nextLayAt = paused || !parents.length ? null : now + Math.max(0, EGG_GOAL - progress);
+      const nextLayAt = paused || !parents.length || !ditto ? null : now + Math.max(0, EGG_GOAL - progress);
       const ctx = { seed, openRegions, parents, nextK, nextLayAt };
       const lookahead = Math.max(1, Math.min(5000, +options.lookahead || 60));
       const scan = Math.max(lookahead, Math.min(5000, +options.scan || 2000));
@@ -216,19 +225,24 @@
       }));
 
       const timeline = [];
-      for (let i = 0; i < lookahead; i++) {
-        const k = nextK + i;
-        const natural = simulate(k, false, ctx);
-        const berry = simulate(k, true, ctx);
-        if (!natural) break;
-        const at = layAt(k, ctx);
-        timeline.push({
-          k,
-          layAt: at,
-          hatchAt: at == null ? null : at + EGG_GOAL,
-          natural,
-          berry,
-        });
+      if (ditto) {
+        for (let i = 0; i < lookahead; i++) {
+          const k = nextK + i;
+          const natural = simulate(k, false, ctx);
+          const berry = simulate(k, true, ctx);
+          if (!natural) break;
+          const at = layAt(k, ctx);
+          const appliedByPending = k < nextK + pendingBx;
+          timeline.push({
+            k,
+            layAt: at,
+            hatchAt: at == null ? null : at + EGG_GOAL,
+            natural,
+            berry,
+            appliedByPending,
+            effective: appliedByPending ? berry : natural,
+          });
+        }
       }
 
       const slots = parents.map((parent, index) => {
@@ -263,14 +277,13 @@
 
       const berryPlan = [];
       for (const row of timeline) {
-        if (!row.natural.shiny && row.berry.shiny) {
-          const prev = row.k > nextK ? layAt(row.k - 1, ctx) : row.layAt;
+        if (!row.natural.shiny && row.berry.shiny && !row.appliedByPending) {
           berryPlan.push({
             k: row.k,
             speciesId: row.natural.speciesId,
             speciesName: row.natural.speciesName,
             parentName: nameOf(row.natural.parent.mon.id),
-            windowStart: prev,
+            windowStart: Math.max(now, row.layAt - EGG_GOAL),
             windowEnd: row.layAt,
             hatchAt: row.hatchAt,
           });
@@ -305,7 +318,7 @@
         berryPlan,
         nextNatural,
         nextBerry,
-        ditto: (save.pension?.mons || []).some((entry) => entry.mon.id === DITTO),
+        ditto,
       };
     }
 
@@ -323,6 +336,7 @@
       nameOf,
       baseEvolution,
       eggSpecies,
+      canBreed,
       rateFor,
       isShiny,
       seedOf,
