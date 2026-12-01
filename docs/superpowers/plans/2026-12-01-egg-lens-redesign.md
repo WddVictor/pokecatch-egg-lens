@@ -191,7 +191,7 @@ function canBreed(id) {
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/engine.test.js`
-Expected: PASS（5 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 6: 检查点**
 
@@ -259,7 +259,7 @@ Expected: FAIL（`eng.planFor is not a function`）
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/engine.test.js`
-Expected: PASS（8 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 5: 检查点**
 
@@ -364,7 +364,7 @@ function classify(row) {
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/view-model.test.js`
-Expected: PASS（5 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 5: 检查点**
 
@@ -422,7 +422,7 @@ Expected: FAIL（函数未定义）
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/view-model.test.js`
-Expected: PASS（8 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 5: 检查点**
 
@@ -509,7 +509,7 @@ Expected: FAIL（模块不存在）
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/components.test.js`
-Expected: PASS（4 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 5: 检查点**
 
@@ -563,7 +563,7 @@ Expected: FAIL
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `TZ=Asia/Shanghai node --test tests/components.test.js`
-Expected: PASS（5 tests）
+Expected: PASS（全部通过）
 
 - [ ] **Step 5: 检查点**
 
