@@ -126,6 +126,19 @@
   border:1px solid rgba(255,192,74,.22);color:#e7cf9e;font-size:10.5px;font-variant-numeric:tabular-nums}
 .tip-foot{margin-top:8px;font-size:9.5px;color:#575c69}
 
+#tip-layer{position:fixed;left:0;top:0;z-index:2147483647;display:none;pointer-events:none}
+#tip-layer.on{display:block}
+#tip-layer .tip{position:relative;bottom:auto;left:auto;transform:none}
+#tip-layer.below .tip::after{top:auto;bottom:100%;border-top-color:transparent;border-bottom-color:#333a49}
+
+.img-fallback{display:inline-grid;place-items:center;min-width:14px;min-height:14px;
+  background:#1a1e27;border:1px solid #333a49;border-radius:4px;color:#9aa0b0;
+  font:700 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  font-style:normal;text-align:center;overflow:hidden;vertical-align:middle}
+.img-fallback.egg{width:48px;height:48px}
+.img-fallback.tip-mon{width:40px}
+.img-fallback.mon{width:28px}
+
 .res{padding:12px 14px 4px}
 .res-top{display:flex;align-items:baseline;gap:8px}
 .res-top b{font-size:14px;color:#f0dfb6}
