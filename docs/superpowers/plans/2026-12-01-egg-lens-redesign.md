@@ -248,7 +248,7 @@ Expected: FAIL（`eng.planFor is not a function`）
 签名：`planFor(save, targetId, now = Date.now(), options = {})`。
 
 - `if (!canBreed(targetId)) return { ok: false, error: "这只宝可梦不能产蛋" };`
-- 用与 `analyze` 相同的公式算 `seed`、`openRegions`、`eggs`、`capacity`、`paused`、`nextK`、`nextLayAt`（`progress = min(EGG_GOAL, egg + (now - tick))`；暂停时 `nextLayAt = null`）。
+- 用与 `analyze` 相同的公式算 `seed`、`openRegions`、`eggs`、`capacity`、`nextK`、`progress`；**假设此刻培育屋里有百变怪**，所以 `nextLayAt` 只受蛋槽是否已满影响：`paused = eggs.length >= capacity`；`nextLayAt = paused ? null : now + max(0, EGG_GOAL - progress)`。
 - 构造单个亲本：`{ slot: 0, entry: { mon }, mon: { id: targetId, shiny: false }, eligible: true, eggId: eggSpecies(targetId, openRegions) }`；闪光变体同样构造但 `shiny: true`。
 - `layAt(k) = nextLayAt + (k - nextK) * EGG_GOAL`。
 - 扫描 `k` 从 `nextK` 到 `nextK + scan`：分别算 `natural` 与 `berry`；记录两者最早为闪的 k。喂果窗口 `windowStart = Math.max(now, at - EGG_GOAL)`、`windowEnd = at`。
