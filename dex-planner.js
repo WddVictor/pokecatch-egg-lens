@@ -7,11 +7,11 @@
 })(typeof self !== "undefined" ? self : this, function (regions) {
   // 章节编号与 100 级以下的道馆上限取自本地游戏客户端。
   const STORY = {
-    kanto: { name: "关都", start: 0, caps: [[0, 20], [1, 24], [2, 30], [3, 38], [4, 46], [5, 54], [6, 62], [7, 70], [8, 75], [9, 83], [10, 88], [11, 93], [12, 95]] },
-    johto: { name: "城都", start: 14, caps: [[14, 18], [15, 24], [16, 30], [17, 38], [18, 46], [19, 54], [21, 62], [22, 66], [23, 70], [24, 75], [25, 83], [26, 88], [27, 93], [28, 95]] },
-    hoenn: { name: "丰缘", start: 31, caps: [[31, 18], [32, 22], [33, 27], [34, 32], [35, 37], [36, 42], [37, 47], [38, 52], [39, 57], [40, 62], [41, 67], [42, 72], [43, 83], [44, 88], [45, 93], [46, 95]] },
-    sinnoh: { name: "神奥", start: 48, caps: [[48, 18], [49, 22], [50, 27], [51, 32], [52, 37], [53, 42], [54, 47], [55, 52], [56, 57], [57, 62], [58, 67], [59, 72], [60, 83], [61, 88], [62, 93], [63, 95]] },
-    unova: { name: "合众", start: 66, caps: [[66, 18], [67, 22], [68, 27], [69, 32], [70, 38], [71, 43], [72, 48], [73, 55], [74, 58], [75, 63], [76, 70], [77, 83], [78, 88], [79, 93], [80, 95]] },
+    kanto: { name: "关都", start: 0, league: [9, 13], caps: [[0, 20], [1, 24], [2, 30], [3, 38], [4, 46], [5, 54], [6, 62], [7, 70], [8, 75], [9, 83], [10, 88], [11, 93], [12, 95]] },
+    johto: { name: "城都", start: 14, league: [25, 29], caps: [[14, 18], [15, 24], [16, 30], [17, 38], [18, 46], [19, 54], [21, 62], [22, 66], [23, 70], [24, 75], [25, 83], [26, 88], [27, 93], [28, 95]] },
+    hoenn: { name: "丰缘", start: 31, league: [43, 47], caps: [[31, 18], [32, 22], [33, 27], [34, 32], [35, 37], [36, 42], [37, 47], [38, 52], [39, 57], [40, 62], [41, 67], [42, 72], [43, 83], [44, 88], [45, 93], [46, 95]] },
+    sinnoh: { name: "神奥", start: 48, league: [60, 64], caps: [[48, 18], [49, 22], [50, 27], [51, 32], [52, 37], [53, 42], [54, 47], [55, 52], [56, 57], [57, 62], [58, 67], [59, 72], [60, 83], [61, 88], [62, 93], [63, 95]] },
+    unova: { name: "合众", start: 66, league: [77, 82], caps: [[66, 18], [67, 22], [68, 27], [69, 32], [70, 38], [71, 43], [72, 48], [73, 55], [74, 58], [75, 63], [76, 70], [77, 83], [78, 88], [79, 93], [80, 95]] },
   };
   const REGION_KEYS = Object.keys(STORY);
   const NIGHT = new Set([197, 358, 414, 461, 472]);
@@ -176,24 +176,34 @@
           const needsItem = !!item && !count(bag, item);
           const needsLevel = !!level && mon.level < level;
           const reasons = [];
-          if (!story.open.has(region)) reasons.push(`先解锁${STORY[region].name}`);
+          const chips = [];
+          const wait = (kind, label) => {
+            reasons.push(label);
+            chips.push({ kind, label, state: "waiting" });
+          };
+          if (!story.open.has(region)) wait("region", `先解锁${STORY[region].name}`);
           if (needsItem) {
             const hasElsewhere = count(otherSide ? save.items : stash, item);
-            reasons.push(hasElsewhere ? `${itemName}在另一地区的背包` : `缺 ${itemQuantity(item, 1)}`);
+            wait("item", hasElsewhere ? `${itemName}在另一地区的背包` : `缺 ${itemQuantity(item, 1)}`);
           }
           if (needsLevel) {
-            reasons.push(`还差 ${level - mon.level} 级（需 Lv.${level}）`);
-            if (evolutionCap < level) reasons.push(`当前等级上限 Lv.${evolutionCap}，先推进剧情`);
+            wait("level", `还差 ${level - mon.level} 级（需 Lv.${level}）`);
+            if (evolutionCap < level) wait("cap", `当前等级上限 Lv.${evolutionCap}，先推进剧情`);
           }
-          if (NIGHT.has(targetId) && !story.night) reasons.push("需要夜晚");
-          if (DAY.has(targetId) && story.night) reasons.push("需要白天");
-          if (PARTY[targetId] && !team.has(PARTY[targetId])) reasons.push(`队伍需要${nameOf(PARTY[targetId])}`);
-          if (mon.rank > 0) reasons.push("个体已升阶，无法进化");
-          if (otherSide) reasons.push("先切换到该宝可梦所属地区");
-          if (where) reasons.push(where);
+          if (NIGHT.has(targetId) && !story.night) wait("phase", "需要夜晚");
+          if (DAY.has(targetId) && story.night) wait("phase", "需要白天");
+          if (PARTY[targetId] && !team.has(PARTY[targetId])) wait("party", `队伍需要${nameOf(PARTY[targetId])}`);
+          if (mon.rank > 0) wait("rank", "个体已升阶，无法进化");
+          if (otherSide) wait("side", "先切换到该宝可梦所属地区");
+          if (where) wait("storage", where);
+          if (!reasons.length) {
+            chips.push(item
+              ? { kind: "item", label: `使用 ${itemQuantity(item, 1)}`, state: "met" }
+              : { kind: "level", label: `已达到 Lv.${level}`, state: "met" });
+          }
 
           const row = {
-            source, targetId, item, needsItem, needsLevel,
+            source, targetId, item, needsItem, needsLevel, chips,
             sourceName: nameOf(mon.id), sourceLevel: mon.level, targetName: nameOf(targetId), shiny: !!mon.shiny,
             detail: reasons.length ? reasons.join(" · ") : (item ? `使用 ${itemQuantity(item, 1)}` : `已达到 Lv.${level}`),
           };
@@ -235,5 +245,15 @@
     return { analyze };
   }
 
-  return { create };
+  function currentRegion(save, now = Date.now()) {
+    return storyState(save, now).current;
+  }
+
+  function regionDone(save, regionKey) {
+    const league = STORY[regionKey]?.league;
+    if (!league) return false;
+    return (save?.adv?.unlocked ?? 0) > league[1];
+  }
+
+  return { create, currentRegion, regionDone, STORY };
 });
