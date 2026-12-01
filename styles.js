@@ -46,6 +46,7 @@
 .seg button.on{background:#272b35;color:var(--text);font-weight:600}
 
 .action{flex:none}
+.laid-slot,.legend-slot,.foot-slot{flex:none}
 .banner{margin:10px 14px 0;padding:8px 11px;border-radius:9px;font-size:11.5px;color:#ecd6a2;
   background:rgba(255,194,71,.07);border:1px solid rgba(255,194,71,.22);font-variant-numeric:tabular-nums}
 .banner span{color:var(--muted)}

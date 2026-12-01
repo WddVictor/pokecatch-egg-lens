@@ -65,23 +65,21 @@
   function footer(analysis) {
     const count = analysis.currentEggs.length;
     const parts = [`蛋槽 ${count}/${analysis.capacity}`];
-    parts.push(analysis.nextLayAt == null
-      ? "下一颗暂停"
-      : `下一颗 ${view.formatWeekdayTime(analysis.nextLayAt)} 产出`);
+    if (analysis.nextLayAt == null) {
+      parts.push(!analysis.ditto || !analysis.parents.length ? "不会产蛋" : "蛋槽已满");
+    } else {
+      parts.push(`下一颗 ${view.formatWeekdayTime(analysis.nextLayAt)} 产出`);
+    }
     if (analysis.timeline && analysis.timeline.length) {
       parts.push("孵化再 +4h", "以下为按当前亲本与 k 的预测");
     }
     return `<div class="foot">${esc(parts.join(" · "))}</div>`;
   }
 
-  function timeView(analysis, now) {
+  function gridView(analysis) {
     if (!analysis) return `<div class="empty">没有找到存档</div>`;
     const cells = timelineRows(analysis).map((row) => components.eggCell(row)).join("");
-    const grid = cells ? `<div class="grid">${cells}</div>` : "";
-    return components.laidStrip(analysis.currentEggs, now)
-      + grid
-      + components.legend()
-      + footer(analysis);
+    return cells ? `<div class="grid">${cells}</div>` : "";
   }
 
   function updateBar(analysis) {
@@ -109,12 +107,18 @@
         analysis = null;
       }
     }
-    const viewEl = shadow.querySelector(".view");
-    const scrollTop = viewEl ? viewEl.scrollTop : 0;
     const actionEl = shadow.querySelector(".action");
+    const laidEl = shadow.querySelector(".laid-slot");
+    const viewEl = shadow.querySelector(".view");
+    const legendEl = shadow.querySelector(".legend-slot");
+    const footEl = shadow.querySelector(".foot-slot");
     if (actionEl) actionEl.innerHTML = components.actionBar(view.actionState(analysis, now));
+    if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now) : "";
+    if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
+    if (footEl) footEl.innerHTML = analysis ? footer(analysis) : "";
+    const scrollTop = viewEl ? viewEl.scrollTop : 0;
     if (viewEl) {
-      viewEl.innerHTML = timeView(analysis, now);
+      viewEl.innerHTML = gridView(analysis);
       viewEl.scrollTop = scrollTop;
     }
     updateBar(analysis);
@@ -154,7 +158,10 @@
           <button data-view="species" type="button">按宝可梦</button>
         </div>
         <div class="action"></div>
+        <div class="laid-slot"></div>
         <div class="view"></div>
+        <div class="legend-slot"></div>
+        <div class="foot-slot"></div>
       </section>`;
 
     shadow.querySelector(".launch").addEventListener("click", () => togglePanel(true));
