@@ -70,3 +70,22 @@ test("未开放地区和依初始伙伴决定的赠品显示各自的条件", ()
   save.adv.gifts["starter-unova"] = 495;
   assert.equal(gift(save).status, "ready");
 });
+
+test("来源带结构化 chips、regionKey 与 regionOpen", () => {
+  const save = { dex: {}, adv: { chapter: 1, unlocked: 1 } };
+  const route = at(dex(save), 4, "3号道路");
+  assert.equal(route.regionKey, "kanto");
+  assert.equal(route.regionOpen, true);
+  assert.ok(route.chips.some((chip) => chip.kind === "phase" && chip.state === "waiting"));
+
+  const weather = at(dex(save), 7, "1号道路");
+  assert.equal(weather.status, "conditional");
+  assert.ok(weather.chips.some((chip) => chip.kind === "weather" && chip.state === "unknown"));
+
+  const gift = at(dex({ dex: {}, adv: { chapter: 0, unlocked: 0 } }), 4, "大木博士的研究所", "gift");
+  assert.ok(gift.chips.some((chip) => /3 选 1/.test(chip.label) && chip.state === "met"));
+
+  const locked = entry(dex({ dex: {}, adv: { chapter: 0, unlocked: 0 } }, "unova"), 515)
+    .sources.find((source) => source.type === "剧情赠送");
+  assert.equal(locked.regionOpen, false);
+});

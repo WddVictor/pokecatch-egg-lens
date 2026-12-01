@@ -38,53 +38,77 @@
       const phase = phaseOf(now, chapter.day && unlocked <= route.chapter);
       const weather = localWeather(chapter, now);
       const region = REGION_NAMES[chapter.region];
-      const location = { type: TYPES[route.kind], place: route.place, chapter: chapter.name, region, kind: route.kind, index: route.chapter };
+      const location = { type: TYPES[route.kind], place: route.place, chapter: chapter.name, region, regionKey: chapter.region, regionOpen: open.has(chapter.region), kind: route.kind, index: route.chapter };
       const reasons = [];
       const notes = [];
+      const chips = [];
+      const need = (kind, label, state = "waiting") => {
+        reasons.push(label);
+        chips.push({ kind, label, state });
+      };
+      const note = (kind, label, state = "met") => {
+        notes.push(label);
+        chips.push({ kind, label, state });
+      };
       let needsWeather = false;
 
       if (route.key && gifts[route.key]) {
         if (route.kind === "egg" && (save.pension?.eggs || []).some((egg) => egg.id === route.ids[0]) && route.ids.length === 1) {
-          return { ...location, status: "used", detail: "已领蛋 · 培育屋里有这只的蛋，等孵化后登记" };
+          return {
+            ...location,
+            status: "used",
+            detail: "已领蛋 · 培育屋里有这只的蛋，等孵化后登记",
+            chips: [{ kind: "egg", label: "已领蛋", state: "waiting" }],
+          };
         }
         const selected = Number.isInteger(gifts[route.key]) ? ` · 已选${nameOf(gifts[route.key])}` : "";
-        return { ...location, status: "used", detail: `这份奖励已领取${selected}` };
+        return {
+          ...location,
+          status: "used",
+          detail: `这份奖励已领取${selected}`,
+          chips: [{ kind: "gift", label: "已领取", state: "waiting" }],
+        };
       }
       if (route.starter) {
         const [key, required] = route.starter;
         if (Number.isInteger(gifts[key]) && gifts[key] !== required) {
-          return { ...location, status: "used", detail: `需选${nameOf(required)}开局 · 已选${nameOf(gifts[key])}` };
+          return {
+            ...location,
+            status: "used",
+            detail: `需选${nameOf(required)}开局 · 已选${nameOf(gifts[key])}`,
+            chips: [{ kind: "starter", label: `需选${nameOf(required)}开局`, state: "waiting" }],
+          };
         }
-        if (!gifts[key]) reasons.push(`先选择${nameOf(required)}作为初始伙伴`);
+        if (!gifts[key]) need("starter", `先选择${nameOf(required)}作为初始伙伴`);
       }
-      if (!open.has(chapter.region)) reasons.push(`先解锁${region}`);
-      if (route.chapter > unlocked) reasons.push(`推进到「${chapter.name}」章节`);
-      if (route.badgeKey && !adv.badges?.includes(route.badgeKey)) reasons.push(`需要${route.badge}`);
+      if (!open.has(chapter.region)) need("region", `先解锁${region}`);
+      if (route.chapter > unlocked) need("chapter", `推进到「${chapter.name}」章节`);
+      if (route.badgeKey && !adv.badges?.includes(route.badgeKey)) need("badge", `需要${route.badge}`);
       if (route.tide) {
         const tideLabel = route.tide === "low" ? "低潮" : "高潮";
         const low = Math.floor(now / (3 * HOUR)) % 2 === 0;
-        if ((route.tide === "low") !== low) reasons.push(`等待${tideLabel}`);
-        else notes.push(`${tideLabel}限定`);
+        if ((route.tide === "low") !== low) need("tide", `等待${tideLabel}`);
+        else note("tide", `${tideLabel}限定`);
       }
       if (route.phase) {
-        if (!activePhase(route.phase, phase)) reasons.push(`等${CONDITIONS[route.phase]}`);
-        else notes.push(`${CONDITIONS[route.phase]}限定`);
+        if (!activePhase(route.phase, phase)) need("phase", `等${CONDITIONS[route.phase]}`);
+        else note("phase", `${CONDITIONS[route.phase]}限定`);
       }
       if (route.skies?.length) {
         const text = `需要${labelFor(route.skies)}`;
         if (weather === undefined) {
           needsWeather = true;
-          reasons.push(`${text}，请看游戏天气`);
-        } else if (!route.skies.includes(weather)) reasons.push(text);
-        else notes.push(text);
+          need("weather", `${text}，请看游戏天气`, "unknown");
+        } else if (!route.skies.includes(weather)) need("weather", text);
+        else note("weather", text);
       }
       if (route.after && !gifts[route.after]) {
         const quest = data.questLocations[route.after];
-        reasons.push(quest ? `先在${quest.place}取得${quest.name}` : `先完成前置剧情（${route.after}）`);
+        need("quest", quest ? `先在${quest.place}取得${quest.name}` : `先完成前置剧情（${route.after}）`);
       }
       if (route.caught) {
         const missing = route.caught.filter((id) => !save.dex?.[id]);
-        if (missing.length) reasons.push(`先登记${missing.map(nameOf).join("、")}`);
+        if (missing.length) need("dex", `先登记${missing.map(nameOf).join("、")}`);
       }
       if (route.item) {
         const label = data.items[route.item] || route.item;
@@ -93,15 +117,15 @@
         const stashed = Math.max(0, Number(save.link?.stash?.items?.[route.item]) || 0);
         const sum = inBag + (route.kind === "fossil" ? stashed : 0);
         if (sum < amount) {
-          reasons.push(`缺 ${amount - sum} 个${label}`);
+          need("item", `缺 ${amount - sum} 个${label}`);
           const pickup = data.storyItems[route.item];
-          if (pickup) reasons.push(gifts[pickup.key] ? `${pickup.place}的剧情奖励已领` : `可去${pickup.place}领取`);
-        } else notes.push(`使用 ${amount} 个${label}`);
+          if (pickup) need("quest", gifts[pickup.key] ? `${pickup.place}的剧情奖励已领` : `可去${pickup.place}领取`);
+        } else note("item", `使用 ${amount} 个${label}`);
       }
       if (route.eggs && (!route.badgeKey || adv.badges?.includes(route.badgeKey))) {
         const baseline = adv.questFrom?.[route.key];
         const progress = baseline == null ? 0 : Math.max(0, (save.stats?.hatched || 0) - baseline);
-        if (progress < route.eggs) reasons.push(`任务开始后孵化 ${route.eggs} 颗蛋（${progress}/${route.eggs}）`);
+        if (progress < route.eggs) need("eggs", `任务开始后孵化 ${route.eggs} 颗蛋（${progress}/${route.eggs}）`);
       }
 
       const fixedBlockers = reasons.length - Number(needsWeather);
@@ -109,17 +133,24 @@
       if (route.conditions) {
         const availability = wildConditions(route.conditions, gifts, phase, season, weather);
         if (availability.status === "blocked" || !fixedBlockers) status = availability.status;
-        if (availability.message) (availability.status === "ready" ? notes : reasons).push(availability.message);
+        if (availability.message) {
+          if (availability.status === "ready") {
+            note("habitat", availability.message, "active");
+          } else {
+            const kind = conditionChipKind(route.conditions);
+            need(kind, availability.message, availability.status === "conditional" ? "unknown" : "waiting");
+          }
+        }
       }
-      if (route.key && adv.pending?.type === "gift" && adv.pending.gift?.key === route.key) notes.push("可在当前剧情选项领取");
-      else if (route.fight) notes.push(`击败${nameOf(route.fight)}后领取`);
-      if (route.chance) notes.push(`每次经过有 ${Math.round(route.chance * 100)}% 机会触发`);
+      if (route.key && adv.pending?.type === "gift" && adv.pending.gift?.key === route.key) note("pending", "可在当前剧情选项领取");
+      else if (route.fight) note("fight", `击败${nameOf(route.fight)}后领取`);
+      if (route.chance) note("chance", `每次经过有 ${Math.round(route.chance * 100)}% 机会触发`);
       if (route.kind === "gift") {
-        notes.push(route.ids.length > 1 ? `一次性奖励 · ${route.ids.length} 选 1` : "一次性奖励");
+        note("gift", route.ids.length > 1 ? `一次性奖励 · ${route.ids.length} 选 1` : "一次性奖励");
       } else if (route.kind === "egg") {
-        notes.push(route.ids.length > 1 ? "领取后送到培育屋 · 孵化结果为随机候选之一" : "领取后到培育屋孵化");
+        note("egg", route.ids.length > 1 ? "领取后送到培育屋 · 孵化结果为随机候选之一" : "领取后到培育屋孵化");
       }
-      return { ...location, status, detail: [...reasons, ...notes].join(" · ") };
+      return { ...location, status, detail: [...reasons, ...notes].join(" · "), chips };
     }
 
     function missing(save, region, now = Date.now()) {
@@ -169,6 +200,14 @@
 
   function labelFor(conditions) {
     return conditions.map((condition) => CONDITIONS[condition] || condition).join("或");
+  }
+
+  function conditionChipKind(conditions) {
+    const keys = Object.keys(conditions || {});
+    if (keys.some((key) => Object.hasOwn(WEATHER, key))) return "weather";
+    if (keys.some((key) => key === "morning" || key === "day" || key === "night")) return "phase";
+    if (keys.some((key) => SEASONS.includes(key))) return "season";
+    return "habitat";
   }
 
   function wildConditions(table, gifts, phase, season, weather) {
