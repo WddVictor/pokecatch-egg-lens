@@ -46,20 +46,34 @@
 
   .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:16px 2px;padding:16px 14px 8px}
   .cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px}
-  .eggwrap{position:relative;width:48px;height:48px;display:grid;place-items:center}
+  .eggwrap{position:relative;width:48px;height:48px;display:grid;place-items:center;
+    --egg-art:url("https://pokecatch-online.app/assets/items/mystery-egg.png");
+    --egg-mask:var(--egg-art),var(--egg-art),var(--egg-art),var(--egg-art),
+      var(--egg-art),var(--egg-art),var(--egg-art),var(--egg-art)}
   .egg{width:48px;height:48px;image-rendering:pixelated;position:relative;z-index:2;
     filter:drop-shadow(0 2px 0 rgba(0,0,0,.45))}
-  .g-red .egg,.g-gold .egg{filter:
-    drop-shadow(1px 0 0 rgba(var(--g1),.95)) drop-shadow(-1px 0 0 rgba(var(--g1),.95))
-    drop-shadow(0 1px 0 rgba(var(--g1),.95)) drop-shadow(0 -1px 0 rgba(var(--g1),.95))
-    drop-shadow(1px 1px 0 rgba(var(--g1),.8)) drop-shadow(-1px -1px 0 rgba(var(--g1),.8))
-    drop-shadow(1px -1px 0 rgba(var(--g1),.8)) drop-shadow(-1px 1px 0 rgba(var(--g1),.8))
-    drop-shadow(3px 0 0 rgba(var(--g2),.42)) drop-shadow(-3px 0 0 rgba(var(--g2),.42))
-    drop-shadow(0 3px 0 rgba(var(--g2),.42)) drop-shadow(0 -3px 0 rgba(var(--g2),.42))
-    drop-shadow(3px 3px 0 rgba(var(--g2),.22)) drop-shadow(-3px -3px 0 rgba(var(--g2),.22))
-    drop-shadow(3px -3px 0 rgba(var(--g2),.22)) drop-shadow(-3px 3px 0 rgba(var(--g2),.22))}
-  .g-red .egg{--g1:255,96,90;--g2:255,140,125}
-  .g-gold .egg{--g1:255,196,84;--g2:255,214,132}
+  /* 像素外光用蛋轮廓掩码叠层，不叠多层 drop-shadow（会触发 Chrome GPU 看门狗）。 */
+  .g-red .eggwrap::before,.eggwrap.g-red::before,
+  .g-gold .eggwrap::before,.eggwrap.g-gold::before,
+  .g-red .eggwrap::after,.eggwrap.g-red::after,
+  .g-gold .eggwrap::after,.eggwrap.g-gold::after{
+    content:"";position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:none;
+    -webkit-mask-image:var(--egg-mask);mask-image:var(--egg-mask);
+    -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+    -webkit-mask-size:48px 48px;mask-size:48px 48px;
+    -webkit-mask-composite:source-over;mask-composite:add}
+  .g-red .eggwrap::before,.eggwrap.g-red::before{background:#ff605a;z-index:1;
+    -webkit-mask-position:1px 0,-1px 0,0 1px,0 -1px,1px 1px,-1px -1px,1px -1px,-1px 1px;
+    mask-position:1px 0,-1px 0,0 1px,0 -1px,1px 1px,-1px -1px,1px -1px,-1px 1px}
+  .g-red .eggwrap::after,.eggwrap.g-red::after{background:#ff8c7d;opacity:.42;z-index:0;
+    -webkit-mask-position:3px 0,-3px 0,0 3px,0 -3px,3px 3px,-3px -3px,3px -3px,-3px 3px;
+    mask-position:3px 0,-3px 0,0 3px,0 -3px,3px 3px,-3px -3px,3px -3px,-3px 3px}
+  .g-gold .eggwrap::before,.eggwrap.g-gold::before{background:#ffc454;z-index:1;
+    -webkit-mask-position:1px 0,-1px 0,0 1px,0 -1px,1px 1px,-1px -1px,1px -1px,-1px 1px;
+    mask-position:1px 0,-1px 0,0 1px,0 -1px,1px 1px,-1px -1px,1px -1px,-1px 1px}
+  .g-gold .eggwrap::after,.eggwrap.g-gold::after{background:#ffd684;opacity:.42;z-index:0;
+    -webkit-mask-position:3px 0,-3px 0,0 3px,0 -3px,3px 3px,-3px -3px,3px -3px,-3px 3px;
+    mask-position:3px 0,-3px 0,0 3px,0 -3px,3px 3px,-3px -3px,3px -3px,-3px 3px}
   .berry{position:absolute;top:-7px;right:-8px;z-index:4;width:17px;height:17px;
     filter:drop-shadow(0 1px 0 rgba(0,0,0,.55))}
   .mon{height:28px;width:auto;image-rendering:auto;opacity:.95;margin-top:-5px;position:relative;z-index:3}

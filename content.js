@@ -6,7 +6,8 @@
   const data = self.PokecatchEggData || {};
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
-  const STYLES = self.PokecatchEggStyles || "";
+  const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
+  const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
   const SAVE_KEY = "gachamon-save-v1";
 
   let host = null;
