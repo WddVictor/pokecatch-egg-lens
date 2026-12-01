@@ -212,6 +212,7 @@ Expected: 全绿。然后提交：`git add -A && git commit -m "task 1: pending 
   - 成功：`{ ok: true, targetId, targetName, eggId, eggName, parentName, naturalRate, berryRate, nextK, firstNatural: {k, at} | null, firstBerry: {k, at, windowStart, windowEnd} | null, shinyVariant: { naturalRate, berryRate, firstNatural: {k, at} | null } }`
   - 失败：`{ ok: false, error: "这只宝可梦不能产蛋" }`
   - 基线：`nextK`/`nextLayAt` 沿用存档；`pendingBx` 作用于前 N 颗；`options.scan` 默认 5000。
+  - `firstNatural` 用“不再额外喂果”的现实结果：`k < nextK + pendingBx` 用喂果 roll，否则用自然 roll；`firstBerry` 只找 `k >= nextK + pendingBx` 且自然不闪、喂果闪的蛋；`shinyVariant.firstNatural` 同样应用待用规则（闪光亲本 1/16，喂果 1/8）。
 
 - [ ] **Step 1: 写失败测试（追加到 `tests/engine.test.js`）**
 
@@ -252,6 +253,7 @@ Expected: FAIL（`eng.planFor is not a function`）
 - 构造单个亲本：`{ slot: 0, entry: { mon }, mon: { id: targetId, shiny: false }, eligible: true, eggId: eggSpecies(targetId, openRegions) }`；闪光变体同样构造但 `shiny: true`。
 - `layAt(k) = nextLayAt + (k - nextK) * EGG_GOAL`。
 - 扫描 `k` 从 `nextK` 到 `nextK + scan`：分别算 `natural` 与 `berry`；记录两者最早为闪的 k。喂果窗口 `windowStart = Math.max(now, at - EGG_GOAL)`、`windowEnd = at`。
+- 待用果：读 `pendingBx = Math.max(0, +save.pension?.bx || 0)`；`firstNatural` 取“现实”结果（前 `pendingBx` 颗用 `berry`，其后用 `natural`）；`firstBerry` 跳过前 `pendingBx` 颗；闪光变体同样处理。
 - 返回 Task 接口中列出的字段；`scan` 默认 `5000`，并夹在 `[1, 5000]`。
 
 - [ ] **Step 4: 跑测试确认通过**
