@@ -1,0 +1,199 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { create } = require("../dex-checklist.js");
+
+const regions = { kanto: [1, 151], johto: [152, 251] };
+const data = { pokemon: {
+  1: { name: "妙蛙种子" }, 2: { name: "妙蛙草" }, 6: { name: "喷火龙" },
+  152: { name: "菊草叶" }, 243: { name: "雷公" },
+} };
+const NOW = new Date(2026, 11, 1, 13).getTime();
+
+const makeSave = (overrides = {}) => ({
+  dex: {},
+  adv: { chapter: 0, unlocked: 0, badges: [], gifts: {} },
+  items: {},
+  ...overrides,
+});
+
+const emptyPlan = (regionKey = "kanto") => ({
+  region: regionKey === "johto" ? "城都" : "关都",
+  regionKey,
+  readyCount: 0,
+  itemCount: 0,
+  levelCount: 0,
+  ready: [],
+  blocked: [],
+});
+
+const basePlanner = {
+  analyze: () => ({
+    ...emptyPlan("kanto"),
+    readyCount: 1,
+    ready: [{
+      targetId: 2, sourceName: "妙蛙种子", sourceLevel: 16, targetName: "妙蛙草",
+      detail: "已达到 Lv.16", chips: [{ kind: "level", label: "已达到 Lv.16", state: "met" }],
+    }],
+  }),
+};
+
+const gift = {
+  kind: "gift", type: "剧情赠送", place: "大木博士的研究所", region: "关都", regionKey: "kanto",
+  chapter: "灰色徽章", index: 0, status: "ready", detail: "3 选 1", regionOpen: true,
+  chips: [{ kind: "gift", label: "3 选 1", state: "met" }],
+};
+const wild = {
+  kind: "wild", type: "野外捕捉", place: "常青森林", region: "关都", regionKey: "kanto",
+  chapter: "灰色徽章", index: 0, status: "ready", detail: "白天可遇见", regionOpen: true,
+  chips: [{ kind: "phase", label: "白天", state: "active" }],
+};
+const blocked = {
+  kind: "wild", type: "野外捕捉", place: "白银山", region: "关都", regionKey: "kanto",
+  chapter: "灰色徽章", index: 5, status: "blocked", detail: "还差 22 级",
+  regionOpen: true, chips: [{ kind: "level", label: "还差 22 级", state: "waiting" }],
+};
+
+const baseAcquisition = { missing: () => [
+  { id: 1, name: "妙蛙种子", sources: [gift, wild] },
+  { id: 2, name: "妙蛙草", sources: [] },
+  { id: 6, name: "喷火龙", sources: [blocked] },
+] };
+
+const noRoam = { analyze: () => ({ rows: [] }), formatDuration: () => "12:00" };
+const make = ({ planner = basePlanner, acquisition = baseAcquisition, roam = noRoam } = {}) =>
+  create({ data, regions, planner, acquisition, roam });
+const byId = (model, id) => model.entries.find((entry) => entry.id === id);
+
+test("build：进度、分组、首选与跳转", () => {
+  const checklist = make();
+  const save = makeSave();
+  const model = checklist.build(save, NOW, "kanto");
+  assert.equal(model.total, 3);
+  assert.equal(model.registered, 0);
+  assert.deepEqual(model.counts, { ready: 2, blocked: 1, unknown: 0 });
+
+  const bulb = byId(model, 1);
+  assert.equal(bulb.status, "ready");
+  assert.equal(bulb.primary.kind, "gift");
+  assert.deepEqual(bulb.primary.jump, { regionKey: "kanto", chapter: 0 });
+  assert.equal(bulb.extra, 1);
+
+  const ivy = byId(model, 2);
+  assert.equal(ivy.status, "ready");
+  assert.equal(ivy.primary.kind, "evolution");
+  assert.equal(ivy.primary.jump, null);
+
+  assert.equal(checklist.matches(bulb, "大木", "all"), true);
+  assert.equal(checklist.matches(bulb, "大木", "blocked"), false);
+});
+
+test("used-only 与 no-source 落在 unknown 的不同原因", () => {
+  const usedSource = {
+    kind: "gift", type: "剧情赠送", place: "大木博士的研究所", chapter: "灰色徽章",
+    status: "used", detail: "已领取", regionKey: "kanto", index: 0, regionOpen: true, chips: [],
+  };
+  const used = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [usedSource] }] },
+  }).build(makeSave(), NOW, "kanto").entries[0];
+  assert.equal(used.status, "unknown");
+  assert.equal(used.usedOnly, true);
+  assert.equal(used.unknownReason, "used");
+  assert.equal(used.primary.kind, "gift");
+  assert.equal(used.primary.jump, null);
+
+  const none = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [] }] },
+  }).build(makeSave(), NOW, "kanto").entries[0];
+  assert.equal(none.status, "unknown");
+  assert.equal(none.usedOnly, false);
+  assert.equal(none.unknownReason, "no-source");
+  assert.equal(none.primary, null);
+});
+
+test("planner 返回 null 时仍用地点来源构建，并按存档章节选地区", () => {
+  const checklist = make({
+    planner: { analyze: () => null },
+    acquisition: { missing: () => [{ id: 152, name: "菊草叶", sources: [] }] },
+  });
+  const save = makeSave({ adv: { chapter: 14, unlocked: 14, badges: [], gifts: {} } });
+  const model = checklist.build(save, NOW);
+  assert.equal(model.regionKey, "johto");
+  assert.equal(model.plannerAvailable, false);
+  assert.equal(model.entries.length, 1);
+  assert.equal(model.entries[0].name, "菊草叶");
+});
+
+test("后联盟章节在通关前禁用跳转，通关后恢复", () => {
+  const postLeague = {
+    kind: "wild", type: "野外捕捉", place: "白银山", region: "城都", regionKey: "johto",
+    chapter: "白银山", index: 30, status: "blocked", detail: "先推进",
+    regionOpen: true, chips: [{ kind: "chapter", label: "推进到「白银山」章节", state: "waiting" }],
+  };
+  const checklist = make({
+    planner: { analyze: () => emptyPlan("johto") },
+    acquisition: { missing: () => [{ id: 152, name: "菊草叶", sources: [postLeague] }] },
+  });
+  const save = makeSave({ adv: { chapter: 14, unlocked: 25, badges: [], gifts: {} } });
+  const before = checklist.build(save, NOW, "johto");
+  assert.equal(before.entries[0].primary.jump, null);
+  assert.equal(before.entries[0].primary.jumpBlocked, "通关联盟后地图显示");
+
+  save.adv.unlocked = 30;
+  const after = checklist.build(save, NOW, "johto");
+  assert.deepEqual(after.entries[0].primary.jump, { regionKey: "johto", chapter: 30 });
+  assert.equal(after.entries[0].primary.jumpBlocked, null);
+});
+
+test("地区未解锁时 jumpBlocked 指向解锁", () => {
+  const locked = {
+    kind: "gift", type: "剧情赠送", place: "大木博士的研究所", region: "城都", regionKey: "johto",
+    chapter: "飞翼徽章", index: 14, status: "blocked", detail: "先解锁城都",
+    regionOpen: false, chips: [{ kind: "region", label: "先解锁城都", state: "waiting" }],
+  };
+  const model = make({
+    planner: { analyze: () => emptyPlan("johto") },
+    acquisition: { missing: () => [{ id: 152, name: "菊草叶", sources: [locked] }] },
+  }).build(makeSave(), NOW, "johto");
+  assert.equal(model.entries[0].primary.jump, null);
+  assert.match(model.entries[0].primary.jumpBlocked, /^先解锁/);
+});
+
+test("游走神兽合并为 ready 来源，天气只展示", () => {
+  const roam = {
+    analyze: () => ({ rows: [{
+      id: 243, name: "雷公", region: "johto", regionName: "城都", status: "here",
+      at: { ch: 20 }, chapter: 20, chapterName: "第7章", chapterLabel: "城都 · 第7章",
+      remainMs: 72000, weatherName: "雷雨", unlocked: true, caught: false,
+    }] }),
+    formatDuration: () => "12:00",
+  };
+  const model = make({
+    planner: { analyze: () => emptyPlan("johto") },
+    acquisition: { missing: () => [{ id: 243, name: "雷公", sources: [] }] },
+    roam,
+  }).build(makeSave({ adv: { chapter: 14, unlocked: 14, badges: [], gifts: {} } }), NOW, "johto");
+  const entry = model.entries[0];
+  assert.equal(entry.status, "ready");
+  assert.equal(entry.primary.kind, "roamer");
+  assert.deepEqual(entry.primary.jump, { regionKey: "johto", chapter: 20 });
+  assert.ok(entry.primary.chips.some((chip) => chip.label === "雷雨" && chip.state === "met"));
+});
+
+test("jumpRefusal 顺序：jumping → roam → chapter", () => {
+  const checklist = make();
+  assert.equal(checklist.jumpRefusal({ jumping: true }), "jumping");
+  assert.equal(checklist.jumpRefusal({ roamRunning: true, chapter: 0 }), "roam");
+  assert.equal(checklist.jumpRefusal({ roamRestarting: true, chapter: 0 }), "roam");
+  assert.equal(checklist.jumpRefusal({ chapter: null }), "chapter");
+  assert.equal(checklist.jumpRefusal({ chapter: 0 }), null);
+});
+
+test("build 不修改输入存档", () => {
+  const checklist = make();
+  const save = makeSave();
+  const before = JSON.stringify(save);
+  checklist.build(save, NOW, "kanto");
+  assert.equal(JSON.stringify(save), before);
+});
