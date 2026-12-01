@@ -19,7 +19,7 @@
 - 图标基址：`const ASSET_BASE = self.__eggLensAssetBase || "https://pokecatch-online.app"`；路径 `assets/items/mystery-egg.png`、`assets/pokemon/art/still/{id}.png`、`assets/pokemon/art/shiny/still/{id}.png`、`assets/items/belue-berry.png`。
 - 术语：靛莓果（不是“谜芝果”）。
 - 无任何 `transition` / `animation`。
-- 测试命令固定为 `TZ=Asia/Shanghai node --test tests/`（Node ≥ 18，当前 22）。
+- 测试命令固定为 `TZ=Asia/Shanghai node --test tests/*.test.js`（Node ≥ 18，当前 22）。
 - 界面文案为简体中文；时间用本地时区。
 
 ## Review Focus
@@ -195,7 +195,7 @@ Expected: PASS（5 tests）
 
 - [ ] **Step 6: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。然后提交：`git add -A && git commit -m "task 1: pending berry simulation + canBreed"`（附 Co-Authored-By 行）。
 
 ---
@@ -261,7 +261,7 @@ Expected: PASS（8 tests）
 
 - [ ] **Step 5: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 ---
@@ -364,7 +364,7 @@ Expected: PASS（5 tests）
 
 - [ ] **Step 5: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 ---
@@ -422,7 +422,7 @@ Expected: PASS（8 tests）
 
 - [ ] **Step 5: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 ---
@@ -509,7 +509,7 @@ Expected: PASS（4 tests）
 
 - [ ] **Step 5: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 ---
@@ -563,7 +563,7 @@ Expected: PASS（5 tests）
 
 - [ ] **Step 5: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 ---
@@ -630,7 +630,7 @@ Expected:
 
 - [ ] **Step 6: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/` 全绿，且 Step 5 无报错。
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js` 全绿，且 Step 5 无报错。
 
 ---
 
@@ -661,7 +661,7 @@ Expected: 图标全部显示兜底徽章；悬停仍出浮窗；钉住后 `Esc` 
 
 - [ ] **Step 4: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/` 全绿；Step 3 通过。
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js` 全绿；Step 3 通过。
 
 ---
 
@@ -684,7 +684,7 @@ Expected: 显示第 k 颗、时间、喂果窗口、两组概率、换成闪光�
 
 - [ ] **Step 3: 检查点**
 
-Run: `TZ=Asia/Shanghai node --test tests/` 全绿；Step 2 通过。
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js` 全绿；Step 2 通过。
 
 ---
 
@@ -713,7 +713,7 @@ Run: `TZ=Asia/Shanghai node --test tests/` 全绿；Step 2 通过。
 
 - [ ] **Step 3: 最终检查**
 
-Run: `TZ=Asia/Shanghai node --test tests/`
+Run: `TZ=Asia/Shanghai node --test tests/*.test.js`
 Expected: 全绿。
 
 手工：扩展重新加载后，面板无 console 报错；全程无 `fetch`/XHR/WebSocket；无任何 CSS 动画。
