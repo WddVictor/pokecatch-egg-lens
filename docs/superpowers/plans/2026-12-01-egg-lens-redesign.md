@@ -1,5 +1,7 @@
 # PokeCatch 蛋镜重设计 实现计划
 
+> 注：`dev/harness.html` 已在后续清理中移除；文中涉及 harness 的步骤仅作历史记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把四标签的只读预测面板改成「行动条 + 蛋盘 + 按宝可梦查询」的单屏扩展，并修正待用靛莓果（pendingBx）的模拟。
