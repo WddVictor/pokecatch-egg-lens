@@ -225,7 +225,7 @@
         + `<span class="dex-progress-num"><b>${esc(model.registered)}</b> / ${esc(model.total)}</span></div>`
         + `<progress class="dex-progress" value="${esc(model.registered)}" max="${esc(model.total)}"></progress>`
         + `<div class="dex-now">${esc(model.now ? model.now.label : "")}</div>`
-        + `<div class="dex-filters">`
+        + `<div class="dex-status">`
         + chip("all", "全部", model.total, true)
         + chip("ready", "现在能补", counts.ready, false)
         + chip("blocked", "等条件", counts.blocked, false)
