@@ -53,3 +53,24 @@ test("存档字段缺失时不抛错", () => {
   assert.equal(a.timeline[0].k >= 0, true);
   assert.equal(a.berryCount, 0);
 });
+
+test("planFor：沿用当前进度，给出首颗自然闪与喂果闪", () => {
+  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
+  assert.equal(p.ok, true);
+  assert.equal(p.eggId, 133);
+  assert.equal(p.nextK, 36);
+  assert.equal(p.firstBerry.k, 36);
+  assert.equal(p.firstBerry.at, NOW + EGG_GOAL); // 进度不重置
+  assert.equal(p.firstBerry.windowStart, NOW);
+  assert.equal(p.firstNatural.k, 2040);
+});
+
+test("planFor：闪光亲本变体的首闪更早", () => {
+  const p = eng.planFor(makeSave({ laid: 36 }), 133, NOW, { scan: 3000 });
+  assert.equal(p.shinyVariant.firstNatural.k, 36);
+});
+
+test("planFor：不可产目标返回错误", () => {
+  const p = eng.planFor(makeSave({}), 132, NOW);
+  assert.equal(p.ok, false);
+});
