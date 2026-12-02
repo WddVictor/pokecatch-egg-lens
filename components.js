@@ -453,6 +453,164 @@
     }
 
 
+    function questChecklist(model) {
+      if (!model || !model.hasSave) {
+        return `<div class="quest-view"><p class="quest-empty">没有找到可读取的本地存档</p></div>`;
+      }
+      if (!model.hasData) {
+        return `<div class="quest-view"><p class="quest-empty">任务数据读取失败</p></div>`;
+      }
+
+      const counts = model.counts || {};
+      const n = (value) => (value == null ? 0 : value);
+      const cards = Array.isArray(model.cards) ? model.cards : [];
+
+      const countsText = `现在能做 ${n(counts.ready)} · 等条件 ${n(counts.conditional)}`
+        + ` · 前置 ${n(counts.blocked)} · 已完成 ${n(counts.done)}`;
+      const filterChip = (key, label, count, pressed) =>
+        `<button class="quest-chip" type="button" data-quest-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
+        + `${label} ${n(count)}</button>`;
+      const summary = `<div class="quest-summary">`
+        + `<div class="quest-summary-top"><b class="quest-title">任务宝可梦</b>`
+        + `<span class="quest-counts">${esc(countsText)}</span></div>`
+        + `</div>`
+        + `<div class="quest-filters quest-status">`
+        + filterChip("all", "全部", cards.length, true)
+        + filterChip("ready", "现在能做", counts.ready, false)
+        + filterChip("conditional", "等条件", counts.conditional, false)
+        + filterChip("blocked", "前置未完成", counts.blocked, false)
+        + filterChip("done", "已完成", counts.done, false)
+        + `</div>`;
+
+      const chipTag = (item) =>
+        `<span class="quest-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
+
+      const metaOf = (location) =>
+        [location.regionName, location.chapterName].filter(Boolean).join(" · ");
+
+      const jumpButton = (location) => {
+        if (!location) return "";
+        if (location.jump) {
+          const label = metaOf(location);
+          return `<button class="quest-jump" type="button" data-dex-jump data-region="${esc(location.jump.regionKey)}"`
+            + ` data-ch="${esc(location.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
+        }
+        if (location.jumpBlocked) {
+          return `<button class="quest-jump" type="button" disabled title="${esc(location.jumpBlocked)}">地图</button>`;
+        }
+        return "";
+      };
+
+      const progressRow = (item) => {
+        if (!item) return "";
+        const current = item.current == null ? 0 : item.current;
+        const total = item.total == null ? 0 : item.total;
+        const started = item.started !== false;
+        const count = started ? `${current}/${total}` : "未开始";
+        return `<div class="quest-progress" data-key="${esc(item.key || "")}">`
+          + `<span class="quest-progress-label">${esc(item.label || "")}</span>`
+          + `<progress class="quest-bar" value="${esc(current)}" max="${esc(total)}"></progress>`
+          + `<span class="quest-progress-count">${esc(count)}</span>`
+          + `</div>`;
+      };
+
+      const missingRow = (missing) => {
+        if (!Array.isArray(missing) || !missing.length) return "";
+        const buttons = missing.map((item) =>
+          `<button class="quest-missing-link" type="button" data-quest-dex="${esc(item.id)}"`
+          + ` data-region="${esc(item.regionKey || "")}" data-name="${esc(item.name)}">${esc(item.name)}</button>`
+        ).join("、");
+        return `<div class="quest-missing">缺：${buttons}</div>`;
+      };
+
+      const locationRow = (location) => {
+        const meta = metaOf(location);
+        return `<li class="quest-location">`
+          + `<span class="quest-location-place">${esc(location.place || "")}</span>`
+          + (meta ? `<span class="quest-location-meta">${esc(meta)}</span>` : "")
+          + `${jumpButton(location)}</li>`;
+      };
+
+      const entryRow = (entry) => {
+        const chips = (entry.chips || []).map(chipTag).join("");
+        const locations = (entry.locations || []).map((location) => {
+          const meta = metaOf(location);
+          return `<div class="quest-location">`
+            + `<span class="quest-location-place">${esc(location.place || "")}</span>`
+            + (meta ? `<span class="quest-location-meta">${esc(meta)}</span>` : "")
+            + `${jumpButton(location)}</div>`;
+        }).join("");
+        return `<li class="quest-entry" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}">`
+          + `<div class="quest-entry-head"><b>${esc(entry.name)}</b>`
+          + `<span class="quest-pill" data-status="${esc(entry.status)}">${esc(entry.statusLabel)}</span></div>`
+          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
+          + (entry.next ? `<div class="quest-next">${esc(entry.next)}</div>` : "")
+          + (locations ? `<div class="quest-locations">${locations}</div>` : "")
+          + `</li>`;
+      };
+
+      const cardHtml = (card) => {
+        const done = card.status === "done";
+        const entries = Array.isArray(card.entries) ? card.entries : [];
+        const locations = Array.isArray(card.locations) ? card.locations : [];
+        const forms = entries.length > 0;
+        const multiLocation = !forms && locations.length > 1;
+        const chips = (card.chips || []).map(chipTag).join("");
+        const progress = done ? "" : (card.progress || []).map(progressRow).join("");
+        const singleJump = !done && !forms && !multiLocation && locations.length === 1
+          ? jumpButton(locations[0]) : "";
+        const formsToggle = !done && forms
+          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
+            + `${esc(card.totalCount || entries.length)} 个形态 ▾</button>`
+            + `<ul class="quest-entries" data-quest-entries="${esc(card.id)}" hidden>`
+            + `${entries.map(entryRow).join("")}</ul>`
+          : "";
+        const locationToggle = !done && multiLocation
+          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
+            + `${esc(locations.length)} 个地点 ▾</button>`
+            + `<ul class="quest-locations" data-quest-entries="${esc(card.id)}" hidden>`
+            + `${locations.map(locationRow).join("")}</ul>`
+          : "";
+        return `<div class="quest-card" data-id="${esc(card.id)}" data-status="${esc(card.status)}">`
+          + `<img class="quest-art" src="${esc(assetUrl("mon", card.artId))}" alt="${esc(card.name)}">`
+          + `<div class="quest-card-main">`
+          + `<div class="quest-card-head"><span class="quest-no">#${esc(card.number)}</span>`
+          + `<b class="quest-name">${esc(card.name)}</b>`
+          + (card.shiny ? `<span class="quest-badge">异色</span>` : "")
+          + `<span class="quest-pill" data-status="${esc(card.status)}">${esc(card.statusLabel)}</span></div>`
+          + (card.statusReason ? `<div class="quest-reason">${esc(card.statusReason)}</div>` : "")
+          + progress
+          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
+          + (card.detail ? `<div class="quest-detail">${esc(card.detail)}</div>` : "")
+          + (card.next ? `<div class="quest-next">${esc(card.next)}</div>` : "")
+          + missingRow(card.missing)
+          + `</div>`
+          + singleJump
+          + formsToggle
+          + locationToggle
+          + `</div>`;
+      };
+
+      const groups = [
+        { status: "ready", label: "现在能做" },
+        { status: "conditional", label: "等条件" },
+        { status: "blocked", label: "前置未完成" },
+        { status: "done", label: "已完成" },
+      ];
+      const body = groups.map((group) => {
+        const groupCards = cards.filter((card) => card.status === group.status);
+        if (!groupCards.length) return "";
+        return `<section class="quest-group" data-quest-group="${group.status}">`
+          + `<h3 class="quest-group-title">${group.label} <span>${groupCards.length}</span></h3>`
+          + `${groupCards.map(cardHtml).join("")}</section>`;
+      }).join("");
+      const empty = body
+        ? `<p class="quest-empty" hidden>没有符合筛选的任务</p>`
+        : `<p class="quest-empty">这个存档暂时没有任务宝可梦</p>`;
+
+      return `<div class="quest-view">${summary}${body}${empty}</div>`;
+    }
+
     return {
       actionBar,
       eggCell,
@@ -462,6 +620,7 @@
       dexChecklist,
       roamPanel,
       huntPanel,
+      questChecklist,
       assetUrl,
     };
   }
