@@ -59,6 +59,36 @@ test("quest：花岩怪缺 6 只幽灵时 blocked，并列出名字", () => {
   assert.equal(card.progress.find((p) => p.key === "soul").current, 0);
 });
 
+test("quest：花岩怪集满幽灵、灵魂不足时仍可去刷，夜晚 chip 写明集满后", () => {
+  const save = makeSave();
+  for (const id of [292, 425, 426, 477, 478, 479]) save.dex[id] = 1;
+  const card = build(save).cards.find((c) => c.id === "spiritomb");
+  assert.equal(card.status, "ready");
+  assert.equal(card.missing.length, 0);
+  assert.equal(card.progress.find((p) => p.key === "ghost").done, true);
+  assert.equal(card.progress.find((p) => p.key === "soul").done, false);
+  const chip = card.chips.find((c) => c.kind === "phase");
+  assert.equal(chip.label, "夜晚（集满后）");
+  assert.doesNotMatch(chip.label, /等待/);
+});
+
+test("quest：花岩怪灵魂集满后按夜晚唤醒，chip 恢复普通时段文案", () => {
+  const save = makeSave();
+  for (const id of [292, 425, 426, 477, 478, 479]) save.dex[id] = 1;
+  save.items.soul = 108;
+
+  const nightCard = build(save, { now: NIGHT }).cards.find((c) => c.id === "spiritomb");
+  assert.equal(nightCard.status, "ready");
+  const nightChip = nightCard.chips.find((c) => c.kind === "phase");
+  assert.equal(nightChip.label, "现在：夜晚");
+  assert.equal(nightChip.state, "active");
+
+  const dayCard = build(save).cards.find((c) => c.id === "spiritomb");
+  assert.equal(dayCard.status, "conditional");
+  const dayChip = dayCard.chips.find((c) => c.kind === "phase");
+  assert.equal(dayChip.label, "等待：夜晚");
+});
+
 test("quest：洛托姆本体按夜晚/白天切换", () => {
   assert.equal(build().cards.find((c) => c.id === "rotom-tv").status, "conditional");
   assert.equal(build(makeSave(), { now: NIGHT }).cards.find((c) => c.id === "rotom-tv").status, "ready");
@@ -71,6 +101,26 @@ test("quest：红暴只在已知雷雨时 ready", () => {
     .cards.find((c) => c.id === "red-gyarados").status, "ready");
   assert.equal(build(base, { weather: { key: "sun", chapter: 20 } })
     .cards.find((c) => c.id === "red-gyarados").status, "conditional");
+});
+
+test("quest：红暴在已知但不匹配天气时显示等天气，未知时才看天气", () => {
+  const mismatched = build(makeSave(), { weather: { key: "sun", chapter: 20 } })
+    .cards.find((c) => c.id === "red-gyarados");
+  assert.equal(mismatched.status, "conditional");
+  assert.equal(mismatched.statusReason, "等天气：雷雨");
+
+  const unknown = build().cards.find((c) => c.id === "red-gyarados");
+  assert.equal(unknown.status, "conditional");
+  assert.equal(unknown.statusReason, "看游戏天气");
+});
+
+test("quest：没有 adv.unlocked 时回退到 adv.chapter 判定章节开放", () => {
+  const save = makeSave();
+  delete save.adv.unlocked;
+  const axew = build(save).cards.find((c) => c.id === "axew-nest");
+  assert.equal(axew.status, "ready");
+  assert.equal(axew.locations[0].jumpBlocked, null);
+  assert.deepEqual(axew.locations[0].jump, { regionKey: "unova", chapter: 72 });
 });
 
 test("quest：嘎啦嘎啦已完成", () => {

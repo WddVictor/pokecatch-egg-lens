@@ -117,6 +117,10 @@ test("wiring：content.js 有任务入口、渲染、天气读取和交互", () 
   assert.match(content, /openDexFor/);
 });
 
+test("wiring：content.js 不自行生成 quest-view 容器", () => {
+  assert.doesNotMatch(content, /class="quest-view"/);
+});
+
 test("wiring：styles.js 有任务样式且无动画", () => {
   assert.match(styles, /\.quest-view/);
   assert.match(styles, /\.quest-card/);

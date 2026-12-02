@@ -210,9 +210,10 @@
           : { status: "conditional", reason: "等到夜晚" };
       }
       if (entry.id === "red-gyarados") {
+        const state = weatherState(entry, ctx);
         return weatherReady(entry, ctx)
           ? { status: "ready", reason: "去愤怒之湖" }
-          : { status: "conditional", reason: "看游戏天气" };
+          : { status: "conditional", reason: weatherWaitReason(state) };
       }
       if (entry.id === "spiritomb") {
         const soul = progress.find((item) => item.key === "soul");
@@ -329,7 +330,10 @@
       if (entry.phase) {
         const name = entry.phase === "night" ? "夜晚" : "白天";
         const active = status !== "done" && phaseReady(entry, ctx);
-        chips.push({ kind: "phase", label: active ? `现在：${name}` : `等待：${name}`, state: active ? "active" : "waiting" });
+        const label = entry.id === "spiritomb" && !soulCollected(entry, ctx)
+          ? `${name}（集满后）`
+          : active ? `现在：${name}` : `等待：${name}`;
+        chips.push({ kind: "phase", label, state: active ? "active" : "waiting" });
       }
       const state = weatherState(entry, ctx);
       if (state) {
@@ -429,6 +433,10 @@
     const items = Array.isArray(entry.requires?.items) ? entry.requires.items : [];
     const found = items.find((item) => item.key === key);
     return found?.amount || fallback;
+  }
+
+  function soulCollected(entry, ctx) {
+    return Math.max(0, Number(ctx.items.soul) || 0) >= itemAmount(entry, "soul", 108);
   }
 
   function dedupeMissing(missing) {
