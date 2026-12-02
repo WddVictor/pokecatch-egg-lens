@@ -257,6 +257,66 @@
       };
     }
 
+    // 路线视图：按「地区 + 章节」聚合，章节内再按地点列出缺失宝可梦。
+    function buildRoutes(entries) {
+      const regionOrder = new Map(Object.keys(regionRanges).map((key, index) => [key, index]));
+      const groups = new Map();
+      for (const entry of entries) {
+        for (const way of entry.ways) {
+          if (!Number.isInteger(way.chapter) || way.status === "used") continue;
+          const key = `${way.regionKey}:${way.chapter}`;
+          let group = groups.get(key);
+          if (!group) {
+            group = {
+              key,
+              regionKey: way.regionKey,
+              regionName: way.regionName,
+              chapter: way.chapter,
+              chapterName: way.chapterName || "",
+              jump: way.jump || null,
+              jumpBlocked: way.jumpBlocked || null,
+              places: new Map(),
+            };
+            groups.set(key, group);
+          }
+          if (!group.jump && way.jump) group.jump = way.jump;
+          if (!group.jumpBlocked && way.jumpBlocked) group.jumpBlocked = way.jumpBlocked;
+
+          const placeKey = way.place || way.typeLabel || "其他";
+          let place = group.places.get(placeKey);
+          if (!place) {
+            place = { place: placeKey, entries: [] };
+            group.places.set(placeKey, place);
+          }
+          if (place.entries.some((row) => row.id === entry.id)) continue;
+          place.entries.push({
+            id: entry.id,
+            name: entry.name,
+            number: entry.number,
+            status: way.status === "ready" ? "ready" : "blocked",
+            statusLabel: way.statusLabel || "",
+            detail: way.detail || "",
+            search: [entry.number, entry.id, entry.name, way.regionName, way.chapterName, placeKey, way.typeLabel]
+              .filter(Boolean).join(" "),
+          });
+        }
+      }
+
+      const list = [...groups.values()].map(({ places, ...group }) => {
+        const rows = [...places.values()].sort((a, b) => a.place.localeCompare(b.place, "zh"));
+        const ids = new Set(rows.flatMap((place) => place.entries.map((row) => row.id)));
+        return { ...group, count: ids.size, places: rows };
+      });
+      list.sort((a, b) => {
+        const aRegion = regionOrder.get(a.regionKey) ?? 99;
+        const bRegion = regionOrder.get(b.regionKey) ?? 99;
+        if (aRegion !== bRegion) return aRegion - bRegion;
+        if (a.chapter !== b.chapter) return a.chapter - b.chapter;
+        return String(a.chapterName).localeCompare(String(b.chapterName), "zh");
+      });
+      return list;
+    }
+
     function compareEntries(a, b) {
       const aStatus = ENTRY_STATUS_ORDER[a.status] ?? 9;
       const bStatus = ENTRY_STATUS_ORDER[b.status] ?? 9;
@@ -284,59 +344,71 @@
 
     function build(save, now = Date.now(), regionKey) {
       if (!save || !save.dex || typeof save.dex !== "object") return null;
-      const region = resolveRegion(save, now, regionKey);
-
-      let plan = null;
-      try {
-        plan = planner.analyze(save, now, region) || null;
-      } catch (error) {
-        plan = null;
-      }
-
-      let missing = [];
-      let missingError = false;
-      try {
-        missing = acquisition.missing(save, region, now) || [];
-      } catch (error) {
-        missing = [];
-        missingError = true;
-      }
+      const global = regionKey === "all";
+      const buildRegions = global
+        ? Object.keys(regionRanges)
+        : [resolveRegion(save, now, regionKey)];
 
       let roamRows = [];
       if (roam && typeof roam.analyze === "function") {
         try {
-          roamRows = (roam.analyze(save, now)?.rows || []).filter((row) => row.region === region);
+          roamRows = roam.analyze(save, now)?.rows || [];
         } catch (error) {
           roamRows = [];
         }
       }
 
-      const range = regionRanges[region] || [1, 151];
-      const total = countPokemonInRange(range);
-      const planRows = new Map();
-      if (plan) {
-        for (const row of [...(plan.ready || []), ...(plan.blocked || [])]) planRows.set(row.targetId, row);
-      }
-      const readyTargets = new Set((plan?.ready || []).map((row) => row.targetId));
-      const roamById = new Map(roamRows.map((row) => [row.id, row]));
-      const ctx = { save, region, planRows, readyTargets, roamById };
+      const entries = [];
+      let total = 0;
+      let missingError = false;
+      let plannerAvailable = true;
 
-      const entries = missing.map((row) => buildEntry(row, ctx));
+      for (const region of buildRegions) {
+        let plan = null;
+        try {
+          plan = planner.analyze(save, now, region) || null;
+        } catch (error) {
+          plan = null;
+        }
+        plannerAvailable = plannerAvailable && !!plan;
+
+        let missing = [];
+        try {
+          missing = acquisition.missing(save, region, now) || [];
+        } catch (error) {
+          missing = [];
+          missingError = true;
+        }
+
+        total += countPokemonInRange(regionRanges[region] || [1, 151]);
+        const planRows = new Map();
+        if (plan) {
+          for (const row of [...(plan.ready || []), ...(plan.blocked || [])]) planRows.set(row.targetId, row);
+        }
+        const readyTargets = new Set((plan?.ready || []).map((row) => row.targetId));
+        const regionRoamRows = roamRows.filter((row) => row.region === region);
+        const roamById = new Map(regionRoamRows.map((row) => [row.id, row]));
+        const ctx = { save, region, planRows, readyTargets, roamById };
+        for (const row of missing) entries.push(buildEntry(row, ctx));
+      }
+
       entries.sort(compareEntries);
       const counts = { ready: 0, blocked: 0, unknown: 0 };
       for (const entry of entries) counts[entry.status] += 1;
 
       return {
-        regionKey: region,
-        regionName: regionNameOf(region),
+        global,
+        regionKey: global ? "all" : buildRegions[0],
+        regionName: global ? "全地图" : regionNameOf(buildRegions[0]),
         total,
         registered: Math.max(0, total - entries.length),
         missingCount: entries.length,
         counts,
-        plannerAvailable: !!plan,
+        plannerAvailable,
         missingError,
         now: nowInfo(now),
         entries,
+        routes: buildRoutes(entries),
       };
     }
 

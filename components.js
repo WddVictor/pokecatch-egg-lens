@@ -216,12 +216,17 @@
         + `</div>`;
     }
 
-    function dexChecklist(model) {
+    function dexChecklist(model, view = "species") {
       if (!model) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
       const counts = model.counts || {};
+      const routes = model.routes || [];
+      const routeView = view === "route" && routes.length > 0;
       const chip = (key, label, count, pressed) =>
         `<button class="dex-chip" type="button" data-dex-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
         + `${label} ${esc(count == null ? 0 : count)}</button>`;
+      const modeTab = (key, label) =>
+        `<button class="dex-mode" type="button" data-dex-view="${key}"`
+        + ` aria-pressed="${(key === "route") === routeView}">${label}</button>`;
       const summary = `<div class="dex-summary">`
         + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
         + `<span class="dex-progress-num"><b>${esc(model.registered)}</b> / ${esc(model.total)}</span></div>`
@@ -232,7 +237,13 @@
         + chip("ready", "现在能补", counts.ready, false)
         + chip("blocked", "等条件", counts.blocked, false)
         + chip("unknown", "暂无来源", counts.unknown, false)
-        + `</div></div>`;
+        + `</div>`
+        + (routes.length
+          ? `<div class="dex-modes" role="group" aria-label="图鉴视图">`
+            + modeTab("species", "按宝可梦") + modeTab("route", "按路线")
+            + `</div>`
+          : "")
+        + `</div>`;
 
       const chipTag = (item) =>
         `<span class="dex-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
@@ -275,7 +286,8 @@
           : `<div class="dex-primary dex-muted">本地资料暂无获取方式</div>`;
         return `<div class="dex-card" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}"`
           + ` data-unknown="${esc(entry.unknownReason || "")}" data-search="${esc(entry.search || "")}">`
-          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}">`
+          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}"`
+          + ` loading="lazy" decoding="async">`
           + `<div class="dex-card-main">`
           + `<div class="dex-card-head"><span class="dex-no">#${esc(entry.number)}</span>`
           + `<b class="dex-name">${esc(entry.name)}</b>`
@@ -319,22 +331,47 @@
           + `</section>`;
       };
 
+      const routeRow = (row) =>
+        `<li class="dex-route-row" data-status="${esc(row.status)}" data-search="${esc(row.search)}">`
+        + `<img class="dex-route-art" src="${esc(assetUrl("mon", row.id))}" alt="" loading="lazy" decoding="async">`
+        + `<span class="dex-no">#${esc(row.number)}</span>`
+        + `<b class="dex-route-name">${esc(row.name)}</b>`
+        + `<span class="dex-pill" data-status="${esc(row.status)}">${esc(row.statusLabel)}</span>`
+        + (row.detail ? `<span class="dex-route-detail">${esc(row.detail)}</span>` : "")
+        + `</li>`;
+      const routeSection = (route) => {
+        const title = [route.regionName, route.chapterName].filter(Boolean).join(" · ");
+        return `<section class="dex-route" data-dex-route="${esc(route.key)}">`
+          + `<div class="dex-route-head"><b class="dex-route-title">${esc(title)}</b>`
+          + `<span class="dex-route-count">缺 ${esc(route.count)} 只</span>`
+          + `${jumpButton(route)}</div>`
+          + route.places.map((place) =>
+            `<div class="dex-route-place">`
+            + `<h4 class="dex-route-place-title">${esc(place.place)}<span>${place.entries.length}</span></h4>`
+            + `<ul class="dex-route-list">${place.entries.map(routeRow).join("")}</ul>`
+            + `</div>`).join("")
+          + `</section>`;
+      };
+
       const groups = { ready: [], blocked: [], unknown: [] };
       for (const entry of model.entries || []) {
         (groups[entry.status] || groups.unknown).push(entry);
       }
-      const body = group("ready", "现在能补", groups.ready)
-        + group("blocked", "等条件", groups.blocked)
-        + group("unknown", "暂无来源", groups.unknown);
+      const body = routeView
+        ? routes.map(routeSection).join("")
+        : group("ready", "现在能补", groups.ready)
+          + group("blocked", "等条件", groups.blocked)
+          + group("unknown", "暂无来源", groups.unknown);
 
+      const scope = model.global ? "全地图" : "这个地区";
       const errorNote = model.missingError && body
         ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>`
         : "";
       const empty = body
         ? ""
         : model.missingError
-          ? `<p class="dex-note">来源数据读取失败，无法判断这个地区是否已经补齐。</p>`
-          : `<p class="dex-empty">这个地区的图鉴已经补齐了</p>`;
+          ? `<p class="dex-note">来源数据读取失败，无法判断${scope}是否已经补齐。</p>`
+          : `<p class="dex-empty">${scope}的图鉴已经补齐了</p>`;
       return summary
         + (model.plannerAvailable === false
           ? `<p class="dex-note">无法读取持有宝可梦，进化来源未计算</p>`

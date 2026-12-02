@@ -148,6 +148,14 @@ test("wiring：content.js 有任务入口、渲染、天气读取和交互", () 
   assert.match(content, /openDexFor/);
 });
 
+test("wiring：图鉴有全地图选项与按路线视图", () => {
+  assert.match(content, /<option value="all">全地图<\/option>/);
+  assert.match(content, /data-dex-view/);
+  assert.match(content, /dexView/);
+  assert.match(styles, /\.dex-route-row/);
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+});
+
 test("wiring：content.js 不自行生成 quest-view 容器", () => {
   assert.doesNotMatch(content, /class="quest-view"/);
 });

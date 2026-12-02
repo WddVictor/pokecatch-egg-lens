@@ -101,6 +101,7 @@
   let lastDexMinute = "";
   let lastDexHtml = "";
   let dexStatus = "all";
+  let dexView = "species";
   const openedDex = new Set();
   let lastQuestHtml = "";
   let lastQuestMinute = "";
@@ -511,6 +512,9 @@
     for (const chip of shadow.querySelectorAll("[data-dex-filter]")) {
       chip.setAttribute("aria-pressed", String(chip.dataset.dexFilter === dexStatus));
     }
+    for (const tab of shadow.querySelectorAll("[data-dex-view]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.dexView === dexView));
+    }
   }
 
   function renderDex(save) {
@@ -530,7 +534,7 @@
     if (screen !== "dex") return;
     const filters = shadow.querySelector(".dex-filters");
     filters.hidden = !model;
-    const html = components.dexChecklist(model);
+    const html = components.dexChecklist(model, dexView);
     if (html === lastDexHtml) {
       updateDexStatus();
       filterDex();
@@ -554,26 +558,36 @@
 
   function filterDex() {
     const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
-    const cards = shadow.querySelectorAll(".dex-card");
+    const rows = shadow.querySelectorAll(".dex-route-row");
+    const items = rows.length ? rows : shadow.querySelectorAll(".dex-card");
     let matches = 0;
-    for (const card of cards) {
+    for (const item of items) {
       const visible = dexModel.matches(
-        { search: card.dataset.search, status: card.dataset.status },
+        { search: item.dataset.search, status: item.dataset.status },
         query,
         dexStatus,
       );
-      card.hidden = !visible;
+      item.hidden = !visible;
       if (visible) matches++;
     }
-    for (const group of shadow.querySelectorAll("[data-dex-group]")) {
-      group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
-    }
-    for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
-      subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+    if (rows.length) {
+      for (const place of shadow.querySelectorAll(".dex-route-place")) {
+        place.hidden = ![...place.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
+      }
+      for (const route of shadow.querySelectorAll("[data-dex-route]")) {
+        route.hidden = ![...route.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
+      }
+    } else {
+      for (const group of shadow.querySelectorAll("[data-dex-group]")) {
+        group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+      }
+      for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
+        subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+      }
     }
     const empty = shadow.querySelector(".dex-no-matches");
     if (empty) {
-      empty.hidden = !(query || dexStatus !== "all") || !cards.length || matches > 0;
+      empty.hidden = !(query || dexStatus !== "all") || !items.length || matches > 0;
     }
   }
 
@@ -644,6 +658,7 @@
   function openDexFor(region, id, name) {
     const regionSelect = shadow.querySelector(".dex-filter-region");
     regionSelect.value = region || "";
+    dexView = "species";
     showScreen("dex");
     dexStatus = "all";
     updateDexStatus();
@@ -2114,7 +2129,8 @@
           <div class="dex-filters" hidden>
             <select class="dex-filter-region" aria-label="图鉴地区">
               <option value="">当前地区</option>
-              ${Object.entries(dexRegions).map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
+              <option value="all">全地图</option>
+              ${Object.entries(dexRegions).map(([key, name]) => `<option value="${key}">${esc(name)}</option>`).join("")}
             </select>
             <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 编号 / 地点">
           </div>
@@ -2249,6 +2265,13 @@
         dexStatus = dexFilter.dataset.dexFilter;
         updateDexStatus();
         filterDex();
+        return;
+      }
+      const dexViewTab = target.closest("[data-dex-view]");
+      if (dexViewTab) {
+        dexView = dexViewTab.dataset.dexView === "route" ? "route" : "species";
+        updateDexStatus();
+        render();
         return;
       }
       const dexToggle = target.closest("[data-dex-toggle]");
