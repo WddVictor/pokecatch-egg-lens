@@ -93,11 +93,17 @@
         if (hasOwn(habitatIndex, node.habitat)) return habitatIndex[node.habitat];
         return null;
       }
-      if (!areasKey) return null;
       if (node.name) {
-        const key = `${node.name}|${areasKey}`;
-        if (hasOwn(habitatsByKey, key)) return habitatsByKey[key];
+        if (areasKey) {
+          const key = `${node.name}|${areasKey}`;
+          if (hasOwn(habitatsByKey, key)) return habitatsByKey[key];
+        }
+        if (Array.isArray(node.species) && node.species.length) {
+          const key = `${node.name}|species`;
+          if (hasOwn(habitatsByKey, key)) return habitatsByKey[key];
+        }
       }
+      if (!areasKey) return null;
       const variants = habitatVariants[areasKey];
       if (Array.isArray(variants) && variants.length) {
         const named = node.name ? variants.find((variant) => variant.name === node.name) : null;
@@ -121,12 +127,20 @@
 
       const range = chapter && hasOwn(regions, chapter.region) ? regions[chapter.region] : null;
       const allow = Array.isArray(habitat.allow) ? habitat.allow.map(Number) : [];
+      const lvOffsets = habitat.lv || {};
       const level = levelRangeOf(node);
       const pool = [];
       for (const [id, weight] of Object.entries(merged)) {
         const numericId = +id;
-        if (range && (numericId < range[0] || numericId > range[1]) && !allow.includes(numericId)) continue;
-        pool.push({ id: numericId, w: weight, min: level ? level[0] : null, max: level ? level[1] : null });
+        // Regional dex upper bound only: earlier-generation species are real spawns.
+        if (range && numericId > range[1] && !allow.includes(numericId)) continue;
+        const offset = level && lvOffsets[id] !== undefined ? +lvOffsets[id] : 0;
+        pool.push({
+          id: numericId,
+          w: weight,
+          min: level ? level[0] + offset : null,
+          max: level ? level[1] + offset : null,
+        });
       }
       const result = { pool, source: "habitat" };
       if (!level) result.levelUnknown = true;
@@ -158,6 +172,12 @@
     function activePool(node, chapterIndex, now = Date.now()) {
       if (!node) return { pool: [], source: "missing" };
       const chapter = chapters[chapterIndex] || null;
+      const areas = Array.isArray(node.areas) ? node.areas : [];
+      const areasKey = areas.length ? areas.join("+") : null;
+
+      // Game Ra order: habitat first, then the node's own pool/species.
+      const habitat = habitatAt(node, areasKey);
+      if (habitat) return habitatPool(habitat, node, chapter, now);
 
       if (Array.isArray(node.pool)) {
         const active = activeConditions(chapter, now);
@@ -174,11 +194,6 @@
           source: "node",
         };
       }
-
-      const areas = Array.isArray(node.areas) ? node.areas : [];
-      const areasKey = areas.length ? areas.join("+") : null;
-      const habitat = habitatAt(node, areasKey);
-      if (habitat) return habitatPool(habitat, node, chapter, now);
 
       const pool = encounterPool(areas, level);
       if (pool.length) return { pool, source: "encounters", approximate: true };

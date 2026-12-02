@@ -346,3 +346,36 @@ test("activePool：冲突键按全键/名字消歧，node.species 优先于 habi
     [{ id: 7, w: 1, min: 2, max: 5 }],
   );
 });
+
+test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 lv 偏移", () => {
+  const habitats = {
+    habitats: {},
+    habitatVariants: {},
+    habitatsByKey: {
+      "Both|test-area": { base: { 25: 100 } },
+      "Special|species": { base: { 7: 60, 9: 40 } },
+      "Cross|test-area": { base: { 16: 70, 152: 30, 252: 10 } },
+      "Level|test-area": { base: { 1: 100 }, lv: { 1: 3 } },
+    },
+    encounters: {},
+  };
+  const hunt = makeHunt({ habitats });
+  const johto = 15; // dex-source-data[15].region === "johto"
+
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Both", areas: ["test-area"], lv: [2, 5], pool: [{ id: 1, min: 2, max: 5, w: 1 }] }, johto, NOON).pool.map((p) => p.id),
+    [25],
+  );
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Special", species: [7], lv: [2, 5] }, johto, NOON).pool.map((p) => p.id),
+    [7, 9],
+  );
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Cross", areas: ["test-area"], lv: [2, 5] }, johto, NOON).pool.map((p) => p.id),
+    [16, 152],
+  );
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Level", areas: ["test-area"], lv: [2, 5] }, johto, NOON).pool,
+    [{ id: 1, w: 100, min: 5, max: 8 }],
+  );
+});
