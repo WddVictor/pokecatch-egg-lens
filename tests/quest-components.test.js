@@ -83,3 +83,12 @@ test("quest components：转义、无内联事件/样式、空态", () => {
   assert.match(comp.questChecklist({ hasSave: false }), /没有找到可读取的本地存档/);
   assert.match(comp.questChecklist({ hasSave: true, hasData: false }), /任务数据读取失败/);
 });
+
+test("quest components：异色只作为 chip 出现，卡片不复用 quest-badge", () => {
+  const html = comp.questChecklist(model([card({
+    shiny: true,
+    chips: [{ kind: "shiny", label: "异色", state: "met" }],
+  })]));
+  assert.equal((html.match(/异色/g) || []).length, 1);
+  assert.doesNotMatch(html, /class="quest-badge"/);
+});

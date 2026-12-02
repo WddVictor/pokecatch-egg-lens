@@ -576,7 +576,6 @@
           + `<div class="quest-card-main">`
           + `<div class="quest-card-head"><span class="quest-no">#${esc(card.number)}</span>`
           + `<b class="quest-name">${esc(card.name)}</b>`
-          + (card.shiny ? `<span class="quest-badge">异色</span>` : "")
           + `<span class="quest-pill" data-status="${esc(card.status)}">${esc(card.statusLabel)}</span></div>`
           + (card.statusReason ? `<div class="quest-reason">${esc(card.statusReason)}</div>` : "")
           + progress
