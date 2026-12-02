@@ -382,6 +382,31 @@ test("pickBase：空池、零权重与单个候选", () => {
   );
 });
 
+const POKEMON = { 1: { name: "种子" }, 2: { name: "草" }, 3: { name: "花" }, 25: { name: "皮卡丘" }, 26: { name: "雷丘" } };
+const EVOLUTIONS = {
+  1: [{ to: 2, level: 16 }],
+  2: [{ to: 3, level: 32 }],
+  25: [{ to: 26, item: "thunder-stone" }],
+};
+
+test("stageOdds：只算等级进化，2/3 阶段概率归一化", () => {
+  const hunt = makeHunt({ pokemon: POKEMON, evolutions: EVOLUTIONS });
+  const two = hunt.stageOdds(1, 20, 0);
+  assert.deepEqual(two.map((s) => s.id), [1, 2]);
+  assert.ok(Math.abs(two[0].p - 70 / 95) < 1e-9);
+  assert.ok(Math.abs(two[1].p - 25 / 95) < 1e-9);
+
+  const three = hunt.stageOdds(1, 40, 0);
+  assert.deepEqual(three.map((s) => s.id), [1, 2, 3]);
+  assert.deepEqual(three.map((s) => s.p), [0.7, 0.25, 0.05]);
+});
+
+test("stageOdds：石头进化不算，缺口目标概率为 0", () => {
+  const hunt = makeHunt({ pokemon: POKEMON, evolutions: EVOLUTIONS });
+  assert.deepEqual(hunt.stageOdds(25, 40, 0), [{ id: 25, p: 1 }]);
+  assert.equal(hunt.stageOdds(1, 40, 0).some((s) => s.id === 26), false);
+});
+
 test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 lv 偏移", () => {
   const habitats = {
     habitats: {},

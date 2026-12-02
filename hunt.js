@@ -9,6 +9,7 @@
   const LEVEL_SALT = 1;
   const HOUR = 3600000;
   const SEASONS = ["spring", "summer", "autumn", "winter"];
+  const STAGE_ODDS = [70, 25, 5];
 
   function phaseOf(now) {
     const hour = new Date(now).getHours();
@@ -35,6 +36,8 @@
     const regions = (deps && deps.regions) || {};
     const chapters = (deps && deps.chapters) || [];
     const habitats = (deps && deps.habitats) || {};
+    const pokemon = deps && deps.pokemon;
+    const evolutions = deps && deps.evolutions;
     const habitatIndex = habitats.habitats || {};
     const habitatVariants = habitats.habitatVariants || {};
     const habitatsByKey = habitats.habitatsByKey || {};
@@ -247,6 +250,33 @@
       return { id: chosen.id, level, min, max };
     }
 
+    // Follow only level-based evolutions, capped at three stages. Item and
+    // trade evolutions have no level and are skipped, so the target keeps the
+    // base form's probability.
+    function stageOdds(id, level, chapterIndex) {
+      const numericId = +id;
+      if (!pokemon || !evolutions) return [{ id: numericId, p: 1 }];
+
+      const chapter = chapters[chapterIndex] || null;
+      const range = chapter && hasOwn(regions, chapter.region) ? regions[chapter.region] : null;
+      const line = [numericId];
+      while (line.length < STAGE_ODDS.length) {
+        const list = evolutions[line[line.length - 1]];
+        if (!Array.isArray(list)) break;
+        const next = list.find((entry) => entry
+          && Number.isFinite(entry.level)
+          && entry.level <= level
+          && range
+          && +entry.to >= range[0]
+          && +entry.to <= range[1]);
+        if (!next) break;
+        line.push(+next.to);
+      }
+
+      const total = STAGE_ODDS.slice(0, line.length).reduce((sum, weight) => sum + weight, 0);
+      return line.map((entryId, index) => ({ id: entryId, p: STAGE_ODDS[index] / total }));
+    }
+
     function rateFor(save, regionKey, now = Date.now()) {
       const base = SHINY_RATE;
       const regionBonus = regionDexComplete(save, regionKey) ? 2 : 1;
@@ -421,6 +451,8 @@
       activePool,
       rollSpecies,
       pickBase,
+      stageOdds,
+      STAGE_ODDS,
       phaseOf,
       seasonOf,
       chapterWeather,
@@ -430,5 +462,5 @@
     };
   }
 
-  return { create, SHINY_RATE, SCAN_LIMIT, SHINY_BUFFS, SPECIES_SALT, LEVEL_SALT };
+  return { create, SHINY_RATE, SCAN_LIMIT, SHINY_BUFFS, SPECIES_SALT, LEVEL_SALT, STAGE_ODDS };
 });
