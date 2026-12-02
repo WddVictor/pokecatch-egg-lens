@@ -3,6 +3,12 @@
   "name": "PokeCatch Egg Lens",
   "version": "0.3.0",
   "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴补全和游走神兽挂机。",
+  "permissions": [
+    "debugger"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [

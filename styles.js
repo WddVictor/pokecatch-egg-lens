@@ -48,6 +48,18 @@
 .assistant-choice:focus-visible,.ghost:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .dex-badge{color:#ecd6a2;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 
+.assistant-switch .switch-label{display:grid;gap:1px;min-width:0}
+.assistant-switch .bg-status{font-size:10px;font-weight:400;line-height:1.35;color:var(--muted)}
+.assistant-switch[aria-checked="true"] .bg-status{color:#8fdbac}
+.assistant-switch[data-state="pending"] .bg-status{color:#ecd6a2}
+.assistant-switch[data-state="error"] .bg-status{color:#ff8c7d}
+.assistant-switch[aria-busy="true"]{opacity:.75;cursor:progress}
+.switch-track{position:relative;flex:none;width:32px;height:18px;border-radius:999px;
+  background:#2a2f3a;border:1px solid var(--line)}
+.assistant-switch[aria-checked="true"] .switch-track{background:#2f9e5f;border-color:#3c7d57}
+.switch-knob{position:absolute;left:1px;top:1px;width:14px;height:14px;border-radius:50%;background:#8b90a0}
+.assistant-switch[aria-checked="true"] .switch-knob{left:auto;right:1px;background:#eafff2}
+
 .egg-view{display:contents}
 .dex-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 14px 2px;color-scheme:dark}
 .dex-filters{position:sticky;top:0;z-index:1;display:grid;grid-template-columns:auto minmax(0,1fr);
