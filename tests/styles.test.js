@@ -26,6 +26,11 @@ test("styles：红/金外光由蛋轮廓掩码叠层生成", () => {
   assert.match(styles, /mask-position:\s*3px 0,-3px 0,0 3px,0 -3px/);
 });
 
+test("styles：后台开关有开启与错误状态", () => {
+  assert.match(styles, /\.assistant-switch\[aria-checked="true"\] \.switch-track/);
+  assert.match(styles, /\.assistant-switch\[data-state="error"\]/);
+});
+
 test("styles：保留无动画、无模糊约束", () => {
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /\banimation\s*:/);

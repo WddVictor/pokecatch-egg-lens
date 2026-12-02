@@ -89,6 +89,8 @@
     toastTimer: null,
     lastRenderKey: "",
   };
+  let bgState = "off";
+  let bgError = "";
 
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
@@ -313,6 +315,71 @@
       return;
     }
     showTip(key, !!pinnedKey);
+  }
+
+  function bgSupported() {
+    return typeof chrome !== "undefined" && !!(chrome.runtime && chrome.runtime.sendMessage);
+  }
+
+  function sendBgMessage(message) {
+    return new Promise((resolve) => {
+      if (!bgSupported()) {
+        resolve({ active: false });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(message, (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ active: false });
+            return;
+          }
+          resolve(response || { active: false });
+        });
+      } catch (error) {
+        resolve({ active: false });
+      }
+    });
+  }
+
+  function updateBgSwitch() {
+    if (!shadow) return;
+    const button = shadow.querySelector('[data-act="toggle-bg"]');
+    if (!button) return;
+    const status = button.querySelector(".bg-status");
+    button.setAttribute("aria-checked", String(bgState === "on"));
+    button.setAttribute("aria-busy", String(bgState === "pending"));
+    button.dataset.state = bgState;
+    if (!status) return;
+    if (bgState === "on") status.textContent = "已开启 · 调试中";
+    else if (bgState === "pending") status.textContent = "正在连接…";
+    else if (bgState === "error") status.textContent = bgError || "连接失败，请重试";
+    else status.textContent = "关闭";
+  }
+
+  async function refreshBgState() {
+    if (!bgSupported()) return;
+    const response = await sendBgMessage({ type: "bg-tab:get" });
+    bgState = response.active ? "on" : "off";
+    bgError = "";
+    updateBgSwitch();
+  }
+
+  async function toggleBg() {
+    if (bgState === "pending") return;
+    const enabled = bgState !== "on";
+    bgState = "pending";
+    bgError = "";
+    updateBgSwitch();
+    const response = await sendBgMessage({ type: "bg-tab:set", enabled });
+    if (response.active) {
+      bgState = "on";
+    } else if (enabled) {
+      bgState = "error";
+      bgError = response.error || "";
+    } else {
+      bgState = "off";
+    }
+    updateBgSwitch();
   }
 
   function footer(analysis) {
@@ -1293,6 +1360,7 @@
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
+    if (screen === "menu") refreshBgState();
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
       ? shadow.querySelector('[data-act="show-eggs"]')
@@ -1328,6 +1396,10 @@
             <span>游走挂机</span><span class="roam-badge" hidden></span>
           </button>
           <button class="assistant-choice" data-act="show-hunt" type="button">巡猎</button>
+          <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false">
+            <span class="switch-label">后台继续运行<small class="bg-status">关闭</small></span>
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+          </button>
         </div>
         <div class="egg-view" hidden>
           <div class="action"></div>
@@ -1398,6 +1470,7 @@
           case "show-hunt": showScreen("hunt"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
+          case "toggle-bg": toggleBg(); break;
           case "refresh":
             unpinAndHide();
             render();
@@ -1505,6 +1578,15 @@
       span.title = alt || "图片";
       if (target.parentNode) target.parentNode.replaceChild(span, target);
     }, true);
+
+    if (bgSupported() && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener((message) => {
+        if (!message || message.type !== "bg-tab:state") return;
+        bgState = message.active ? "on" : (message.error ? "error" : "off");
+        bgError = message.active ? "" : (message.error || "");
+        updateBgSwitch();
+      });
+    }
   }
 
   function tick() {
