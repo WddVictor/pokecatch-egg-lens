@@ -92,7 +92,7 @@ test("decide：每场消耗精力，离线按分钟恢复并夹紧", () => {
   assert.ok(recovered.state.energy > 0.12 && recovered.state.energy <= 0.95);
 });
 
-test("decide：重开延迟在 2–270 秒，低精力总体更慢", () => {
+test("decide：重开延迟在 2–190 秒，低精力总体更慢", () => {
   function delays(energy) {
     const values = [];
     for (let seed = 1; seed <= 200; seed++) {
@@ -106,8 +106,8 @@ test("decide：重开延迟在 2–270 秒，低精力总体更慢", () => {
   const fast = delays(0.9);
   const slow = delays(0.2);
   assert.ok(fast.length > 0 && slow.length > 0);
-  assert.ok(fast.every((ms) => ms >= 2000 && ms <= 270000));
-  assert.ok(slow.every((ms) => ms >= 2000 && ms <= 270000));
+  assert.ok(fast.every((ms) => ms >= 2000 && ms <= 190000));
+  assert.ok(slow.every((ms) => ms >= 2000 && ms <= 190000));
   const median = (list) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)];
   assert.ok(median(slow) > median(fast));
 });
@@ -161,10 +161,10 @@ test("decide：继续本关不超过剩余野外，剩余为 0 时不会 linger�
   }
   assert.ok(lingers.length > 0);
   assert.ok(lingers.every((a) => a.extraBattles >= 1 && a.extraBattles <= 5));
-  assert.ok(lingers.every((a) => a.maxMs === 12 * 60000 && a.delayMs >= 2000));
+  assert.ok(lingers.every((a) => a.maxMs === 8 * 60000 && a.delayMs >= 2000));
   assert.ok(pauses.short.length > 0 && pauses.long.length > 0);
-  assert.ok(pauses.short.every((ms) => ms >= 30000 && ms <= 240000));
-  assert.ok(pauses.long.every((ms) => ms >= 300000 && ms <= 1800000));
+  assert.ok(pauses.short.every((ms) => ms >= 20000 && ms <= 80000));
+  assert.ok(pauses.long.every((ms) => ms >= 120000 && ms <= 360000));
 
   for (let seed = 1; seed <= 200; seed++) {
     const { action } = pacing.decide(pacing.createState(seed, NOW), { stopAtMs: null, remainingWild: 0 }, NOW);
@@ -240,4 +240,45 @@ test("decide：跨天重置当天状态，但保留人设与 seed", () => {
   assert.equal(result.state.streak, 1);
   assert.equal(result.state.seed, state.seed);
   assert.deepEqual(result.state.persona, state.persona);
+});
+
+test("decide：重开是主行为，长休息很少", () => {
+  let restart = 0;
+  let long = 0;
+  let total = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    const state = pacing.createState(seed, NOW);
+    state.streak = seed % 30;
+    state.energy = 0.15 + (seed % 10) * 0.08;
+    const { action } = pacing.decide(state, { stopAtMs: null, remainingWild: 3 }, NOW);
+    total += 1;
+    if (action.action === "restart") restart += 1;
+    if (action.action === "pause" && action.kind === "long") long += 1;
+  }
+  assert.ok(restart / total >= 0.6);
+  assert.ok(long / total <= 0.1);
+});
+
+test("decide：90 秒战斗循环下约 20 次重开/小时", () => {
+  const battleMs = 90000;
+  let now = NOW;
+  let state = pacing.beginSession(pacing.createState(7, now), now);
+  let restarts = 0;
+  const end = now + 4 * 3600 * 1000;
+  while (now < end) {
+    const result = pacing.decide(state, { stopAtMs: null, remainingWild: 4 }, now);
+    state = result.state;
+    const action = result.action;
+    if (action.action === "end") break;
+    if (action.action === "restart") {
+      restarts += 1;
+      now += action.delayMs + battleMs;
+    } else if (action.action === "linger") {
+      now += action.delayMs + action.extraBattles * battleMs;
+    } else if (action.action === "pause") {
+      now += action.pauseMs;
+    }
+  }
+  const rate = restarts / ((now - NOW) / 3600000);
+  assert.ok(rate >= 16 && rate <= 26, `rate=${rate}`);
 });

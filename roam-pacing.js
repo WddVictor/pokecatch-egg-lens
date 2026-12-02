@@ -9,7 +9,7 @@
   const RECOVERY_PER_MIN = 0.015;
   const STOP_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
   const STOP_WINDOW_MS = 30 * 60 * 1000;
-  const LINGER_MAX_MS = 12 * 60 * 1000;
+  const LINGER_MAX_MS = 8 * 60 * 1000;
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -170,8 +170,8 @@
     const median = Math.max(500, state.persona.paceMs * (1.5 - state.energy));
     let ms = Math.exp(Math.log(median) + 0.7 * normal(random));
     ms = clamp(ms, 2000, 90000);
-    if (random() < 0.08) ms += 30000 + random() * 150000;
-    return Math.round(clamp(ms, 2000, 270000));
+    if (random() < 0.06) ms += 20000 + random() * 70000;
+    return Math.round(clamp(ms, 2000, 190000));
   }
 
   function weightedPick(entries, roll) {
@@ -187,8 +187,8 @@
 
   function lingerBattles(appetite, remaining, random) {
     if (remaining <= 0) return 0;
-    const pChapter = 0.05 + 0.1 * appetite;
-    const p46 = 0.15 + 0.1 * (appetite - 0.5);
+    const pChapter = 0.03 + 0.04 * appetite;
+    const p46 = 0.1 + 0.05 * (appetite - 0.5);
     const p13 = 0.25;
     const p0 = 1 - pChapter - p46 - p13;
     const roll = random();
@@ -220,7 +220,7 @@
     current.streak += 1;
     current.day.restarts += 1;
     current.energy = clamp(
-      current.energy - (0.07 + (random() * 0.06 - 0.03)),
+      current.energy - (0.05 + (random() * 0.04 - 0.02)),
       ENERGY_MIN,
       ENERGY_MAX,
     );
@@ -246,10 +246,10 @@
 
     const breakiness = current.persona.breakiness;
     const pick = weightedPick([
-      ["restart", 1.4 + 1.6 * current.energy],
-      ["linger", 0.5 + 0.8 * current.persona.appetite],
-      ["short", 0.35 + 1.1 * tired * breakiness],
-      ["long", 0.25 + 1.8 * tired * breakiness + (fatigue >= 1 ? 1.5 : 0)],
+      ["restart", 3.2 + 2.0 * current.energy],
+      ["linger", 0.7 + 0.8 * current.persona.appetite],
+      ["short", 0.5 + 1.0 * tired * breakiness],
+      ["long", 0.05 + 0.35 * tired * breakiness + (fatigue >= 1 ? 0.1 : 0)],
     ], random());
 
     if (pick === "restart") {
@@ -277,7 +277,7 @@
         action: {
           action: "pause",
           kind: "short",
-          pauseMs: Math.round(30000 + random() * 210000),
+          pauseMs: Math.round(20000 + random() * 60000),
           delayMs: humanDelay(current, random),
         },
       };
@@ -288,7 +288,7 @@
       action: {
         action: "pause",
         kind: "long",
-        pauseMs: Math.round(300000 + random() * 1500000),
+        pauseMs: Math.round(120000 + random() * 240000),
         delayMs: humanDelay(current, random),
       },
     };
