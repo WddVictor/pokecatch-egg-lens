@@ -1276,15 +1276,10 @@
       resumePacing(pendingDelay);
       return;
     }
-    // 刚打完目标战时，后面的礼物/道馆会被下一次重开重置，不在这里拦。
+    // 刚打完目标战时，后面的礼物/剧情会被下一次重开重置，不在这里拦。
     if (!roamBot.sawBattle && !adv.battle && adv.pending
       && (adv.pending.type === "gift" || (adv.pending.type === "riddle" && adv.pending.waitAt))) {
       stopRoam("pending", "有礼物/剧情需要手动选择");
-      return;
-    }
-    if (!roamBot.sawBattle && !adv.battle
-      && Array.isArray(adv.nodes) && adv.nodes[adv.node]?.type === "gym") {
-      stopRoam("gym", "需要手动开始道馆战");
       return;
     }
     const beforeBattle = roamBot.sawBattle;

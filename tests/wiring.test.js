@@ -91,3 +91,8 @@ test("wiring：content.js 有保护滑条同步与运行中调整", () => {
   assert.match(content, /sampleCleanCycle/);
   assert.match(content, /renderRoam\(readSave\(\), true\)/);
 });
+
+test("wiring：道馆节点不再误停", () => {
+  assert.doesNotMatch(content, /需要手动开始道馆战/);
+  assert.doesNotMatch(content, /adv\.nodes\[adv\.node\]\?\.type === "gym"/);
+});
