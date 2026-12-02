@@ -113,7 +113,41 @@ test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来",
     nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "0%", inRun: true },
     upcoming: [],
   }));
-  assert.match(html, /本轮内没有目标闪/);
+  assert.match(html, /本轮内没有已知目标闪/);
   assert.match(html, /不是目标/);
   assert.doesNotMatch(html, /即将到来/);
+});
+
+test("huntPanel：下一只闪显示精确 N、列表内位置或本轮内到不了", () => {
+  const inside = comp.huntPanel(model({
+    target: { id: 25, name: "皮卡丘", number: "025" },
+    targetShiny: null,
+    nextShiny: {
+      n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟",
+      place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3,
+      probabilityText: "0%", inRun: true,
+    },
+    upcoming: [],
+  }));
+  assert.match(inside, /N 73376/);
+  assert.match(inside, /在列表中 · Route 104 · 蛇纹熊 Lv\.3/);
+
+  const outside = comp.huntPanel(model({
+    target: null,
+    targetShiny: null,
+    nextShiny: {
+      n: 90000, distanceText: "还差 2000 场", etaText: "约 2 小时",
+      place: "", baseName: "", baseId: null, level: null,
+      probabilityText: null, inRun: false,
+    },
+    upcoming: [],
+  }));
+  assert.match(outside, /N 90000/);
+  assert.match(outside, /本轮内到不了/);
+});
+
+test("huntPanel：无节点时保留空状态提示", () => {
+  const html = comp.huntPanel(model({ nodeText: "等待游戏生成节点" }));
+  assert.match(html, /class="hunt-node"/);
+  assert.match(html, /等待游戏生成节点/);
 });

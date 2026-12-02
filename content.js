@@ -50,6 +50,8 @@
   };
   const HUNT_SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
   const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
+  const HUNT_CAVEAT_WEATHER_UNKNOWN =
+    "基础形态确定（天气未知时按无天气估算）；最终形态按阶段概率随机。";
   const ROAM_DEFAULT_ATTEMPTS = 50;
   const ROAM_DEFAULT_STOP = "23:30";
   const parseLimit = (value, fallback = 0) => {
@@ -1045,6 +1047,13 @@
       };
     }
 
+    // Legacy empty state: only unavailable node reasons render; the normal
+    // in-chapter/next-shiny text is not duplicated here.
+    const nodeInfo = info.node || {};
+    const nodeText = !nodeInfo.available
+      ? (nodeInfo.reason === "no-nodes" ? "等待游戏生成节点" : "当前无法定位节点")
+      : "";
+
     const target = huntTargetId != null && pokemonData[huntTargetId]
       ? {
         id: huntTargetId,
@@ -1067,7 +1076,7 @@
         baseId: targetEntry.base ? targetEntry.base.id : null,
         level: targetEntry.base && targetEntry.base.level != null ? targetEntry.base.level : null,
         probabilityText: huntPct(targetEntry.probability),
-        certainty: targetEntry.probability >= 0.999,
+        certainty: !!targetEntry.certainty,
         stages: huntStages(targetEntry.stages),
       };
     }
@@ -1107,9 +1116,10 @@
     });
 
     const conditions = info.conditions || {};
+    const weatherKnown = conditions.weather != null;
     const conditionsText = [
       HUNT_PHASE_NAMES[conditions.phase],
-      HUNT_WEATHER_NAMES[conditions.weather],
+      weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按无天气估算",
       HUNT_SEASON_NAMES[conditions.season],
     ].filter(Boolean).join(" · ");
 
@@ -1128,14 +1138,14 @@
       nextShiny,
       upcoming,
       distanceText: "",
-      nodeText: "",
+      nodeText,
       rateText,
       rateNote,
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
       paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
       conditionsText,
       note: notes.join(" "),
-      caveatText: HUNT_CAVEAT,
+      caveatText: weatherKnown ? HUNT_CAVEAT : HUNT_CAVEAT_WEATHER_UNKNOWN,
     };
   }
 

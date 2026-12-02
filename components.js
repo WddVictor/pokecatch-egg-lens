@@ -472,14 +472,27 @@
               + (stageHtml(targetShiny.stages)
                 ? `<p class="hunt-target-stages">${stageHtml(targetShiny.stages)}</p>`
                 : "")
-            : `<p class="hunt-target-empty">本轮内没有目标闪</p>`)
+            : `<p class="hunt-target-empty">本轮内没有已知目标闪</p>`)
           + `</div>`
         : "";
 
+      const nextShinyWhere = (row) => {
+        if (row.inRun !== true) return "本轮内到不了";
+        const where = [row.place, row.baseName].filter(Boolean).join(" · ");
+        if (!where) return "本轮内到不了";
+        const level = row.level != null ? ` Lv.${row.level}` : "";
+        const at = row.place && row.baseName
+          ? `${esc(row.place)} · ${esc(row.baseName)}${esc(level)}`
+          : `${esc(where)}${esc(level)}`;
+        return `在列表中 · ${at}`;
+      };
+
       const nextShinyRow = nextShiny
         ? `<div class="hunt-next-any"><span>下一只闪（任意）</span>`
+          + (nextShiny.n != null ? `<b>N ${esc(nextShiny.n)}</b>` : "")
           + (nextShiny.distanceText ? `<b>${esc(nextShiny.distanceText)}</b>` : "")
           + (nextShiny.etaText ? `<em>${esc(nextShiny.etaText)}</em>` : "")
+          + `<em class="hunt-next-where">${nextShinyWhere(nextShiny)}</em>`
           + (nextShiny.probabilityText != null
             ? `<em>${nextShiny.probabilityText === "0%"
               ? "不是目标"

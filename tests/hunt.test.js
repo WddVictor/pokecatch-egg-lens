@@ -354,6 +354,11 @@ test("pickBase：已知 seed/N 的加权抽取与等级", () => {
     { id: 4, w: 50, min: 2, max: 5 },
   ];
   assert.deepEqual(hunt.pickBase(pool, "test-seed", 100), { id: 1, level: 5, min: 2, max: 5 });
+  // 普通野外先消耗一个 wildsp 随机数（幻兽判定），物种/等级用 salt 1/2。
+  assert.deepEqual(
+    hunt.pickBase(pool, "test-seed", 100, 1),
+    { id: 4, level: 4, min: 2, max: 5 },
+  );
 
   const route101 = [
     { id: 252, w: 5, min: 2, max: 3 },
@@ -417,6 +422,23 @@ test("upcomingWild：当前 wild 战斗从下一个节点开始，phenom 计入�
   assert.equal(result.nodes[0].base, null);
 });
 
+test("upcomingWild：普通野外用 salt+1，way 节点用 salt 0", () => {
+  const pool = [
+    { id: 1, min: 2, max: 5, w: 50 },
+    { id: 4, min: 2, max: 5, w: 50 },
+  ];
+  const nodes = [
+    { type: "wild", name: "normal", pool },
+    { type: "wild", name: "way", way: true, pool },
+  ];
+  const hunt = makeHunt();
+  const save = baseSave({ wildN: 100, adv: { chapter: 15, node: 0, nodes, battle: null } });
+  const result = hunt.upcomingWild(save, NOW);
+  const seed = `${SEED.since}:${SEED.id}`;
+  assert.deepEqual(result.nodes[0].base, hunt.pickBase(pool, seed, 100, 1));
+  assert.deepEqual(result.nodes[1].base, hunt.pickBase(pool, seed, 101, 0));
+});
+
 const POKEMON = { 1: { name: "种子" }, 2: { name: "草" }, 3: { name: "花" }, 25: { name: "皮卡丘" }, 26: { name: "雷丘" } };
 const EVOLUTIONS = {
   1: [{ to: 2, level: 16 }],
@@ -440,6 +462,17 @@ test("stageOdds：石头进化不算，缺口目标概率为 0", () => {
   const hunt = makeHunt({ pokemon: POKEMON, evolutions: EVOLUTIONS });
   assert.deepEqual(hunt.stageOdds(25, 40, 0), [{ id: 25, p: 1 }]);
   assert.equal(hunt.stageOdds(1, 40, 0).some((s) => s.id === 26), false);
+});
+
+test("stageOdds：跨世代目标只看区域上限，不因低于下界被丢掉", () => {
+  const pokemon = { 16: { name: "波波" }, 17: { name: "比比鸟" }, 18: { name: "大比鸟" } };
+  const evolutions = {
+    16: [{ to: 17, level: 18 }],
+    17: [{ to: 18, level: 36 }],
+  };
+  const hunt = makeHunt({ pokemon, evolutions });
+  // 城都图鉴是 [152, 251]；16/17 在城都仍是真实野外物种。
+  assert.deepEqual(hunt.stageOdds(16, 30, 15).map((s) => s.id), [16, 17]);
 });
 
 test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 lv 偏移", () => {
@@ -495,6 +528,21 @@ test("paceOf：最近 10 分钟、间隔断开与样本不足", () => {
   assert.equal(hunt.paceOf([{ at: NOW, wildN: 100 }], NOW), null);
 });
 
+test("paceOf：忽略未来样本，wildN 回退时丢弃尾段", () => {
+  const hunt = makeHunt();
+  const samples = Array.from({ length: 11 }, (_, i) => ({ at: NOW + i * 10000, wildN: 100 + i * 10 }));
+  const withFuture = [...samples, { at: NOW + 200000, wildN: 500 }];
+  const pace = hunt.paceOf(withFuture, NOW + 100000);
+  assert.ok(pace);
+  assert.equal(Math.round(pace.perMinute), 60);
+  assert.equal(pace.count, 11);
+
+  const rolledBack = samples.map((sample, index) => (
+    index === 4 ? { ...sample, wildN: 20 } : sample
+  ));
+  assert.equal(hunt.paceOf(rolledBack, NOW + 100000), null);
+});
+
 test("nextShinyTimed：buff 到期后使用较低率，N 晚于当前率", () => {
   const hunt = makeHunt();
   const save = baseSave({
@@ -527,5 +575,32 @@ test("analyze：目标闪概率与 certainty", () => {
   assert.equal(result.run.nodes[0].base.id, 1);
   assert.equal(result.targetShiny.id, 1);
   assert.ok(Math.abs(result.targetShiny.probability - 25 / 95) < 1e-9);
+  assert.equal(result.targetShiny.certainty, false);
+});
+
+test("analyze：基础形态等级未知时不给确定结论", () => {
+  const habitats = {
+    habitats: {},
+    habitatVariants: {},
+    habitatsByKey: { "NoLv|species": { base: { 7: 100 } } },
+    encounters: {},
+  };
+  const hunt = makeHunt({
+    habitats,
+    qs: (value) => (value.includes("|wild|") ? 0 : 0.3),
+  });
+  const save = baseSave({
+    wildN: 100,
+    adv: {
+      chapter: 15,
+      node: 0,
+      battle: null,
+      nodes: [{ type: "wild", name: "NoLv", species: [7] }],
+    },
+  });
+  const result = hunt.analyze(save, NOW, { targetId: 7 });
+  assert.equal(result.run.nodes[0].base.id, 7);
+  assert.equal(result.run.nodes[0].base.level, null);
+  assert.equal(result.targetShiny.probability, 1);
   assert.equal(result.targetShiny.certainty, false);
 });

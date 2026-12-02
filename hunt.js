@@ -37,12 +37,14 @@
 
   // Only the most recent 10 minutes count; a gap over a minute starts a new
   // segment, and the trailing segment must cover at least 20 battles and a
-  // minute of wall clock before its rate is trusted.
+  // minute of wall clock before its rate is trusted. Future timestamps are
+  // ignored, and a segment containing a wildN rollback (leaving a shiny
+  // battle) is dropped instead of producing a negative rate.
   function paceOf(samples, now = Date.now()) {
     if (!Array.isArray(samples)) return null;
     const recent = samples
       .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.wildN))
-      .filter((sample) => now - +sample.at <= PACE_WINDOW)
+      .filter((sample) => +sample.at <= now && now - +sample.at <= PACE_WINDOW)
       .sort((a, b) => +a.at - +b.at);
     if (recent.length < 2) return null;
 
@@ -51,6 +53,9 @@
       startIndex -= 1;
     }
     const segment = recent.slice(startIndex);
+    for (let index = 1; index < segment.length; index++) {
+      if (+segment[index].wildN - +segment[index - 1].wildN < 0) return null;
+    }
     const first = segment[0];
     const last = segment[segment.length - 1];
     const spanMs = +last.at - +first.at;
@@ -246,7 +251,11 @@
       return qs(`${seed}|wildsp|${n}|${salt}`);
     }
 
-    function pickBase(pool, seed, n) {
+    // The game consumes one wildsp roll for the regional mythical/Mew check
+    // before He on every ordinary wild node, so species and level use salt 1
+    // and 2 there. way nodes skip that check and use salt 0/1; saltOffset
+    // shifts the pair. phenom nodes have no base prediction.
+    function pickBase(pool, seed, n, saltOffset = 0) {
       const entries = Array.isArray(pool) ? pool : [];
       let total = 0;
       for (const entry of entries) {
@@ -254,7 +263,7 @@
       }
       if (!total) return null;
 
-      let r = rollSpecies(seed, n, SPECIES_SALT) * total;
+      let r = rollSpecies(seed, n, SPECIES_SALT + saltOffset) * total;
       let chosen = null;
       for (const entry of entries) {
         const weight = +entry.w;
@@ -282,7 +291,7 @@
       const max = chosen.max;
       const hasLevel = min !== null && min !== undefined && max !== null && max !== undefined;
       const level = hasLevel
-        ? +min + Math.floor(rollSpecies(seed, n, LEVEL_SALT) * (+max - +min + 1))
+        ? +min + Math.floor(rollSpecies(seed, n, LEVEL_SALT + saltOffset) * (+max - +min + 1))
         : null;
       return { id: chosen.id, level, min, max };
     }
@@ -300,11 +309,12 @@
       while (line.length < STAGE_ODDS.length) {
         const list = evolutions[line[line.length - 1]];
         if (!Array.isArray(list)) break;
+        // The client's region test is an upper bound only; earlier-generation
+        // species (and forms) are real spawns in later regions.
         const next = list.find((entry) => entry
           && Number.isFinite(entry.level)
           && entry.level <= level
           && range
-          && +entry.to >= range[0]
           && +entry.to <= range[1]);
         if (!next) break;
         line.push(+next.to);
@@ -372,6 +382,7 @@
         }
 
         if (node.way) {
+          // way skips the mythical check, so saltOffset stays 0.
           const base = Array.isArray(node.pool)
             ? pickBase(node.pool.map((entry) => ({
               id: +entry.id,
@@ -393,7 +404,8 @@
         }
 
         const pool = activePool(node, chapterIndex, now);
-        const base = pickBase(pool.pool, seed, n);
+        // Ordinary wild and caught-roamer nodes consume Za() first.
+        const base = pickBase(pool.pool, seed, n, 1);
         list.push({
           nodeIndex,
           place,
@@ -530,7 +542,8 @@
         return {
           id: entry.base ? entry.base.id : null,
           probability,
-          certainty: probability >= 0.999,
+          // Without a level the stage odds are unknown, not certain.
+          certainty: probability >= 0.999 && !!entry.base && entry.base.level != null,
           n: entry.n,
           nodeIndex: entry.nodeIndex,
           place: entry.place,
