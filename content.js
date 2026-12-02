@@ -975,16 +975,25 @@
   const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
     .filter((stage) => stage && stage.id != null)
     .map((stage) => ({ name: huntName(stage.id), p: stage.p }));
-  const huntPct = (probability) => `${Math.round((Number(probability) || 0) * 100)}%`;
+  const huntPct = (probability) => (typeof probability === "number" && Number.isFinite(probability)
+    ? `${Math.round(probability * 100)}%`
+    : null);
   const huntEta = (distance, pace) => (pace && pace.perMinute > 0
     ? hunt.formatEta((distance / pace.perMinute) * 60000)
     : "");
+  // Unknown species (phenomenon / unresolved node) has no base or stages: the
+  // target probability is unknown, not zero.
   const huntChainProbability = (entry, targetId) => {
-    if (targetId == null || !entry || !Array.isArray(entry.stages)) return null;
+    if (targetId == null || !entry || !entry.base
+      || !Array.isArray(entry.stages) || !entry.stages.length) return null;
+    let probability = 0;
+    let matched = false;
     for (const stage of entry.stages) {
-      if (stage && stage.id === targetId) return +stage.p || 0;
+      if (!stage || stage.id !== targetId) continue;
+      probability += +stage.p || 0;
+      matched = true;
     }
-    return 0;
+    return matched ? probability : 0;
   };
 
   function huntModel(save) {
@@ -1067,12 +1076,8 @@
     const nextEntry = info.nextShiny;
     if (nextEntry && nextEntry.n != null) {
       const runNode = nextEntry.inRun ? nextEntry.runNode : null;
-      let probabilityText = null;
-      if (target) {
-        probabilityText = runNode
-          ? huntPct(huntChainProbability(runNode, target.id))
-          : null;
-      }
+      const probability = runNode && target ? huntChainProbability(runNode, target.id) : null;
+      const probabilityText = probability == null ? null : huntPct(probability);
       nextShiny = {
         n: nextEntry.n,
         distanceText: `还差 ${nextEntry.distance} 场`,
