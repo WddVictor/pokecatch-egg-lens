@@ -16,6 +16,11 @@
     acquisition,
     roam,
   });
+  const hunt = self.PokecatchHunt.create({
+    qs: self.PokecatchEggEngine.qs,
+    regions: self.PokecatchEggEngine.REGIONS,
+    chapters: self.PokecatchDexSourceData.chapters,
+  });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
@@ -55,6 +60,7 @@
   let lastDexHtml = "";
   let dexStatus = "all";
   const openedDex = new Set();
+  let lastHuntKey = "";
   let renderRows = new Map();
   let incubatingEggs = [];
   let activeKey = null;
@@ -681,6 +687,95 @@
     updateRoamBadges();
   }
 
+  function huntModel(save) {
+    let info;
+    try {
+      info = hunt.analyze(save, Date.now());
+    } catch (error) {
+      return { ok: false, reason: "error", message: "存档格式暂时无法解析" };
+    }
+    if (!info.ok) {
+      const messages = {
+        "no-save": "没有找到存档",
+        "no-adventure": "还没有冒险进度",
+        "special": "巡猎只在普通章节有效",
+        "scan-limit": "5 万场内没有算到闪光",
+      };
+      return {
+        ok: false,
+        reason: info.reason,
+        message: messages[info.reason] || "暂时无法预测",
+      };
+    }
+
+    const rate = info.rate;
+    const factors = [];
+    if (rate.regionBonus > 1) factors.push("图鉴集齐 ×2");
+    if (rate.buffMult > 1) {
+      const name = rate.buffKey === "starf-berry" ? "星桃果" : rate.buffKey;
+      factors.push(`${name} ×${rate.buffMult}`);
+    }
+    const rateNote = factors.length
+      ? `${factors.join(" · ")} → 1/${Math.max(1, Math.round(1 / rate.rate))}`
+      : "";
+    const regionName = info.regionKey ? (dexRegions[info.regionKey] || info.regionKey) : "";
+    const chapterLabel = [regionName, info.chapterName].filter(Boolean).join(" · ") || "当前章节";
+    const rateText = `1/${Math.max(1, Math.round(1 / rate.base))}`;
+
+    if (info.battleShiny) {
+      return {
+        ok: true,
+        battleShiny: true,
+        chapterLabel,
+        distanceText: "",
+        nodeText: "",
+        rateText,
+        rateNote,
+        sourceText: "",
+        note: "当前这只就是闪；捕获或离开战斗后再看下一只。",
+      };
+    }
+
+    const node = info.node || {};
+    let nodeText;
+    if (!node.available) {
+      nodeText = node.reason === "no-nodes" ? "等待游戏生成节点" : "当前无法定位节点";
+    } else if (node.inChapter) {
+      nodeText = `往后第 ${node.ordinal} 个野外节点 · ${node.name}`;
+    } else {
+      nodeText = `本章还剩 ${node.remaining} 场普通野外，下一只闪在更后面`;
+    }
+
+    const notes = ["只做预测，不会点击游戏。"];
+    if (rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
+    if (node.available && !node.inChapter) notes.push("下一只闪不在本章，距离按当前加成估算。");
+
+    return {
+      ok: true,
+      battleShiny: false,
+      chapterLabel,
+      distanceText: `还差 ${info.distance} 场普通野外`,
+      nodeText,
+      rateText,
+      rateNote,
+      sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
+      note: notes.join(" "),
+    };
+  }
+
+  function renderHunt(save) {
+    const model = huntModel(save);
+    const key = JSON.stringify(model);
+    if (key === lastHuntKey) return;
+    lastHuntKey = key;
+    const viewEl = shadow.querySelector(".hunt-view");
+    if (viewEl) {
+      const top = viewEl.scrollTop;
+      viewEl.innerHTML = components.huntPanel(model);
+      viewEl.scrollTop = top;
+    }
+  }
+
   function setRoamTarget(id) {
     if (roamBot.running) return;
     const save = readSave();
@@ -1160,6 +1255,7 @@
     if (screen === "eggs") renderEggs(save);
     else if (screen === "dex") renderDex(save);
     else if (screen === "roam") renderRoam(save);
+    else if (screen === "hunt") renderHunt(save);
   }
 
   function showScreen(next) {
@@ -1182,13 +1278,16 @@
         ? "图鉴补全"
         : screen === "roam"
           ? "游走挂机"
-          : "助手";
+          : screen === "hunt"
+            ? "巡猎"
+            : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
     shadow.querySelector(".egg-view").hidden = screen !== "eggs";
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
+    shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
@@ -1228,6 +1327,7 @@
           <button class="assistant-choice" data-act="show-roam" type="button">
             <span>游走挂机</span><span class="roam-badge" hidden></span>
           </button>
+          <button class="assistant-choice" data-act="show-hunt" type="button">巡猎</button>
         </div>
         <div class="egg-view" hidden>
           <div class="action"></div>
@@ -1247,6 +1347,7 @@
           <div class="dex-results"></div>
         </div>
         <div class="roam-view" hidden></div>
+        <div class="hunt-view" hidden></div>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
@@ -1294,6 +1395,7 @@
           case "show-eggs": showScreen("eggs"); break;
           case "show-dex": showScreen("dex"); break;
           case "show-roam": showScreen("roam"); break;
+          case "show-hunt": showScreen("hunt"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "refresh":
@@ -1422,6 +1524,8 @@
     } else if (screen === "roam") {
       if (changed) renderRoam(parseSave(text));
       else updateRoamLive();
+    } else if (screen === "hunt") {
+      renderHunt(changed ? parseSave(text) : lastSave);
     }
   }
 
