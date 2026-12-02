@@ -374,6 +374,8 @@
         : "";
       const minutes = model.limits && model.limits.minutes != null ? model.limits.minutes : 0;
       const attempts = model.limits && model.limits.attempts != null ? model.limits.attempts : 50;
+      const stopAt = model.limits && model.limits.stopAt ? model.limits.stopAt : "23:30";
+      const stopEnabled = !model.limits || model.limits.stopEnabled !== false;
       return `<div class="roam">`
         + `<div class="roam-status" data-kind="${esc(model.status.kind || "idle")}">`
         + `<b>${esc(model.status.text || "")}</b>${live}</div>`
@@ -397,6 +399,10 @@
         + `<label class="roam-limit"><span>重开上限</span>`
         + `<input class="roam-limit-input" data-roam-limit="attempts" type="number" min="0" step="1" inputmode="numeric" value="${esc(attempts)}"${model.running ? " disabled" : ""}>`
         + `<em>次 · 0 = 不限</em></label>`
+        + `<label class="roam-limit"><span>收工时间</span>`
+        + `<input class="roam-limit-input" data-roam-stop="time" type="time" value="${esc(stopAt)}"${model.running ? " disabled" : ""}>`
+        + `</label>`
+        + `<label class="roam-check"><input type="checkbox" data-roam-stop="enabled"${stopEnabled ? " checked" : ""}${model.running ? " disabled" : ""}> 到点收工</label>`
         + `</div>`
         + `<div class="roam-stats">`
         + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`

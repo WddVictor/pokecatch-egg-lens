@@ -21,6 +21,7 @@
         "dex-source-data.js",
         "dex-acquisition.js",
         "roam.js",
+        "roam-pacing.js",
         "dex-checklist.js",
         "hunt.js",
         "view-model.js",
