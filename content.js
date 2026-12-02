@@ -9,6 +9,8 @@
     pokemon: self.PokecatchEggData.pokemon,
     chapters: self.PokecatchDexSourceData.chapters,
   });
+  const pacing = self.PokecatchRoamPacing;
+  let pacingState = pacing.load(localStorage, Date.now());
   const dexModel = self.PokecatchDexChecklist.create({
     data: self.PokecatchEggData,
     regions: self.PokecatchEggEngine.REGIONS,
@@ -34,17 +36,27 @@
   const ROAM_RESTART_DELAY = 2500;
   const ROAM_CONFIG_KEY = "pokecatch-egg-lens-roam-config";
   const ROAM_DEFAULT_ATTEMPTS = 50;
+  const ROAM_DEFAULT_STOP = "23:30";
   const parseLimit = (value, fallback = 0) => {
     if (String(value ?? "").trim() === "") return 0;
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? Math.min(99999, Math.floor(number)) : fallback;
   };
-  const roamConfig = { minutes: 0, attempts: ROAM_DEFAULT_ATTEMPTS };
+  const parseStopTime = (value, fallback) =>
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value ?? "")) ? String(value) : fallback;
+  const roamConfig = {
+    minutes: 0,
+    attempts: ROAM_DEFAULT_ATTEMPTS,
+    stopAt: ROAM_DEFAULT_STOP,
+    stopEnabled: true,
+  };
   try {
     const stored = JSON.parse(localStorage.getItem(ROAM_CONFIG_KEY) || "null");
     if (stored && typeof stored === "object") {
       roamConfig.minutes = parseLimit(stored.minutes, 0);
       roamConfig.attempts = parseLimit(stored.attempts, ROAM_DEFAULT_ATTEMPTS);
+      roamConfig.stopAt = parseStopTime(stored.stopAt, ROAM_DEFAULT_STOP);
+      roamConfig.stopEnabled = stored.stopEnabled !== false;
     }
   } catch (error) {
     // 使用默认上限。
@@ -83,6 +95,12 @@
     sawBattle: false,
     gonePolls: 0,
     restarting: false,
+    restUntil: 0,
+    restKind: "",
+    resumeDelayMs: 0,
+    pendingRestartDelay: 0,
+    linger: null,
+    stopAtMs: null,
     log: [],
     timer: null,
     restartTimer: null,
@@ -566,6 +584,21 @@
           return { text: "确认战斗结果…", kind: "battle" };
         case "hidden":
           return { text: "页面隐藏，游戏暂停", kind: "hidden" };
+        case "resting": {
+          const minutes = Math.max(1, Math.ceil((roamBot.restUntil - Date.now()) / 60000));
+          return {
+            text: roamBot.restKind === "long" ? "长休息中" : "短暂停顿",
+            kind: "resting",
+            live: `约 ${minutes} 分钟后继续`,
+          };
+        }
+        case "lingering": {
+          const save = readSave();
+          const left = save && roamBot.linger
+            ? Math.max(0, roamBot.linger.extraBattles - (roam.wildCount(save) - roamBot.linger.startWild))
+            : 0;
+          return { text: "继续本章", kind: "here", live: `再打 ${left} 场后重开` };
+        }
         default:
           return {
             text: `等待${name}`,
@@ -674,8 +707,13 @@
       rateText: `${(rate.rate * 100).toFixed(1)}%`,
       rateNote: rate.berry || "无",
       log,
-      limits: { minutes: roamConfig.minutes, attempts: roamConfig.attempts },
-      note: "只点游戏自己的地图与“重新开始”按钮，不修改存档。时间/重开上限可在面板里改，0 = 不限；挂机时保持游戏标签页可见；目标换章会自动前往，失败后约 2.5 秒重开本章。",
+      limits: {
+        minutes: roamConfig.minutes,
+        attempts: roamConfig.attempts,
+        stopAt: roamConfig.stopAt,
+        stopEnabled: roamConfig.stopEnabled,
+      },
+      note: "只点游戏自己的地图与“重新开始”按钮，不修改存档。失败后会按拟人节奏决定重开、继续本章、短暂停顿或长休息；收工时间可在面板里改，关闭后不收工。",
     };
   }
 
@@ -690,7 +728,14 @@
     }
     const target = info.byId.get(roamTargetId);
     const live = shadow.querySelector("[data-roam-live]");
-    if (live && target) {
+    if (live && roamBot.running && roamBot.phase === "resting") {
+      live.textContent = `约 ${Math.max(1, Math.ceil((roamBot.restUntil - Date.now()) / 60000))} 分钟后继续`;
+    } else if (live && roamBot.running && roamBot.phase === "lingering" && roamBot.linger) {
+      const left = save
+        ? Math.max(0, roamBot.linger.extraBattles - (roam.wildCount(save) - roamBot.linger.startWild))
+        : roamBot.linger.extraBattles;
+      live.textContent = `再打 ${left} 场后重开`;
+    } else if (live && target) {
       const suffix = !roamBot.running && target.status === "away" ? " · 开始后前往" : "";
       live.textContent = `${target.chapterLabel}${
         target.remainMs != null ? ` · ${roam.formatDuration(target.remainMs)}` : ""
@@ -713,7 +758,7 @@
   function renderRoam(save) {
     const model = roamModel(save);
     const editing = shadow && shadow.activeElement
-      && shadow.activeElement.matches?.(".roam-target, [data-roam-limit]");
+      && shadow.activeElement.matches?.(".roam-target, [data-roam-limit], [data-roam-stop]");
     if (editing) {
       updateRoamLive();
       updateRoamBadges();
@@ -733,6 +778,8 @@
       model.rateNote,
       model.limits.minutes,
       model.limits.attempts,
+      model.limits.stopAt,
+      model.limits.stopEnabled,
       model.rows.map((row) => [
         row.id, row.status, row.statusText, row.chapterLabel, row.selected, row.weatherName,
       ]),
@@ -867,6 +914,8 @@
       localStorage.setItem(ROAM_CONFIG_KEY, JSON.stringify({
         minutes: roamConfig.minutes,
         attempts: roamConfig.attempts,
+        stopAt: roamConfig.stopAt,
+        stopEnabled: roamConfig.stopEnabled,
       }));
     } catch (error) {
       // localStorage 不可用时只在本次页面内生效。
@@ -893,6 +942,15 @@
       roamConfig.attempts = parseLimit(attempts.value, roamConfig.attempts);
       attempts.value = String(roamConfig.attempts);
     }
+    saveRoamConfig();
+  }
+
+  function syncRoamPacingFromPanel() {
+    if (!shadow) return;
+    const enabled = shadow.querySelector('[data-roam-stop="enabled"]');
+    const time = shadow.querySelector('[data-roam-stop="time"]');
+    if (enabled) roamConfig.stopEnabled = !!enabled.checked;
+    if (time) roamConfig.stopAt = parseStopTime(time.value, roamConfig.stopAt);
     saveRoamConfig();
   }
 
@@ -991,6 +1049,18 @@
   function startRoam() {
     if (roamBot.running) return;
     syncRoamLimitsFromPanel();
+    syncRoamPacingFromPanel();
+    pacingState = pacing.beginSession(pacingState, Date.now());
+    pacing.save(localStorage, pacingState);
+    roamBot.restUntil = 0;
+    roamBot.restKind = "";
+    roamBot.resumeDelayMs = 0;
+    roamBot.pendingRestartDelay = 0;
+    roamBot.linger = null;
+    roamBot.stopAtMs = pacing.sessionStopAt(pacingState, Date.now(), {
+      enabled: roamConfig.stopEnabled,
+      time: roamConfig.stopAt,
+    });
     const save = readSave();
     if (!save) return;
     const gate = roam.canStart(save, roamTargetId, Date.now());
@@ -1037,6 +1107,11 @@
       roamBot.restartTimer = null;
     }
     roamBot.restarting = false;
+    roamBot.restUntil = 0;
+    roamBot.restKind = "";
+    roamBot.resumeDelayMs = 0;
+    roamBot.pendingRestartDelay = 0;
+    roamBot.linger = null;
     roamBot.phase = reason === "caught" ? "caught" : "stopped";
     roamBot.message = message || "";
     if (message) roamLog(message, reason === "caught" ? "caught" : "info");
@@ -1062,6 +1137,36 @@
       return;
     }
     const adv = save.adv || {};
+    if (roamBot.restUntil) {
+      if (Date.now() < roamBot.restUntil) {
+        roamBot.phase = "resting";
+        if (screen === "roam") renderRoam(save);
+        else updateRoamBadges();
+        return;
+      }
+      const restDelay = roamBot.resumeDelayMs;
+      roamBot.restUntil = 0;
+      roamBot.restKind = "";
+      roamBot.resumeDelayMs = 0;
+      resumePacing(restDelay);
+      return;
+    }
+    if (roamBot.linger) {
+      handleLinger();
+      return;
+    }
+    if (roamBot.pendingRestartDelay) {
+      if (adv.battle) {
+        roamBot.phase = "battle";
+        if (screen === "roam") renderRoam(save);
+        else updateRoamBadges();
+        return;
+      }
+      const pendingDelay = roamBot.pendingRestartDelay;
+      roamBot.pendingRestartDelay = 0;
+      resumePacing(pendingDelay);
+      return;
+    }
     // 刚打完目标战时，后面的礼物/道馆会被下一次重开重置，不在这里拦。
     if (!roamBot.sawBattle && !adv.battle && adv.pending
       && (adv.pending.type === "gift" || (adv.pending.type === "riddle" && adv.pending.waitAt))) {
@@ -1095,34 +1200,7 @@
         break;
       }
       case "navigate": {
-        if (roamBot.restarting) return;
-        const session = roamBot.session;
-        roamBot.restarting = true;
-        roamBot.phase = "navigating";
-        const target = result.row;
-        roamLog(`${target ? target.name : "目标"} 换到 ${
-          target ? target.chapterLabel : "新章节"
-        }，正在前往`);
-        navigateChapter(result.chapter, session)
-          .then((ok) => {
-            if (!roamBot.running || roamBot.session !== session) return;
-            if (!ok) {
-              stopRoam("navigate-failed", "没能前往目标章节，已停止");
-              return;
-            }
-            roamLog("已到达目标章节");
-            roamBot.phase = "waiting";
-            if (screen === "roam") renderRoam(readSave());
-            else updateRoamBadges();
-          })
-          .catch(() => {
-            if (roamBot.running && roamBot.session === session) {
-              stopRoam("navigate-failed", "前往目标章节时出错，已停止");
-            }
-          })
-          .finally(() => {
-            if (roamBot.session === session) roamBot.restarting = false;
-          });
+        startNavigate(result.chapter, result.row);
         return;
       }
       case "restart": {
@@ -1132,9 +1210,7 @@
           stopRoam("pc-full", "PC 已满，先腾出空间");
           return;
         }
-        roamBot.phase = "restarting";
-        roamLog(`未捕获，准备重开（第 ${roamBot.attempts} 次）`);
-        scheduleRestart();
+        applyPacing(decidePacing(save));
         break;
       }
       case "stop": {
@@ -1148,7 +1224,7 @@
     else updateRoamBadges();
   }
 
-  function scheduleRestart() {
+  function scheduleRestart(delayMs = ROAM_RESTART_DELAY) {
     if (roamBot.restarting) return;
     const session = roamBot.session;
     roamBot.restarting = true;
@@ -1157,6 +1233,10 @@
       const alive = () => roamBot.running && roamBot.session === session;
       try {
         if (!alive()) return;
+        if (document.visibilityState === "hidden") {
+          roamBot.pendingRestartDelay = delayMs || ROAM_RESTART_DELAY;
+          return;
+        }
         const save = readSave();
         const st = roam.state(save, roamTargetId, Date.now());
         if (!alive()) return;
@@ -1168,8 +1248,8 @@
           stopRoam("caught", `已捕获${st.row.name}！`);
           return;
         }
-        if (st.kind === "battle") {
-          roamBot.phase = "battle";
+        if (roam.hasBattle(save)) {
+          roamBot.pendingRestartDelay = delayMs || ROAM_RESTART_DELAY;
           return;
         }
         if (st.kind !== "here") {
@@ -1192,7 +1272,171 @@
       } finally {
         if (roamBot.session === session) roamBot.restarting = false;
       }
-    }, ROAM_RESTART_DELAY);
+    }, delayMs);
+  }
+
+  function decidePacing(save) {
+    const decision = pacing.decide(
+      pacingState,
+      { stopAtMs: roamBot.stopAtMs, remainingWild: roam.remainingWildNodes(save) },
+      Date.now(),
+    );
+    pacingState = decision.state;
+    pacing.save(localStorage, pacingState);
+    return decision.action;
+  }
+
+  function applyPacing(action) {
+    if (action.action === "end") {
+      stopRoam("rest", action.reason === "daily-stop" ? "到收工时间，今天先到这" : "今天收工");
+      return;
+    }
+    if (action.action === "pause") {
+      const minutes = Math.max(1, Math.round(action.pauseMs / 60000));
+      roamBot.phase = "resting";
+      roamBot.restUntil = Date.now() + action.pauseMs;
+      roamBot.restKind = action.kind;
+      roamBot.resumeDelayMs = action.delayMs || 0;
+      roamLog(action.kind === "long" ? `长休息约 ${minutes} 分钟` : `短暂停顿约 ${minutes} 分钟`);
+      return;
+    }
+    if (action.action === "linger") {
+      const save = readSave();
+      roamBot.phase = "lingering";
+      roamBot.linger = {
+        startWild: roam.wildCount(save),
+        extraBattles: action.extraBattles,
+        startedAt: Date.now(),
+        maxMs: action.maxMs,
+        delayMs: action.delayMs,
+        chapter: save && save.adv ? save.adv.chapter : null,
+      };
+      roamLog(`先在当前章节再打 ${action.extraBattles} 场，然后重开`);
+      return;
+    }
+    roamBot.phase = "restarting";
+    roamLog(`未捕获，准备重开（第 ${roamBot.attempts} 次）`);
+    scheduleRestart(action.delayMs);
+  }
+
+  function resumePacing(delayMs = ROAM_RESTART_DELAY) {
+    const save = readSave();
+    if (!save) {
+      stopRoam("no-save", "没有找到存档");
+      return;
+    }
+    const st = roam.state(save, roamTargetId, Date.now());
+    if (st.kind === "caught") {
+      stopRoam("caught", `已捕获${st.row.name}！`);
+      return;
+    }
+    if (roam.hasBattle(save)) {
+      roamBot.pendingRestartDelay = delayMs || ROAM_RESTART_DELAY;
+      roamBot.phase = "battle";
+      if (screen === "roam") renderRoam(save);
+      else updateRoamBadges();
+      return;
+    }
+    const stop = pacing.stopReason({
+      stopAtMs: roamBot.stopAtMs,
+      startedAt: roamBot.startedAt,
+      minutes: roamConfig.minutes,
+    }, Date.now());
+    if (stop === "daily-stop") {
+      stopRoam("rest", "到收工时间，今天先到这");
+      return;
+    }
+    if (stop === "timeout") {
+      stopRoam("timeout", "已到本次挂机时间上限");
+      return;
+    }
+    if (st.kind === "here") {
+      roamBot.phase = "restarting";
+      scheduleRestart(delayMs);
+      return;
+    }
+    if (st.kind === "away" && st.row) {
+      startNavigate(st.row.chapter, st.row);
+      return;
+    }
+    stopRoam(st.kind, stopMessageFor({ reason: st.kind, row: st.row, snap: st.snap }));
+  }
+
+  function handleLinger() {
+    const linger = roamBot.linger;
+    if (!linger) return;
+    const now = Date.now();
+    const save = readSave();
+    if (!save) {
+      stopRoam("no-save", "没有找到存档");
+      return;
+    }
+    const st = roam.state(save, roamTargetId, now);
+    if (st.kind === "caught") {
+      stopRoam("caught", `已捕获${st.row.name}！`);
+      return;
+    }
+    if (roam.hasBattle(save)) {
+      roamBot.phase = "battle";
+      if (screen === "roam") renderRoam(save);
+      else updateRoamBadges();
+      return;
+    }
+    if (st.kind === "away" && st.row) {
+      roamBot.linger = null;
+      startNavigate(st.row.chapter, st.row);
+      return;
+    }
+    if (st.kind !== "here") {
+      roamBot.linger = null;
+      stopRoam(st.kind, stopMessageFor({ reason: st.kind, row: st.row, snap: st.snap }));
+      return;
+    }
+    if (roam.lingerDone(linger, save, now)) {
+      const delay = linger.delayMs;
+      roamBot.linger = null;
+      resumePacing(delay);
+      return;
+    }
+    roamBot.phase = "lingering";
+    if (screen === "roam") renderRoam(save);
+    else updateRoamBadges();
+  }
+
+  function startNavigate(chapter, row) {
+    if (roamBot.restarting) return;
+    if (roam.hasBattle(readSave())) {
+      roamBot.pendingRestartDelay = ROAM_RESTART_DELAY;
+      roamBot.phase = "battle";
+      return;
+    }
+    const session = roamBot.session;
+    const target = row || null;
+    roamBot.restarting = true;
+    roamBot.phase = "navigating";
+    roamLog(`${target ? target.name : "目标"} 换到 ${
+      target ? target.chapterLabel : "新章节"
+    }，正在前往`);
+    navigateChapter(chapter, session)
+      .then((ok) => {
+        if (!roamBot.running || roamBot.session !== session) return;
+        if (!ok) {
+          stopRoam("navigate-failed", "没能前往目标章节，已停止");
+          return;
+        }
+        roamLog("已到达目标章节");
+        roamBot.phase = "waiting";
+        if (screen === "roam") renderRoam(readSave());
+        else updateRoamBadges();
+      })
+      .catch(() => {
+        if (roamBot.running && roamBot.session === session) {
+          stopRoam("navigate-failed", "前往目标章节时出错，已停止");
+        }
+      })
+      .finally(() => {
+        if (roamBot.session === session) roamBot.restarting = false;
+      });
   }
 
   async function navigateChapter(chapter, session) {
@@ -1454,6 +1698,13 @@
         syncRoamLimitsFromPanel();
         roamBot.lastRenderKey = "";
         renderRoam(readSave());
+      }
+      const stop = target.closest("[data-roam-stop]");
+      if (stop && !roamBot.running) {
+        syncRoamPacingFromPanel();
+        roamBot.lastRenderKey = "";
+        renderRoam(readSave());
+        return;
       }
     });
     shadow.addEventListener("click", (event) => {

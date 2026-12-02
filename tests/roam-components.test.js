@@ -97,6 +97,27 @@ test("roamPanel：没有存档", () => {
   assert.match(comp.roamPanel(null), /没有找到存档/);
 });
 
+test("roamPanel：收工时间与开关，运行中禁用", () => {
+  const html = comp.roamPanel(model({
+    limits: { minutes: 0, attempts: 50, stopAt: "23:30", stopEnabled: true },
+  }));
+  assert.match(html, /data-roam-stop="time"[^>]*type="time"[^>]*value="23:30"/);
+  assert.match(html, /data-roam-stop="enabled"[^>]*checked/);
+  assert.match(html, /到点收工/);
+
+  const off = comp.roamPanel(model({
+    limits: { minutes: 0, attempts: 50, stopAt: "00:30", stopEnabled: false },
+  }));
+  assert.doesNotMatch(off, /data-roam-stop="enabled"[^>]*checked/);
+
+  const running = comp.roamPanel(model({
+    running: true,
+    limits: { minutes: 0, attempts: 50, stopAt: "23:30", stopEnabled: true },
+  }));
+  assert.match(running, /data-roam-stop="time"[^>]*disabled/);
+  assert.match(running, /data-roam-stop="enabled"[^>]*disabled/);
+});
+
 test("roamPanel：转义名称与日志，不输出内联事件/样式", () => {
   const html = comp.roamPanel(model({
     options: [{ id: 243, name: "<雷公>", label: "城都", selected: true }],

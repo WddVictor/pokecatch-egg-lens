@@ -31,3 +31,37 @@ test("wiring：styles.js 有巡猎样式且无动画", () => {
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);
 });
+
+test("wiring：roam-pacing.js 在 roam.js 与 content.js 之间加载", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const roamIndex = scripts.indexOf("roam.js");
+  const pacingIndex = scripts.indexOf("roam-pacing.js");
+  const contentIndex = scripts.indexOf("content.js");
+  assert.ok(pacingIndex > roamIndex && pacingIndex < contentIndex);
+});
+
+test("wiring：content.js 接入节奏决策、收工与继续本关", () => {
+  assert.match(content, /PokecatchRoamPacing/);
+  assert.match(content, /pacing\.load/);
+  assert.match(content, /pacing\.beginSession/);
+  assert.match(content, /pacing\.decide/);
+  assert.match(content, /pacing\.sessionStopAt/);
+  assert.match(content, /remainingWildNodes/);
+  assert.match(content, /restUntil/);
+  assert.match(content, /roamBot\.linger/);
+});
+
+test("wiring：content.js 有休息与继续本关的状态文案", () => {
+  assert.match(content, /case "resting"/);
+  assert.match(content, /case "lingering"/);
+  assert.match(content, /长休息中/);
+  assert.match(content, /再打.*场后重开/);
+  assert.match(content, /kind: "resting"/);
+});
+
+test("wiring：styles.js 有休息状态样式且无动画", () => {
+  assert.match(styles, /\.roam-status\[data-kind="resting"\]/);
+  assert.match(styles, /\.roam-check/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+});

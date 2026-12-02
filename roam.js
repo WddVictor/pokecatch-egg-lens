@@ -280,6 +280,34 @@
       return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
     }
 
+    function wildCount(save) {
+      const value = save && save.wildN;
+      if (Number.isFinite(value)) return Math.max(0, Math.floor(value));
+      return Math.max(0, Math.floor(+((save && save.stats && save.stats.battles) || 0)));
+    }
+
+    function remainingWildNodes(save) {
+      const adv = (save && save.adv) || {};
+      if (!Array.isArray(adv.nodes)) return 0;
+      const current = Number.isInteger(adv.node) ? adv.node : -1;
+      return adv.nodes.filter((node, index) => index > current && node && node.type === "wild").length;
+    }
+
+    function hasBattle(save) {
+      return !!(save && save.adv && save.adv.battle);
+    }
+
+    function lingerDone(linger, save, now) {
+      if (!linger) return true;
+      const adv = (save && save.adv) || {};
+      const nodes = Array.isArray(adv.nodes) ? adv.nodes : [];
+      const count = wildCount(save) - linger.startWild;
+      return count >= linger.extraBattles
+        || now - linger.startedAt >= linger.maxMs
+        || adv.chapter !== linger.chapter
+        || (nodes.length > 0 && adv.node >= nodes.length - 1);
+    }
+
     return {
       analyze,
       state,
@@ -290,6 +318,10 @@
       tries,
       chapterInfo,
       formatDuration,
+      wildCount,
+      remainingWildNodes,
+      hasBattle,
+      lingerDone,
       nameOf: (id) => pokemon[id]?.name || `#${id}`,
     };
   }

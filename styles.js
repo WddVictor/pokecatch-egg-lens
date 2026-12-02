@@ -282,6 +282,9 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
   border-radius:6px;color-scheme:dark;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
 .roam-limit input:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .roam-limit em{font-style:normal;color:var(--dim);font-size:9.5px}
+.roam-check{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:10.5px}
+.roam-check input{width:13px;height:13px;accent-color:var(--gold)}
+.roam-status[data-kind="resting"]{border-color:rgba(140,170,255,.3);background:rgba(90,120,220,.07);color:#c6d2f0}
 .roam-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:11px;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--line)}
 .roam-stats>div{padding:7px 8px;background:#191c23;min-width:0}

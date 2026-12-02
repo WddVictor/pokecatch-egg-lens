@@ -226,3 +226,40 @@ test("formatDuration：分秒、小时与到期", () => {
   assert.equal(roam.formatDuration(0), "已到期");
   assert.equal(roam.formatDuration(null), "—");
 });
+
+test("wildCount：wildN 优先、缺失回退 stats.battles、0 有效", () => {
+  assert.equal(roam.wildCount({ wildN: 42, stats: { battles: 7 } }), 42);
+  assert.equal(roam.wildCount({ stats: { battles: 7 } }), 7);
+  assert.equal(roam.wildCount({ wildN: 0, stats: { battles: 7 } }), 0);
+  assert.equal(roam.wildCount(null), 0);
+});
+
+test("remainingWildNodes：只数当前节点之后的野外节点", () => {
+  const nodes = [
+    { type: "wild" }, { type: "roamer" }, { type: "wild" },
+    { type: "gym" }, { type: "wild" },
+  ];
+  assert.equal(roam.remainingWildNodes({ adv: { node: 1, nodes } }), 2);
+  assert.equal(roam.remainingWildNodes({ adv: { node: 4, nodes } }), 0);
+  assert.equal(roam.remainingWildNodes({}), 0);
+});
+
+test("hasBattle：普通野外战与游走战都算战斗", () => {
+  assert.equal(roam.hasBattle({ adv: { battle: { kind: "wild" } } }), true);
+  assert.equal(roam.hasBattle({ adv: { battle: { kind: "wild", roam: 243 } } }), true);
+  assert.equal(roam.hasBattle({ adv: { battle: null } }), false);
+  assert.equal(roam.hasBattle({}), false);
+  assert.equal(roam.hasBattle(null), false);
+});
+
+test("lingerDone：场数、超时、换章、节点走完都结束 linger", () => {
+  const linger = {
+    startWild: 10, extraBattles: 3, startedAt: 1000, maxMs: 60000, chapter: 15,
+  };
+  const base = { adv: { chapter: 15, node: 2, nodes: [{}, {}, {}, {}, {}] }, wildN: 11 };
+  assert.equal(roam.lingerDone(linger, base, 2000), false);
+  assert.equal(roam.lingerDone(linger, { ...base, wildN: 13 }, 2000), true);
+  assert.equal(roam.lingerDone(linger, base, 61000), true);
+  assert.equal(roam.lingerDone(linger, { ...base, adv: { ...base.adv, chapter: 16 } }, 2000), true);
+  assert.equal(roam.lingerDone(linger, { ...base, adv: { ...base.adv, node: 4 } }, 2000), true);
+});
