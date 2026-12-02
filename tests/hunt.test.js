@@ -382,6 +382,41 @@ test("pickBase：空池、零权重与单个候选", () => {
   );
 });
 
+test("upcomingWild：wild 计数，trainer/static 跳过，自由游走不计数，已捕获游走计数", () => {
+  const nodes = [
+    { type: "wild", name: "W0", pool: [{ id: 1, min: 2, max: 2, w: 1 }] },
+    { type: "trainer" },
+    { type: "wild", name: "W2", roamer: 243 },
+    { type: "wild", name: "W3", roamer: 244, pool: [{ id: 4, min: 2, max: 2, w: 1 }] },
+    { type: "wild", name: "W4", phenom: "grass" },
+    { type: "wild", name: "W5", way: true, pool: [{ id: 7, min: 2, max: 2, w: 1 }] },
+    { type: "static" },
+  ];
+  const save = baseSave({
+    wildN: 100,
+    adv: { chapter: 15, node: 0, nodes, battle: null },
+    roam: { at: {}, caught: [244] },
+  });
+  const result = makeHunt().upcomingWild(save, NOW);
+  assert.equal(result.start, 100);
+  assert.deepEqual(result.nodes.map((r) => [r.nodeIndex, r.n]), [[0, 100], [3, 101], [4, 102], [5, 103]]);
+});
+
+test("upcomingWild：当前 wild 战斗从下一个节点开始，phenom 计入但基础形态待确认", () => {
+  const nodes = [
+    { type: "wild", name: "current" },
+    { type: "wild", name: "next", phenom: "grass" },
+    { type: "wild", name: "after", pool: [{ id: 1, min: 2, max: 2, w: 1 }] },
+  ];
+  const save = baseSave({
+    wildN: 200,
+    adv: { chapter: 15, node: 0, battle: { kind: "wild" }, nodes },
+  });
+  const result = makeHunt().upcomingWild(save, NOW);
+  assert.deepEqual(result.nodes.map((r) => [r.nodeIndex, r.n, r.poolSource]), [[1, 200, "phenomenon"], [2, 201, "node"]]);
+  assert.equal(result.nodes[0].base, null);
+});
+
 const POKEMON = { 1: { name: "种子" }, 2: { name: "草" }, 3: { name: "花" }, 25: { name: "皮卡丘" }, 26: { name: "雷丘" } };
 const EVOLUTIONS = {
   1: [{ to: 2, level: 16 }],

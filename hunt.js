@@ -299,6 +299,78 @@
       return qs(`${seed}|wild|${n}|0`);
     }
 
+    function shinyAt(seed, n, rate) {
+      return roll(seed, n) < rate;
+    }
+
+    // Nodes only consume N when they are wild and not a free roamer; phenom and
+    // way nodes count too, matching the adventure's own wildN accounting.
+    function upcomingWild(save, now = Date.now(), rateAtN) {
+      const start = readWildN(save);
+      const adv = save?.adv;
+      const chapterIndex = Number.isInteger(adv?.chapter) ? adv.chapter : 0;
+      const chapter = chapters[chapterIndex] || null;
+      const defaultRate = rateFor(save, chapter?.region || null, now).rate;
+      const rateAt = typeof rateAtN === "function" ? rateAtN : () => defaultRate;
+      const seed = seedOf(save);
+      const nodes = Array.isArray(adv?.nodes) ? adv.nodes : [];
+      const current = Number.isInteger(adv?.node) ? adv.node : 0;
+      const startIndex = Math.max(0, Math.min(nodes.length, current + (adv?.battle ? 1 : 0)));
+
+      const list = [];
+      let counted = 0;
+      for (let nodeIndex = startIndex; nodeIndex < nodes.length; nodeIndex++) {
+        const node = nodes[nodeIndex];
+        if (!node || node.type !== "wild") continue;
+        if (roamerHere(save, node)) continue;
+
+        const n = start.value + counted;
+        counted += 1;
+        const shiny = shinyAt(seed, n, rateAt(n));
+        const place = node.name || "";
+
+        if (node.phenom) {
+          list.push({ nodeIndex, place, n, poolSource: "phenomenon", base: null, stages: [], shiny });
+          continue;
+        }
+
+        if (node.way) {
+          const base = Array.isArray(node.pool)
+            ? pickBase(node.pool.map((entry) => ({
+              id: +entry.id,
+              w: +entry.w,
+              min: entry.min === undefined ? null : +entry.min,
+              max: entry.max === undefined ? null : +entry.max,
+            })), seed, n)
+            : null;
+          list.push({
+            nodeIndex,
+            place,
+            n,
+            poolSource: "way",
+            base,
+            stages: base ? [{ id: base.id, p: 1 }] : [],
+            shiny,
+          });
+          continue;
+        }
+
+        const pool = activePool(node, chapterIndex, now);
+        const base = pickBase(pool.pool, seed, n);
+        list.push({
+          nodeIndex,
+          place,
+          n,
+          poolSource: pool.source,
+          base,
+          stages: base ? stageOdds(base.id, base.level, chapterIndex) : [],
+          shiny,
+        });
+      }
+
+      return { start: start.value, source: start.source, nodes: list };
+    }
+
     function nextShiny(save, now = Date.now()) {
       const start = readWildN(save);
       const rate = rateFor(save, chapterOf(save)?.region || null, now);
@@ -445,6 +517,8 @@
       readWildN,
       rateFor,
       roll,
+      shinyAt,
+      upcomingWild,
       nextShiny,
       mapNode,
       analyze,
