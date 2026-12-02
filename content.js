@@ -44,11 +44,17 @@
   };
   const parseStopTime = (value, fallback) =>
     /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value ?? "")) ? String(value) : fallback;
+  const ROAM_DEFAULT_PROTECTION = 75;
+  const parseProtection = (value, fallback) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(100, Math.max(0, Math.floor(number))) : fallback;
+  };
   const roamConfig = {
     minutes: 0,
     attempts: ROAM_DEFAULT_ATTEMPTS,
     stopAt: ROAM_DEFAULT_STOP,
     stopEnabled: true,
+    protection: ROAM_DEFAULT_PROTECTION,
   };
   try {
     const stored = JSON.parse(localStorage.getItem(ROAM_CONFIG_KEY) || "null");
@@ -57,6 +63,7 @@
       roamConfig.attempts = parseLimit(stored.attempts, ROAM_DEFAULT_ATTEMPTS);
       roamConfig.stopAt = parseStopTime(stored.stopAt, ROAM_DEFAULT_STOP);
       roamConfig.stopEnabled = stored.stopEnabled !== false;
+      roamConfig.protection = parseProtection(stored.protection, ROAM_DEFAULT_PROTECTION);
     }
   } catch (error) {
     // 使用默认上限。
@@ -101,6 +108,11 @@
     pendingRestartDelay: 0,
     linger: null,
     stopAtMs: null,
+    protection: 75,
+    cycleSamples: [],
+    lastRestartAt: 0,
+    lastRestartChapter: null,
+    cleanCycle: false,
     log: [],
     timer: null,
     restartTimer: null,
@@ -671,6 +683,31 @@
     const gate = roam.canStart(save, roamTargetId, now);
     const rate = roam.captureRate(save, now);
     const tries = roam.tries(save, roamTargetId);
+    const rateText = `${(rate.rate * 100).toFixed(1)}%`;
+    const cycleMs = pacing.cycleEstimate(roamBot.cycleSamples);
+    const protection = roamBot.running ? roamBot.protection : roamConfig.protection;
+    const targetPerHour = pacing.targetRate(protection, cycleMs || pacing.DEFAULT_CYCLE_MS);
+    const actualRate = pacing.recentRate(pacingState, now);
+    const captureRate = rate.rate;
+    const estimateRate = Math.round(targetPerHour);
+    const hoursPerCatch = targetPerHour > 0 && captureRate > 0
+      ? 1 / (targetPerHour * captureRate)
+      : null;
+    const cycleText = cycleMs
+      ? `游戏循环 ≈ ${Math.round(cycleMs / 1000)} 秒 · 估算上限 ≈ ${Math.floor(3600000 / cycleMs)} 次/时`
+      : "游戏循环 估算中 · 暂按 90 秒估算";
+    const estimateText = hoursPerCatch != null
+      ? `预计 约 ${estimateRate} 次遭遇/时 · 约 ${hoursPerCatch.toFixed(1)} 小时/只（捕获率 ${rateText}）`
+      : "预计 —";
+    const actualText = `实际 ${actualRate} 次/时`;
+    let hint = "建议 50–85";
+    let warn = false;
+    if (protection < 50) {
+      hint = `⚠ 保护偏低：预计约 ${estimateRate} 次遭遇/时，长休息很少，节奏可能偏机械`;
+      warn = true;
+    } else if (protection > 85) {
+      hint = `提示：保护很高，预计约 ${estimateRate} 次/时，效率较低`;
+    }
     const status = roamStatusText(st);
     if (!roamBot.running && gate.ok && st.kind === "away" && status.live) {
       status.live += " · 开始后前往";
@@ -704,8 +741,10 @@
       canStart,
       attempts: roamBot.attempts,
       tries,
-      rateText: `${(rate.rate * 100).toFixed(1)}%`,
+      rateText,
       rateNote: rate.berry || "无",
+      protection,
+      pacingInfo: { cycleText, estimateText, actualText, hint, warn },
       log,
       limits: {
         minutes: roamConfig.minutes,
@@ -741,6 +780,8 @@
         target.remainMs != null ? ` · ${roam.formatDuration(target.remainMs)}` : ""
       }${suffix}`;
     }
+    const actual = shadow.querySelector("[data-roam-actual]");
+    if (actual) actual.textContent = `实际 ${pacing.recentRate(pacingState, Date.now())} 次/时`;
   }
 
   function updateRoamBadges() {
@@ -755,10 +796,10 @@
     if (launch) launch.classList.toggle("roam-running", roamBot.running);
   }
 
-  function renderRoam(save) {
+  function renderRoam(save, force = false) {
     const model = roamModel(save);
-    const editing = shadow && shadow.activeElement
-      && shadow.activeElement.matches?.(".roam-target, [data-roam-limit], [data-roam-stop]");
+    const editing = !force && shadow && shadow.activeElement
+      && shadow.activeElement.matches?.(".roam-target, [data-roam-limit], [data-roam-stop], [data-roam-protect]");
     if (editing) {
       updateRoamLive();
       updateRoamBadges();
@@ -780,6 +821,11 @@
       model.limits.attempts,
       model.limits.stopAt,
       model.limits.stopEnabled,
+      model.protection,
+      model.pacingInfo.cycleText,
+      model.pacingInfo.estimateText,
+      model.pacingInfo.hint,
+      model.pacingInfo.warn,
       model.rows.map((row) => [
         row.id, row.status, row.statusText, row.chapterLabel, row.selected, row.weatherName,
       ]),
@@ -916,6 +962,7 @@
         attempts: roamConfig.attempts,
         stopAt: roamConfig.stopAt,
         stopEnabled: roamConfig.stopEnabled,
+        protection: roamConfig.protection,
       }));
     } catch (error) {
       // localStorage 不可用时只在本次页面内生效。
@@ -952,6 +999,47 @@
     if (enabled) roamConfig.stopEnabled = !!enabled.checked;
     if (time) roamConfig.stopAt = parseStopTime(time.value, roamConfig.stopAt);
     saveRoamConfig();
+  }
+
+  function syncRoamProtectionFromPanel() {
+    if (!shadow) return;
+    const input = shadow.querySelector('[data-roam-protect="level"]');
+    if (input) {
+      roamConfig.protection = parseProtection(input.value, roamConfig.protection);
+      if (roamBot.running) roamBot.protection = roamConfig.protection;
+    }
+    const out = shadow.querySelector("[data-roam-protect-value]");
+    if (out) out.textContent = String(roamConfig.protection);
+    saveRoamConfig();
+  }
+
+  function refreshRoamStopAt() {
+    const now = Date.now();
+    const config = { enabled: roamConfig.stopEnabled, time: roamConfig.stopAt };
+    roamBot.stopAtMs = roamBot.running
+      ? pacing.liveStopAt(now, roamBot.startedAt, config)
+      : pacing.sessionStopAt(pacingState, now, config);
+  }
+
+  function checkRoamLimits() {
+    if (roamConfig.attempts > 0 && roamBot.attempts >= roamConfig.attempts) {
+      stopRoam("max-attempts", `已重开 ${roamBot.attempts} 次，先停下`);
+      return true;
+    }
+    const stop = pacing.stopReason({
+      stopAtMs: roamBot.stopAtMs,
+      startedAt: roamBot.startedAt,
+      minutes: roamConfig.minutes,
+    }, Date.now());
+    if (stop === "daily-stop") {
+      stopRoam("rest", "到收工时间，今天先到这");
+      return true;
+    }
+    if (stop === "timeout") {
+      stopRoam("timeout", "已到本次挂机时间上限");
+      return true;
+    }
+    return false;
   }
 
   function showRoamToast(text) {
@@ -1050,6 +1138,7 @@
     if (roamBot.running) return;
     syncRoamLimitsFromPanel();
     syncRoamPacingFromPanel();
+    syncRoamProtectionFromPanel();
     pacingState = pacing.beginSession(pacingState, Date.now());
     pacing.save(localStorage, pacingState);
     roamBot.restUntil = 0;
@@ -1057,6 +1146,11 @@
     roamBot.resumeDelayMs = 0;
     roamBot.pendingRestartDelay = 0;
     roamBot.linger = null;
+    roamBot.protection = roamConfig.protection;
+    roamBot.cycleSamples = [];
+    roamBot.lastRestartAt = 0;
+    roamBot.lastRestartChapter = null;
+    roamBot.cleanCycle = false;
     roamBot.stopAtMs = pacing.sessionStopAt(pacingState, Date.now(), {
       enabled: roamConfig.stopEnabled,
       time: roamConfig.stopAt,
@@ -1112,6 +1206,10 @@
     roamBot.resumeDelayMs = 0;
     roamBot.pendingRestartDelay = 0;
     roamBot.linger = null;
+    roamBot.cycleSamples = [];
+    roamBot.lastRestartAt = 0;
+    roamBot.lastRestartChapter = null;
+    roamBot.cleanCycle = false;
     roamBot.phase = reason === "caught" ? "caught" : "stopped";
     roamBot.message = message || "";
     if (message) roamLog(message, reason === "caught" ? "caught" : "info");
@@ -1127,10 +1225,12 @@
   function roamTick() {
     if (!roamBot.running) return;
     if (document.visibilityState === "hidden") {
+      roamBot.cleanCycle = false;
       roamBot.phase = "hidden";
       if (screen === "roam") renderRoam(readSave());
       return;
     }
+    if (checkRoamLimits()) return;
     const save = readSave();
     if (!save) {
       stopRoam("no-save", "没有找到存档");
@@ -1176,15 +1276,10 @@
       resumePacing(pendingDelay);
       return;
     }
-    // 刚打完目标战时，后面的礼物/道馆会被下一次重开重置，不在这里拦。
+    // 刚打完目标战时，后面的礼物/剧情会被下一次重开重置，不在这里拦。
     if (!roamBot.sawBattle && !adv.battle && adv.pending
       && (adv.pending.type === "gift" || (adv.pending.type === "riddle" && adv.pending.waitAt))) {
       stopRoam("pending", "有礼物/剧情需要手动选择");
-      return;
-    }
-    if (!roamBot.sawBattle && !adv.battle
-      && Array.isArray(adv.nodes) && adv.nodes[adv.node]?.type === "gym") {
-      stopRoam("gym", "需要手动开始道馆战");
       return;
     }
     const beforeBattle = roamBot.sawBattle;
@@ -1219,6 +1314,20 @@
           stopRoam("pc-full", "PC 已满，先腾出空间");
           return;
         }
+        const cycleNow = Date.now();
+        const chapter = save.adv && save.adv.chapter;
+        const sampled = pacing.sampleCleanCycle(
+          roamBot.cycleSamples,
+          {
+            cleanCycle: roamBot.cleanCycle,
+            lastRestartAt: roamBot.lastRestartAt,
+            lastRestartChapter: roamBot.lastRestartChapter,
+          },
+          cycleNow,
+          chapter,
+        );
+        roamBot.cycleSamples = sampled.samples;
+        roamBot.cleanCycle = false;
         applyPacing(decidePacing(save));
         break;
       }
@@ -1276,6 +1385,9 @@
           return;
         }
         roamLog("已重开本章");
+        roamBot.lastRestartAt = Date.now();
+        roamBot.lastRestartChapter = st.snap.chapter;
+        roamBot.cleanCycle = true;
         roamBot.phase = "waiting";
         if (screen === "roam") renderRoam(readSave());
         else updateRoamBadges();
@@ -1289,9 +1401,15 @@
   }
 
   function decidePacing(save) {
+    const cycleMs = pacing.cycleEstimate(roamBot.cycleSamples) || pacing.DEFAULT_CYCLE_MS;
+    const targetPerHour = pacing.targetRate(roamBot.protection, cycleMs);
     const decision = pacing.decide(
       pacingState,
-      { stopAtMs: roamBot.stopAtMs, remainingWild: roam.remainingWildNodes(save) },
+      {
+        stopAtMs: roamBot.stopAtMs,
+        remainingWild: roam.remainingWildNodes(save),
+        targetPerHour,
+      },
       Date.now(),
     );
     pacingState = decision.state;
@@ -1306,6 +1424,7 @@
     }
     if (action.action === "pause") {
       const minutes = Math.max(1, Math.round(action.pauseMs / 60000));
+      roamBot.cleanCycle = false;
       roamBot.phase = "resting";
       roamBot.restUntil = Date.now() + action.pauseMs;
       roamBot.restKind = action.kind;
@@ -1315,6 +1434,7 @@
     }
     if (action.action === "linger") {
       const save = readSave();
+      roamBot.cleanCycle = false;
       roamBot.phase = "lingering";
       roamBot.linger = {
         startWild: roam.wildCount(save),
@@ -1418,6 +1538,8 @@
 
   function startNavigate(chapter, row) {
     if (roamBot.restarting) return;
+    roamBot.cleanCycle = false;
+    roamBot.cycleSamples = [];
     if (roam.hasBattle(readSave())) {
       roamBot.pendingRestartDelay = ROAM_RESTART_DELAY;
       roamBot.phase = "battle";
@@ -1686,8 +1808,18 @@
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
     shadow.addEventListener("input", (event) => {
-      const input = event.target instanceof Element ? event.target.closest("[data-roam-limit]") : null;
-      if (!input || roamBot.running) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      const protect = target.closest("[data-roam-protect]");
+      if (protect) {
+        roamConfig.protection = parseProtection(protect.value, roamConfig.protection);
+        if (roamBot.running) roamBot.protection = roamConfig.protection;
+        const out = shadow.querySelector("[data-roam-protect-value]");
+        if (out) out.textContent = String(roamConfig.protection);
+        return;
+      }
+      const input = target.closest("[data-roam-limit]");
+      if (!input) return;
       const key = input.dataset.roamLimit;
       const value = parseLimit(
         input.value,
@@ -1707,16 +1839,25 @@
         return;
       }
       const limit = target.closest("[data-roam-limit]");
-      if (limit && !roamBot.running) {
+      if (limit) {
         syncRoamLimitsFromPanel();
         roamBot.lastRenderKey = "";
-        renderRoam(readSave());
+        renderRoam(readSave(), true);
+        return;
       }
       const stop = target.closest("[data-roam-stop]");
-      if (stop && !roamBot.running) {
+      if (stop) {
         syncRoamPacingFromPanel();
+        refreshRoamStopAt();
         roamBot.lastRenderKey = "";
-        renderRoam(readSave());
+        renderRoam(readSave(), true);
+        return;
+      }
+      const protect = target.closest("[data-roam-protect]");
+      if (protect) {
+        syncRoamProtectionFromPanel();
+        roamBot.lastRenderKey = "";
+        renderRoam(readSave(), true);
         return;
       }
     });
@@ -1882,6 +2023,7 @@
   }
   document.addEventListener("visibilitychange", () => {
     if (roamBot.running && document.visibilityState === "hidden") {
+      roamBot.cleanCycle = false;
       roamBot.phase = "hidden";
       if (screen === "roam") renderRoam(lastSave);
     }

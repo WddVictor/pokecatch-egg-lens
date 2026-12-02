@@ -282,3 +282,141 @@ test("decide：90 秒战斗循环下约 20 次重开/小时", () => {
   const rate = restarts / ((now - NOW) / 3600000);
   assert.ok(rate >= 16 && rate <= 26, `rate=${rate}`);
 });
+
+test("targetRate：保护强度映射休息占比与频率", () => {
+  assert.equal(Math.round(pacing.targetRate(75, 90000)), 21);
+  assert.equal(Math.round(pacing.targetRate(0, 90000)), 36);
+  assert.equal(Math.round(pacing.targetRate(100, 90000)), 16);
+  assert.equal(Math.round(pacing.targetRate(75, 0)), 21);
+  assert.equal(pacing.DEFAULT_CYCLE_MS, 90000);
+});
+
+test("cycleEstimate：中位数、空与非法值", () => {
+  assert.equal(pacing.cycleEstimate([]), null);
+  assert.equal(pacing.cycleEstimate([90000]), 90000);
+  assert.equal(pacing.cycleEstimate([80000, 100000, 90000]), 90000);
+  assert.equal(pacing.cycleEstimate([-1, 0, "x", 60000]), 60000);
+});
+
+test("recentRate：只统计最近 60 分钟", () => {
+  const state = pacing.createState(1, NOW);
+  state.recentRestarts = [NOW - 1000, NOW - 59 * 60000, NOW - 61 * 60000, NOW + 1000];
+  assert.equal(pacing.recentRate(state, NOW), 2);
+});
+
+test("load：旧状态没有 recentRestarts 时补空数组并保留人设", () => {
+  const old = pacing.createState(9, NOW);
+  delete old.recentRestarts;
+  const store = memory(old);
+  const loaded = pacing.load(store, NOW);
+  assert.deepEqual(loaded.recentRestarts, []);
+  assert.equal(loaded.seed, old.seed);
+  assert.deepEqual(loaded.persona, old.persona);
+});
+
+test("liveStopAt：运行中改收工时间的规则", () => {
+  const now = new Date(2026, 11, 2, 10, 0, 0).getTime();
+  const started = new Date(2026, 11, 2, 9, 0, 0).getTime();
+  const later = new Date(2026, 11, 2, 23, 30, 0).getTime();
+  assert.equal(pacing.liveStopAt(now, started, { enabled: false, time: "23:30" }), null);
+  assert.equal(pacing.liveStopAt(now, started, { enabled: true, time: "23:30" }), later);
+  assert.equal(pacing.liveStopAt(now, started, { enabled: true, time: "09:30" }), now);
+  assert.equal(
+    pacing.liveStopAt(now, new Date(2026, 11, 2, 10, 0, 0).getTime(), { enabled: true, time: "09:30" }),
+    null,
+  );
+});
+
+test("decide：实际频率高于目标时更愿意休息", () => {
+  function pauses(busy) {
+    let count = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const state = pacing.createState(seed, NOW);
+      if (busy) {
+        state.recentRestarts = Array.from({ length: 30 }, (_, i) => NOW - i * 60000);
+      }
+      const { action } = pacing.decide(
+        state,
+        { stopAtMs: null, remainingWild: 3, targetPerHour: 10 },
+        NOW,
+      );
+      if (action.action === "pause") count += 1;
+    }
+    return count;
+  }
+  assert.ok(pauses(true) > pauses(false));
+});
+
+test("decide：记录重开时间并清理过期记录", () => {
+  const state = pacing.createState(3, NOW);
+  state.recentRestarts = [NOW - 61 * 60000];
+  const result = pacing.decide(state, { stopAtMs: null, remainingWild: 3, targetPerHour: 60 }, NOW);
+  assert.ok(result.state.recentRestarts.every((at) => NOW - at < 3600000));
+  if (result.action.action === "restart") {
+    assert.ok(result.state.recentRestarts.includes(NOW));
+  }
+});
+
+test("decide：保护 75 时按 90 秒循环收敛到约 20 次/小时", () => {
+  const cycleMs = 90000;
+  const target = pacing.targetRate(75, cycleMs);
+  let now = NOW;
+  let state = pacing.beginSession(pacing.createState(7, now), now);
+  let restarts = 0;
+  const end = now + 4 * 3600 * 1000;
+  while (now < end) {
+    const result = pacing.decide(
+      state,
+      { stopAtMs: null, remainingWild: 4, targetPerHour: target },
+      now,
+    );
+    state = result.state;
+    const action = result.action;
+    if (action.action === "end") break;
+    if (action.action === "restart") {
+      restarts += 1;
+      now += action.delayMs + cycleMs;
+    } else if (action.action === "linger") {
+      now += action.delayMs + action.extraBattles * cycleMs;
+    } else if (action.action === "pause") {
+      now += action.pauseMs;
+    }
+  }
+  const rate = restarts / ((now - NOW) / 3600000);
+  assert.ok(rate >= 15 && rate <= 27, `rate=${rate}`);
+});
+
+test("sampleCleanCycle：只采干净、同章节、10 秒–10 分钟的周期", () => {
+  const prev = { cleanCycle: true, lastRestartAt: NOW - 60000, lastRestartChapter: 15 };
+  assert.equal(pacing.sampleCleanCycle([], prev, NOW, 15).sampled, true);
+  assert.deepEqual(pacing.sampleCleanCycle([], prev, NOW, 15).samples, [60000]);
+  assert.equal(pacing.sampleCleanCycle([], { ...prev, cleanCycle: false }, NOW, 15).sampled, false);
+  assert.equal(pacing.sampleCleanCycle([], { ...prev, lastRestartChapter: 14 }, NOW, 15).sampled, false);
+  assert.equal(pacing.sampleCleanCycle([], { ...prev, lastRestartAt: NOW - 5000 }, NOW, 15).sampled, false);
+  assert.equal(pacing.sampleCleanCycle([], { ...prev, lastRestartAt: NOW - 11 * 60000 }, NOW, 15).sampled, false);
+  assert.deepEqual(pacing.sampleCleanCycle([1, 2, 3, 4, 5], prev, NOW, 15).samples, [2, 3, 4, 5, 60000]);
+});
+
+test("decide：停顿/继续本章不记录重开", () => {
+  let found = false;
+  for (let seed = 1; seed <= 300; seed++) {
+    const state = pacing.createState(seed, NOW);
+    state.recentRestarts = Array.from({ length: 30 }, (_, i) => NOW - 1000 - i * 60000);
+    const result = pacing.decide(state, { stopAtMs: null, remainingWild: 3, targetPerHour: 10 }, NOW);
+    const action = result.action;
+    if (action.action === "pause" || action.action === "linger") {
+      found = true;
+      assert.ok(!result.state.recentRestarts.includes(NOW));
+    }
+  }
+  assert.ok(found);
+});
+
+test("beginSession：清理 60 分钟外并限制 200 条", () => {
+  const state = pacing.createState(1, NOW);
+  state.recentRestarts = [NOW - 61 * 60000, ...Array.from({ length: 250 }, (_, i) => NOW - i * 1000)];
+  const next = pacing.beginSession(state, NOW);
+  assert.ok(next.recentRestarts.length <= 200);
+  assert.ok(next.recentRestarts.every((at) => NOW - at < 3600000));
+  assert.ok(!next.recentRestarts.includes(NOW - 61 * 60000));
+});

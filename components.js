@@ -376,6 +376,8 @@
       const attempts = model.limits && model.limits.attempts != null ? model.limits.attempts : 50;
       const stopAt = model.limits && model.limits.stopAt ? model.limits.stopAt : "23:30";
       const stopEnabled = !model.limits || model.limits.stopEnabled !== false;
+      const protection = model.protection == null ? 75 : model.protection;
+      const info = model.pacingInfo || {};
       return `<div class="roam">`
         + `<div class="roam-status" data-kind="${esc(model.status.kind || "idle")}">`
         + `<b>${esc(model.status.text || "")}</b>${live}</div>`
@@ -394,15 +396,26 @@
         + `</div></div>`
         + `<div class="roam-limits">`
         + `<label class="roam-limit"><span>时间上限</span>`
-        + `<input class="roam-limit-input" data-roam-limit="minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(minutes)}"${model.running ? " disabled" : ""}>`
+        + `<input class="roam-limit-input" data-roam-limit="minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(minutes)}">`
         + `<em>分钟 · 0 = 不限</em></label>`
         + `<label class="roam-limit"><span>重开上限</span>`
-        + `<input class="roam-limit-input" data-roam-limit="attempts" type="number" min="0" step="1" inputmode="numeric" value="${esc(attempts)}"${model.running ? " disabled" : ""}>`
+        + `<input class="roam-limit-input" data-roam-limit="attempts" type="number" min="0" step="1" inputmode="numeric" value="${esc(attempts)}">`
         + `<em>次 · 0 = 不限</em></label>`
         + `<label class="roam-limit"><span>收工时间</span>`
-        + `<input class="roam-limit-input" data-roam-stop="time" type="time" value="${esc(stopAt)}"${model.running ? " disabled" : ""}>`
+        + `<input class="roam-limit-input" data-roam-stop="time" type="time" value="${esc(stopAt)}">`
         + `</label>`
-        + `<label class="roam-check"><input type="checkbox" data-roam-stop="enabled"${stopEnabled ? " checked" : ""}${model.running ? " disabled" : ""}> 到点收工</label>`
+        + `<label class="roam-check"><input type="checkbox" data-roam-stop="enabled"${stopEnabled ? " checked" : ""}> 到点收工</label>`
+        + `</div>`
+        + `<div class="roam-protect">`
+        + `<label class="roam-protect-row"><span>拟人保护</span>`
+        + `<input class="roam-protect-input" data-roam-protect="level" type="range" min="0" max="100" step="1" value="${esc(protection)}">`
+        + `<b data-roam-protect-value>${esc(protection)}</b></label>`
+        + `<p class="roam-protect-hint${info.warn ? " warn" : ""}" data-roam-protect-hint>${esc(info.hint || "建议 50–85")}</p>`
+        + `</div>`
+        + `<div class="roam-rate">`
+        + `<span data-roam-estimate>${esc(info.estimateText || "")}</span>`
+        + `<span data-roam-cycle>${esc(info.cycleText || "")}</span>`
+        + `<span data-roam-actual>${esc(info.actualText || "")}</span>`
         + `</div>`
         + `<div class="roam-stats">`
         + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`

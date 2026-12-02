@@ -66,3 +66,33 @@ test("wiring：styles.js 有休息状态样式且无动画", () => {
   assert.doesNotMatch(styles, /\banimation\s*:/);
   assert.doesNotMatch(styles, /\btransition\s*:/);
 });
+
+test("wiring：content.js 接入保护强度、周期估算与捕捉预估", () => {
+  assert.match(content, /targetRate/);
+  assert.match(content, /cycleEstimate/);
+  assert.match(content, /recentRate/);
+  assert.match(content, /cycleSamples/);
+  assert.match(content, /pacingInfo/);
+  assert.match(content, /data-roam-actual/);
+});
+
+test("wiring：styles.js 有保护滑条与预估样式", () => {
+  assert.match(styles, /\.roam-protect-input/);
+  assert.match(styles, /\.roam-protect-hint\.warn/);
+  assert.match(styles, /\.roam-rate/);
+});
+
+test("wiring：content.js 有保护滑条同步与运行中调整", () => {
+  assert.match(content, /data-roam-protect/);
+  assert.match(content, /syncRoamProtectionFromPanel/);
+  assert.match(content, /parseProtection/);
+  assert.match(content, /liveStopAt/);
+  assert.match(content, /checkRoamLimits/);
+  assert.match(content, /sampleCleanCycle/);
+  assert.match(content, /renderRoam\(readSave\(\), true\)/);
+});
+
+test("wiring：道馆节点不再误停", () => {
+  assert.doesNotMatch(content, /需要手动开始道馆战/);
+  assert.doesNotMatch(content, /adv\.nodes\[adv\.node\]\?\.type === "gym"/);
+});
