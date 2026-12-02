@@ -32,6 +32,15 @@ test("wiring：styles.js 有巡猎样式且无动画", () => {
   assert.doesNotMatch(styles, /@keyframes/);
 });
 
+test("wiring：styles.js 有巡猎目标与野外列表样式", () => {
+  assert.match(styles, /\.hunt-target-bar/);
+  assert.match(styles, /\.hunt-upcoming/);
+  assert.match(styles, /\.hunt-row\[data-shiny="true"\]/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+  assert.doesNotMatch(styles, /@keyframes/);
+});
+
 test("wiring：habitat 数据在 hunt.js 之前加载", () => {
   const scripts = manifest.content_scripts[0].js;
   assert.ok(scripts.indexOf("dex-habitat-data.js") >= 0);
