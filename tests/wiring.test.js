@@ -98,6 +98,15 @@ test("wiring：content.js 有保护滑条同步与运行中调整", () => {
   assert.match(content, /renderRoam\(readSave\(\), true\)/);
 });
 
+test("wiring：content.js 接入 habitat、目标搜索与 pace", () => {
+  assert.match(content, /PokecatchHabitatData/);
+  assert.match(content, /hunt-target-query/);
+  assert.match(content, /data-hunt-target/);
+  assert.match(content, /HUNT_PACE_KEY/);
+  assert.match(content, /paceTick/);
+  assert.match(content, /huntTargetId/);
+});
+
 test("wiring：道馆节点不再误停", () => {
   assert.doesNotMatch(content, /需要手动开始道馆战/);
   assert.doesNotMatch(content, /adv\.nodes\[adv\.node\]\?\.type === "gym"/);

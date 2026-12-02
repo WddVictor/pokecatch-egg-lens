@@ -18,10 +18,14 @@
     acquisition,
     roam,
   });
+  const pokemonData = self.PokecatchEggData.pokemon;
   const hunt = self.PokecatchHunt.create({
     qs: self.PokecatchEggEngine.qs,
     regions: self.PokecatchEggEngine.REGIONS,
     chapters: self.PokecatchDexSourceData.chapters,
+    habitats: self.PokecatchHabitatData,
+    pokemon: pokemonData,
+    evolutions: self.PokecatchEggData.evolutions,
   });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
@@ -35,6 +39,17 @@
   const ROAM_CONFIRM_POLLS = 1;
   const ROAM_RESTART_DELAY = 2500;
   const ROAM_CONFIG_KEY = "pokecatch-egg-lens-roam-config";
+  const HUNT_TARGET_KEY = "pokecatch-egg-lens-hunt-target";
+  const HUNT_PACE_KEY = "pokecatch-egg-lens-hunt-pace";
+  const HUNT_PACE_MS = 10000;
+  const HUNT_PACE_KEEP = 60;
+  const HUNT_PHASE_NAMES = { morning: "早晨", day: "白天", night: "夜晚" };
+  const HUNT_WEATHER_NAMES = {
+    rain: "雨天", storm: "雷雨", snow: "下雪", blizzard: "暴风雪", sun: "晴天",
+    ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风", breeze: "微风",
+  };
+  const HUNT_SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
+  const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
   const ROAM_DEFAULT_ATTEMPTS = 50;
   const ROAM_DEFAULT_STOP = "23:30";
   const parseLimit = (value, fallback = 0) => {
@@ -92,6 +107,8 @@
   } catch (error) {
     roamTargetId = 0;
   }
+  let huntTargetId = loadHuntTarget();
+  let paceSamples = loadPaceSamples();
   const roamBot = {
     running: false,
     session: 0,
@@ -847,10 +864,133 @@
     updateRoamBadges();
   }
 
+  // ---- 巡猎目标与 pace ---------------------------------------------------
+
+  function loadHuntTarget() {
+    try {
+      const id = Number(localStorage.getItem(HUNT_TARGET_KEY));
+      if (Number.isInteger(id) && id > 0 && pokemonData[id]) return id;
+    } catch (error) {
+      // localStorage 不可用时视为没有目标。
+    }
+    return null;
+  }
+
+  function setHuntTarget(id) {
+    const numeric = Number(id);
+    huntTargetId = Number.isInteger(numeric) && numeric > 0 && pokemonData[numeric] ? numeric : null;
+    try {
+      if (huntTargetId == null) localStorage.removeItem(HUNT_TARGET_KEY);
+      else localStorage.setItem(HUNT_TARGET_KEY, String(huntTargetId));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+    if (shadow) {
+      const query = shadow.querySelector(".hunt-target-query");
+      if (query) query.value = "";
+    }
+    lastHuntKey = "";
+    renderHuntTarget();
+    renderHunt(readSave());
+  }
+
+  function huntTargetMatches(query) {
+    const raw = String(query || "").trim().replace(/^#/, "");
+    const needle = raw.toLowerCase();
+    if (!needle) return [];
+    const numeric = /^\d+$/.test(needle) ? Number(needle) : null;
+    const found = [];
+    for (const [id, mon] of Object.entries(pokemonData)) {
+      if (!mon) continue;
+      const numericId = Number(id);
+      const number = String(id).padStart(3, "0");
+      const hit = (numeric != null && (numericId === numeric || number === String(numeric).padStart(3, "0")))
+        || String(mon.name || "").toLowerCase().includes(needle)
+        || String(mon.key || "").toLowerCase().includes(needle);
+      if (!hit) continue;
+      found.push({ id: numericId, name: String(mon.name || ""), number });
+      if (found.length >= 8) break;
+    }
+    return found;
+  }
+
+  function renderHuntTargetResults() {
+    if (!shadow) return;
+    const input = shadow.querySelector(".hunt-target-query");
+    const results = shadow.querySelector(".hunt-target-results");
+    if (!input || !results) return;
+    const matches = huntTargetMatches(input.value);
+    results.innerHTML = matches.map((mon) =>
+      `<button class="hunt-target-result" type="button" data-hunt-target="${esc(mon.id)}">`
+      + `<span>${esc(mon.name)}</span><em>#${esc(mon.number)}</em></button>`
+    ).join("");
+    results.hidden = !matches.length;
+  }
+
+  function renderHuntTarget() {
+    if (!shadow) return;
+    const mon = huntTargetId != null ? pokemonData[huntTargetId] : null;
+    const clear = shadow.querySelector(".hunt-target-clear");
+    if (clear) {
+      clear.hidden = !mon;
+      if (mon) clear.textContent = `清除 ${mon.name}`;
+    }
+    renderHuntTargetResults();
+  }
+
+  function loadPaceSamples() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(HUNT_PACE_KEY) || "null");
+      if (!Array.isArray(stored)) return [];
+      return stored
+        .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.wildN))
+        .map((sample) => ({ at: +sample.at, wildN: Math.max(0, Math.floor(+sample.wildN)) }))
+        .slice(-HUNT_PACE_KEEP);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function savePaceSamples() {
+    try {
+      localStorage.setItem(HUNT_PACE_KEY, JSON.stringify(paceSamples));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+  }
+
+  function recordPace(save) {
+    if (!save) return;
+    paceSamples.push({ at: Date.now(), wildN: hunt.readWildN(save).value });
+    if (paceSamples.length > HUNT_PACE_KEEP) paceSamples = paceSamples.slice(-HUNT_PACE_KEEP);
+    savePaceSamples();
+  }
+
+  function paceTick() {
+    if (document.visibilityState !== "visible" && bgState !== "on") return;
+    recordPace(readSave());
+  }
+
+  const huntName = (id) => (id != null && pokemonData[id] ? pokemonData[id].name : "—");
+  const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
+    .filter((stage) => stage && stage.id != null)
+    .map((stage) => ({ name: huntName(stage.id), p: stage.p }));
+  const huntPct = (probability) => `${Math.round((Number(probability) || 0) * 100)}%`;
+  const huntEta = (distance, pace) => (pace && pace.perMinute > 0
+    ? hunt.formatEta((distance / pace.perMinute) * 60000)
+    : "");
+  const huntChainProbability = (entry, targetId) => {
+    if (targetId == null || !entry || !Array.isArray(entry.stages)) return null;
+    for (const stage of entry.stages) {
+      if (stage && stage.id === targetId) return +stage.p || 0;
+    }
+    return 0;
+  };
+
   function huntModel(save) {
     let info;
     try {
-      info = hunt.analyze(save, Date.now());
+      info = hunt.analyze(save, Date.now(), { targetId: huntTargetId, paceSamples });
     } catch (error) {
       return { ok: false, reason: "error", message: "存档格式暂时无法解析" };
     }
@@ -896,30 +1036,101 @@
       };
     }
 
-    const node = info.node || {};
-    let nodeText;
-    if (!node.available) {
-      nodeText = node.reason === "no-nodes" ? "等待游戏生成节点" : "当前无法定位节点";
-    } else if (node.inChapter) {
-      nodeText = `往后第 ${node.ordinal} 个野外节点 · ${node.name}`;
-    } else {
-      nodeText = `本章还剩 ${node.remaining} 场普通野外，下一只闪在更后面`;
+    const target = huntTargetId != null && pokemonData[huntTargetId]
+      ? {
+        id: huntTargetId,
+        name: pokemonData[huntTargetId].name,
+        number: String(huntTargetId).padStart(3, "0"),
+      }
+      : null;
+    const pace = info.pace || null;
+
+    let targetShiny = null;
+    const targetEntry = info.targetShiny;
+    if (target && targetEntry) {
+      const distance = Math.max(0, targetEntry.n - info.start);
+      targetShiny = {
+        n: targetEntry.n,
+        distanceText: `还差 ${distance} 场`,
+        etaText: huntEta(distance, pace),
+        place: targetEntry.place || "",
+        baseName: targetEntry.base ? huntName(targetEntry.base.id) : "—",
+        baseId: targetEntry.base ? targetEntry.base.id : null,
+        level: targetEntry.base && targetEntry.base.level != null ? targetEntry.base.level : null,
+        probabilityText: huntPct(targetEntry.probability),
+        certainty: targetEntry.probability >= 0.999,
+        stages: huntStages(targetEntry.stages),
+      };
     }
+
+    let nextShiny = null;
+    const nextEntry = info.nextShiny;
+    if (nextEntry && nextEntry.n != null) {
+      const runNode = nextEntry.inRun ? nextEntry.runNode : null;
+      let probabilityText = null;
+      if (target) {
+        probabilityText = runNode
+          ? huntPct(huntChainProbability(runNode, target.id))
+          : "";
+      }
+      nextShiny = {
+        n: nextEntry.n,
+        distanceText: `还差 ${nextEntry.distance} 场`,
+        etaText: huntEta(nextEntry.distance, pace),
+        place: runNode ? (runNode.place || "") : "",
+        baseName: runNode && runNode.base ? huntName(runNode.base.id) : "",
+        baseId: runNode && runNode.base ? runNode.base.id : null,
+        level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
+        probabilityText,
+        inRun: !!nextEntry.inRun,
+      };
+    }
+
+    const upcoming = (info.run && Array.isArray(info.run.nodes) ? info.run.nodes : []).map((node) => {
+      const hasBase = !!(node && node.base);
+      const probability = target && hasBase ? huntChainProbability(node, target.id) : null;
+      return {
+        n: node.n,
+        place: node.place || "",
+        baseName: hasBase ? huntName(node.base.id) : "—",
+        baseId: hasBase ? node.base.id : null,
+        level: hasBase && node.base.level != null ? node.base.level : null,
+        shiny: !!node.shiny,
+        targetProbability: probability != null && probability > 0 ? huntPct(probability) : "—",
+        stages: hasBase ? huntStages(node.stages) : [],
+      };
+    });
+
+    const conditions = info.conditions || {};
+    const conditionsText = [
+      HUNT_PHASE_NAMES[conditions.phase],
+      HUNT_WEATHER_NAMES[conditions.weather],
+      HUNT_SEASON_NAMES[conditions.season],
+    ].filter(Boolean).join(" · ");
 
     const notes = ["只做预测，不会点击游戏。"];
     if (rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
-    if (node.available && !node.inChapter) notes.push("下一只闪不在本章，距离按当前加成估算。");
+    if (info.node && info.node.available && !info.node.inChapter) {
+      notes.push("下一只闪不在本章，距离按当前加成估算。");
+    }
 
     return {
       ok: true,
       battleShiny: false,
       chapterLabel,
-      distanceText: `还差 ${info.distance} 场普通野外`,
-      nodeText,
+      target,
+      targetShiny,
+      nextShiny,
+      upcoming,
+      distanceText: "",
+      nodeText: "",
       rateText,
       rateNote,
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
+      paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
+      conditionsText,
       note: notes.join(" "),
+      caveatText: HUNT_CAVEAT,
     };
   }
 
@@ -929,11 +1140,11 @@
     if (key === lastHuntKey) return;
     lastHuntKey = key;
     const viewEl = shadow.querySelector(".hunt-view");
-    if (viewEl) {
-      const top = viewEl.scrollTop;
-      viewEl.innerHTML = components.huntPanel(model);
-      viewEl.scrollTop = top;
-    }
+    const results = shadow.querySelector(".hunt-results");
+    if (!viewEl || !results) return;
+    const top = viewEl.scrollTop;
+    results.innerHTML = components.huntPanel(model);
+    viewEl.scrollTop = top;
   }
 
   function setRoamTarget(id) {
@@ -1739,6 +1950,7 @@
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
+    if (screen === "hunt") renderHuntTarget();
     if (screen === "menu") refreshBgState();
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
@@ -1798,7 +2010,15 @@
           <div class="dex-results"></div>
         </div>
         <div class="roam-view" hidden></div>
-        <div class="hunt-view" hidden></div>
+        <div class="hunt-view" hidden>
+          <div class="hunt-target-bar">
+            <label for="hunt-target-query">目标</label>
+            <input id="hunt-target-query" class="hunt-target-query" type="search" placeholder="搜索宝可梦 / 编号" autocomplete="off">
+            <button class="hunt-target-clear" type="button" data-act="hunt-clear" hidden>清除</button>
+            <div class="hunt-target-results" hidden></div>
+          </div>
+          <div class="hunt-results"></div>
+        </div>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
@@ -1810,6 +2030,11 @@
     shadow.addEventListener("input", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      const huntQuery = target.closest(".hunt-target-query");
+      if (huntQuery) {
+        renderHuntTargetResults();
+        return;
+      }
       const protect = target.closest("[data-roam-protect]");
       if (protect) {
         roamConfig.protection = parseProtection(protect.value, roamConfig.protection);
@@ -1875,6 +2100,7 @@
           case "show-hunt": showScreen("hunt"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
+          case "hunt-clear": setHuntTarget(null); break;
           case "toggle-bg": toggleBg(); break;
           case "refresh":
             unpinAndHide();
@@ -1913,6 +2139,11 @@
       const roamRow = target.closest("[data-roam-target]");
       if (roamRow) {
         setRoamTarget(Number(roamRow.dataset.roamTarget));
+        return;
+      }
+      const huntOption = target.closest("[data-hunt-target]");
+      if (huntOption) {
+        setHuntTarget(Number(huntOption.dataset.huntTarget));
         return;
       }
       const anchor = resolveAnchor(target);
@@ -2031,4 +2262,5 @@
     if (screen && document.visibilityState === "visible") render();
   });
   setInterval(tick, POLL_MS);
+  setInterval(paceTick, HUNT_PACE_MS);
 })();
