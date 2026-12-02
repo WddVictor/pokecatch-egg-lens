@@ -1071,7 +1071,7 @@
       if (target) {
         probabilityText = runNode
           ? huntPct(huntChainProbability(runNode, target.id))
-          : "";
+          : null;
       }
       nextShiny = {
         n: nextEntry.n,
