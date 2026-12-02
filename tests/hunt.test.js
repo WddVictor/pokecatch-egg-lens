@@ -364,6 +364,15 @@ test("pickBase：已知 seed/N 的加权抽取与等级", () => {
   assert.deepEqual(hunt.pickBase(route101, "test-seed", 73376), { id: 263, level: 3, min: 2, max: 3 });
 });
 
+test("pickBase：兜底与 He 一致，选中原池首项", () => {
+  const hunt = makeHunt({ qs: (key) => (key.endsWith("|0") ? 1.0000001 : 0) });
+  const pool = [
+    { id: 1, w: 50, min: 2, max: 5 },
+    { id: 4, w: 50, min: 2, max: 5 },
+  ];
+  assert.deepEqual(hunt.pickBase(pool, "test-seed", 0), { id: 1, level: 2, min: 2, max: 5 });
+});
+
 test("pickBase：空池、零权重与单个候选", () => {
   const hunt = makeHunt();
   assert.equal(hunt.pickBase([], "test-seed", 0), null);

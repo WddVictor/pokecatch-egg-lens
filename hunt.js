@@ -216,19 +216,27 @@
 
       let r = rollSpecies(seed, n, SPECIES_SALT) * total;
       let chosen = null;
-      let last = null;
       for (const entry of entries) {
         const weight = +entry.w;
         if (weight <= 0) continue;
-        last = entry;
         r -= weight;
         if (r <= 0) {
           chosen = entry;
           break;
         }
       }
-      // Floating-point guard: a near-total roll can leave a tiny positive remainder.
-      if (!chosen) chosen = last;
+      // Mirror He: if rounding leaves no entry selected, fall back to pool[0]
+      // (even when its weight is 0) and take its level range verbatim.
+      if (!chosen) {
+        const first = entries[0];
+        const firstMin = first.min ?? null;
+        return {
+          id: first.id,
+          level: firstMin,
+          min: firstMin,
+          max: first.max ?? null,
+        };
+      }
 
       const min = chosen.min;
       const max = chosen.max;
