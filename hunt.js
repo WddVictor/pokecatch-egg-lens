@@ -5,11 +5,38 @@
   const SHINY_RATE = 1 / 2048;
   const SCAN_LIMIT = 50000;
   const SHINY_BUFFS = { "starf-berry": 2 };
+  const HOUR = 3600000;
+  const SEASONS = ["spring", "summer", "autumn", "winter"];
+
+  function phaseOf(now) {
+    const hour = new Date(now).getHours();
+    if (hour < 8 || hour >= 20) return "night";
+    return hour < 10 ? "morning" : "day";
+  }
+
+  function seasonOf(now) {
+    const day = new Date(now);
+    const dateNumber = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / 86400000;
+    return SEASONS[Math.floor(dateNumber / 3) % SEASONS.length];
+  }
+
+  function chapterWeather(chapter, now) {
+    const fixed = chapter && chapter.weather;
+    if (Array.isArray(fixed)) {
+      return fixed.length ? fixed[Math.floor(now / HOUR) % fixed.length] : undefined;
+    }
+    return fixed || undefined;
+  }
 
   function create(deps) {
     const qs = deps && deps.qs;
     const regions = (deps && deps.regions) || {};
     const chapters = (deps && deps.chapters) || [];
+    const habitats = (deps && deps.habitats) || {};
+    const habitatIndex = habitats.habitats || {};
+    const habitatVariants = habitats.habitatVariants || {};
+    const habitatsByKey = habitats.habitatsByKey || {};
+    const encounters = habitats.encounters || {};
     if (typeof qs !== "function") throw new Error("hunt: qs is required");
 
     function seedOf(save) {
@@ -39,6 +66,123 @@
         if (!save?.dex?.[id]) return false;
       }
       return true;
+    }
+
+    function hasOwn(object, key) {
+      return Object.prototype.hasOwnProperty.call(object, key);
+    }
+
+    function activeConditions(chapter, now) {
+      const phase = phaseOf(now);
+      const active = new Set([phase]);
+      if (phase === "morning") active.add("day");
+      const weather = chapterWeather(chapter, now);
+      if (weather) active.add(weather);
+      active.add(seasonOf(now));
+      return active;
+    }
+
+    function levelRangeOf(node) {
+      return Array.isArray(node.lv) && node.lv.length >= 2 ? [+node.lv[0], +node.lv[1]] : null;
+    }
+
+    function habitatAt(node, areasKey) {
+      if (node.habitat) {
+        if (typeof node.habitat === "object") return node.habitat;
+        if (hasOwn(habitatsByKey, node.habitat)) return habitatsByKey[node.habitat];
+        if (hasOwn(habitatIndex, node.habitat)) return habitatIndex[node.habitat];
+        return null;
+      }
+      if (!areasKey) return null;
+      if (node.name) {
+        const key = `${node.name}|${areasKey}`;
+        if (hasOwn(habitatsByKey, key)) return habitatsByKey[key];
+      }
+      const variants = habitatVariants[areasKey];
+      if (Array.isArray(variants) && variants.length) {
+        const named = node.name ? variants.find((variant) => variant.name === node.name) : null;
+        return (named || variants[0]).value;
+      }
+      if (hasOwn(habitatIndex, areasKey)) return habitatIndex[areasKey];
+      return null;
+    }
+
+    function habitatPool(habitat, node, chapter, now) {
+      const active = activeConditions(chapter, now);
+      const merged = { ...(habitat.base || {}) };
+      // Client order matters: active conditions overwrite base, 0 removes an entry.
+      for (const [condition, weights] of Object.entries(habitat)) {
+        if (condition === "base" || !active.has(condition)) continue;
+        for (const [id, weight] of Object.entries(weights)) {
+          if (+weight <= 0) delete merged[id];
+          else merged[id] = +weight;
+        }
+      }
+
+      const range = chapter && hasOwn(regions, chapter.region) ? regions[chapter.region] : null;
+      const allow = Array.isArray(habitat.allow) ? habitat.allow.map(Number) : [];
+      const level = levelRangeOf(node);
+      const pool = [];
+      for (const [id, weight] of Object.entries(merged)) {
+        const numericId = +id;
+        if (range && (numericId < range[0] || numericId > range[1]) && !allow.includes(numericId)) continue;
+        pool.push({ id: numericId, w: weight, min: level ? level[0] : null, max: level ? level[1] : null });
+      }
+      const result = { pool, source: "habitat" };
+      if (!level) result.levelUnknown = true;
+      return result;
+    }
+
+    function encounterPool(areas, level) {
+      const seen = new Set();
+      const pool = [];
+      for (const area of areas) {
+        const entries = encounters[area];
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          if (!Array.isArray(entry)) continue;
+          const id = +entry[0];
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          pool.push({
+            id,
+            w: 1,
+            min: level ? level[0] : +entry[1],
+            max: level ? level[1] : +entry[2],
+          });
+        }
+      }
+      return pool;
+    }
+
+    function activePool(node, chapterIndex, now = Date.now()) {
+      if (!node) return { pool: [], source: "missing" };
+      const chapter = chapters[chapterIndex] || null;
+
+      if (Array.isArray(node.pool)) {
+        const active = activeConditions(chapter, now);
+        const pool = node.pool
+          .filter((entry) => !entry.when || !entry.when.length || entry.when.some((c) => active.has(c)))
+          .map((entry) => ({ id: +entry.id, w: +entry.w, min: +entry.min, max: +entry.max }));
+        return { pool, source: "node" };
+      }
+
+      const level = levelRangeOf(node);
+      if (Array.isArray(node.species) && node.species.length && level) {
+        return {
+          pool: node.species.map((id) => ({ id: +id, w: 1, min: level[0], max: level[1] })),
+          source: "node",
+        };
+      }
+
+      const areas = Array.isArray(node.areas) ? node.areas : [];
+      const areasKey = areas.length ? areas.join("+") : null;
+      const habitat = habitatAt(node, areasKey);
+      if (habitat) return habitatPool(habitat, node, chapter, now);
+
+      const pool = encounterPool(areas, level);
+      if (pool.length) return { pool, source: "encounters", approximate: true };
+      return { pool: [], source: "missing" };
     }
 
     function rateFor(save, regionKey, now = Date.now()) {
@@ -205,7 +349,19 @@
       };
     }
 
-    return { readWildN, rateFor, roll, nextShiny, mapNode, analyze };
+    return {
+      readWildN,
+      rateFor,
+      roll,
+      nextShiny,
+      mapNode,
+      analyze,
+      activePool,
+      phaseOf,
+      seasonOf,
+      chapterWeather,
+      HOUR,
+    };
   }
 
   return { create, SHINY_RATE, SCAN_LIMIT, SHINY_BUFFS };

@@ -5,6 +5,7 @@ const { chapters } = require("../dex-source-data.js");
 const huntModule = require("../hunt.js");
 
 const NOW = Date.UTC(2026, 11, 2, 12, 0);
+const NOON = Date.UTC(2026, 11, 2, 4, 0); // 上海 12:00
 const SEED = { since: "2026-12-02", id: "00001" }; // qs("2026-12-02:00001|wild|36|0") < 1/2048
 
 function makeHunt(overrides = {}) {
@@ -12,6 +13,10 @@ function makeHunt(overrides = {}) {
     qs: overrides.qs || engine.qs,
     regions: engine.REGIONS,
     chapters: overrides.chapters || chapters,
+    habitats: overrides.habitats,
+    pokemon: overrides.pokemon,
+    evolutions: overrides.evolutions,
+    ...overrides,
   });
 }
 
@@ -274,4 +279,70 @@ test("analyze：当前闪优先于扫描上限", () => {
   }), NOW);
   assert.equal(result.ok, true);
   assert.equal(result.battleShiny, true);
+});
+
+test("activePool：节点 pool 按 when 过滤，morning 同时算 day", () => {
+  const hunt = makeHunt();
+  const node = { type: "wild", pool: [
+    { id: 1, min: 2, max: 5, w: 70 },
+    { id: 4, min: 2, max: 5, w: 30, when: ["night"] },
+    { id: 7, min: 2, max: 5, w: 20, when: ["day"] },
+  ] };
+  assert.deepEqual(hunt.activePool(node, 0, NOON).pool.map((p) => p.id), [1, 7]);
+  const morning = Date.UTC(2026, 11, 2, 1, 0); // 上海 09:00
+  assert.deepEqual(hunt.activePool(node, 0, morning).pool.map((p) => p.id), [1, 7]);
+  const night = Date.UTC(2026, 11, 2, 13, 0); // 上海 21:00
+  assert.deepEqual(hunt.activePool(node, 0, night).pool.map((p) => p.id), [1, 4]);
+});
+
+test("activePool：habitat 的 night 覆盖、0 权重移除与天气追加", () => {
+  const habitats = {
+    habitats: {
+      "test-area": {
+        base: { 1: 70, 4: 30 },
+        night: { 1: 0, 4: 80, 7: 20 },
+        rain: { 7: 50 },
+      },
+    },
+    encounters: {},
+  };
+  const chapters = [{ name: "测试", region: "kanto", weather: "rain" }];
+  const hunt = makeHunt({ habitats, chapters });
+  const node = { type: "wild", areas: ["test-area"], lv: [2, 5] };
+
+  const day = hunt.activePool(node, 0, NOON);
+  assert.equal(day.source, "habitat");
+  assert.deepEqual(day.pool, [
+    { id: 1, w: 70, min: 2, max: 5 },
+    { id: 4, w: 30, min: 2, max: 5 },
+    { id: 7, w: 50, min: 2, max: 5 },
+  ]);
+
+  const night = hunt.activePool(node, 0, Date.UTC(2026, 11, 2, 13, 0));
+  assert.deepEqual(night.pool.map((p) => [p.id, p.w]), [[4, 80], [7, 50]]);
+});
+
+test("activePool：冲突键按全键/名字消歧，node.species 优先于 habitat", () => {
+  const habitats = {
+    habitats: { "test-area": { base: { 1: 70 } } },
+    habitatVariants: { "test-area": [
+      { name: "Land", key: "Land|test-area", value: { base: { 1: 70 } } },
+      { name: "Sea", key: "Sea|test-area", value: { base: { 4: 80 } } },
+    ] },
+    habitatsByKey: { "Sea|test-area": { base: { 4: 80 } } },
+    encounters: {},
+  };
+  const hunt = makeHunt({ habitats });
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Sea", areas: ["test-area"], lv: [2, 5] }, 0, NOON).pool,
+    [{ id: 4, w: 80, min: 2, max: 5 }],
+  );
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", name: "Other", areas: ["test-area"], lv: [2, 5] }, 0, NOON).pool,
+    [{ id: 1, w: 70, min: 2, max: 5 }],
+  );
+  assert.deepEqual(
+    hunt.activePool({ type: "wild", species: [7], lv: [2, 5] }, 0, NOON).pool,
+    [{ id: 7, w: 1, min: 2, max: 5 }],
+  );
 });
