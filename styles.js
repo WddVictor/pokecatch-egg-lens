@@ -284,6 +284,14 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .roam-limit em{font-style:normal;color:var(--dim);font-size:9.5px}
 .roam-check{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:10.5px}
 .roam-check input{width:13px;height:13px;accent-color:var(--gold)}
+.roam-protect{margin-top:10px}
+.roam-protect-row{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:10.5px}
+.roam-protect-input{flex:1;min-width:0;accent-color:var(--gold)}
+.roam-protect-row b{min-width:22px;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+.roam-protect-hint{margin:4px 0 0;color:var(--dim);font-size:10px}
+.roam-protect-hint.warn{color:#ecd6a2}
+.roam-rate{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;color:var(--muted);font-size:10px}
+.roam-rate span{white-space:nowrap}
 .roam-status[data-kind="resting"]{border-color:rgba(140,170,255,.3);background:rgba(90,120,220,.07);color:#c6d2f0}
 .roam-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:11px;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--line)}

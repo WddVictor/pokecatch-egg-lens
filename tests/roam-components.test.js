@@ -71,11 +71,11 @@ test("roamPanel：roster 带目标、状态、倒计时与 aria-current", () => 
   assert.match(html, /art\/still\/243\.png/);
 });
 
-test("roamPanel：运行中禁用选择与开始，启用停止", () => {
+test("roamPanel：运行中目标锁定、上限与滑条可调，启用停止", () => {
   const html = comp.roamPanel(model({ running: true }));
   assert.match(html, /<select class="roam-target" disabled>/);
-  assert.match(html, /data-roam-limit="minutes"[^>]*disabled/);
-  assert.match(html, /data-roam-limit="attempts"[^>]*disabled/);
+  assert.doesNotMatch(html, /data-roam-limit="minutes"[^>]*disabled/);
+  assert.doesNotMatch(html, /data-roam-limit="attempts"[^>]*disabled/);
   assert.match(html, /data-act="roam-start" disabled/);
   assert.match(html, /data-act="roam-stop">停止/);
 });
@@ -114,8 +114,29 @@ test("roamPanel：收工时间与开关，运行中禁用", () => {
     running: true,
     limits: { minutes: 0, attempts: 50, stopAt: "23:30", stopEnabled: true },
   }));
-  assert.match(running, /data-roam-stop="time"[^>]*disabled/);
-  assert.match(running, /data-roam-stop="enabled"[^>]*disabled/);
+  assert.doesNotMatch(running, /data-roam-stop="time"[^>]*disabled/);
+  assert.doesNotMatch(running, /data-roam-stop="enabled"[^>]*disabled/);
+});
+
+test("roamPanel：拟人保护滑条、预估与风险提示", () => {
+  const html = comp.roamPanel(model({
+    protection: 40,
+    pacingInfo: {
+      cycleText: "游戏循环 ≈ 90 秒 · 估算上限 ≈ 40 次/时",
+      estimateText: "预计 约 29 次遭遇/时 · 约 0.9 小时/只（捕获率 4.0%）",
+      actualText: "实际 12 次/时",
+      hint: "⚠ 保护偏低：预计约 29 次遭遇/时，长休息很少，节奏可能偏机械",
+      warn: true,
+    },
+  }));
+  assert.match(html, /data-roam-protect="level"[^>]*type="range"[^>]*min="0"[^>]*max="100"[^>]*value="40"/);
+  assert.match(html, /data-roam-protect-value>40</);
+  assert.match(html, /class="roam-protect-hint warn"/);
+  assert.match(html, /29 次遭遇\/时/);
+  assert.match(html, /实际 12 次\/时/);
+
+  const running = comp.roamPanel(model({ running: true, protection: 75 }));
+  assert.doesNotMatch(running, /data-roam-protect="level"[^>]*disabled/);
 });
 
 test("roamPanel：转义名称与日志，不输出内联事件/样式", () => {
