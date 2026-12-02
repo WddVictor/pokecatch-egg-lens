@@ -496,7 +496,7 @@
           && row.stages.some((stage) => stage && target.name && stage.name === target.name)) return true;
         if (row.targetProbability == null || row.targetProbability === "") return false;
         const probability = parseFloat(String(row.targetProbability));
-        return !Number.isFinite(probability) || probability > 0;
+        return Number.isFinite(probability) && probability > 0;
       };
 
       const upcomingRows = upcoming.map((row) => `<li class="hunt-row"`

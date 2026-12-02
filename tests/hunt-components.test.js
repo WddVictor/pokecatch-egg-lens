@@ -95,6 +95,17 @@ test("huntPanel：目标闪主卡显示概率与 ETA", () => {
   assert.match(html, /data-target="true"/);
 });
 
+test("huntPanel：非数值目标概率不标记目标行", () => {
+  const html = comp.huntPanel(model({
+    target: { id: 25, name: "皮卡丘", number: "025" },
+    targetShiny: null,
+    nextShiny: null,
+    upcoming: [{ n: 73376, place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, shiny: true, targetProbability: "—", stages: [{ name: "直冲熊", p: 0.26 }] }],
+  }));
+  assert.match(html, /data-shiny="true"/);
+  assert.doesNotMatch(html, /data-target="true"/);
+});
+
 test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来", () => {
   const html = comp.huntPanel(model({
     target: { id: 25, name: "皮卡丘", number: "025" },
