@@ -225,6 +225,12 @@
 .roam-btn.primary:hover:not(:disabled){filter:brightness(1.06)}
 .roam-btn:disabled{opacity:.45;cursor:default}
 .roam-muted{color:var(--dim);font-size:11px}
+.roam-limits{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:9px}
+.roam-limit{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:10.5px;white-space:nowrap}
+.roam-limit input{width:60px;padding:4px 6px;color:var(--text);background:#1a1e27;border:1px solid var(--line);
+  border-radius:6px;color-scheme:dark;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
+.roam-limit input:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.roam-limit em{font-style:normal;color:var(--dim);font-size:9.5px}
 .roam-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:11px;
   border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--line)}
 .roam-stats>div{padding:7px 8px;background:#191c23;min-width:0}

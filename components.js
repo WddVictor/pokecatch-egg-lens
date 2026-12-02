@@ -265,6 +265,8 @@
       const live = model.status.live
         ? `<span class="roam-live" data-roam-live>${esc(model.status.live)}</span>`
         : "";
+      const minutes = model.limits && model.limits.minutes != null ? model.limits.minutes : 0;
+      const attempts = model.limits && model.limits.attempts != null ? model.limits.attempts : 50;
       return `<div class="roam">`
         + `<div class="roam-status" data-kind="${esc(model.status.kind || "idle")}">`
         + `<b>${esc(model.status.text || "")}</b>${live}</div>`
@@ -281,6 +283,14 @@
         + `<button class="roam-btn" type="button" data-act="roam-stop"`
         + `${model.running ? "" : " disabled"}>停止</button>`
         + `</div></div>`
+        + `<div class="roam-limits">`
+        + `<label class="roam-limit"><span>时间上限</span>`
+        + `<input class="roam-limit-input" data-roam-limit="minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(minutes)}"${model.running ? " disabled" : ""}>`
+        + `<em>分钟 · 0 = 不限</em></label>`
+        + `<label class="roam-limit"><span>重开上限</span>`
+        + `<input class="roam-limit-input" data-roam-limit="attempts" type="number" min="0" step="1" inputmode="numeric" value="${esc(attempts)}"${model.running ? " disabled" : ""}>`
+        + `<em>次 · 0 = 不限</em></label>`
+        + `</div>`
         + `<div class="roam-stats">`
         + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`
         + `<div><small>累计尝试</small><b>${esc(model.tries && model.tries.total != null ? model.tries.total : "—")}</b></div>`

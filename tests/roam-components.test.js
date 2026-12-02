@@ -30,6 +30,7 @@ function model(overrides = {}) {
     message: "",
     canStart: true,
     attempts: 2,
+    limits: { minutes: 0, attempts: 50 },
     tries: { total: 5 },
     rateText: "6.0%",
     rateNote: "金色蔓莓果",
@@ -54,6 +55,10 @@ test("roamPanel：目标选择、状态、统计与开始/停止", () => {
   assert.match(html, /<b>5<\/b>/);
   assert.match(html, /6\.0%/);
   assert.match(html, /金色蔓莓果/);
+  assert.match(html, /data-roam-limit="minutes"[^>]*value="0"/);
+  assert.match(html, /data-roam-limit="attempts"[^>]*value="50"/);
+  assert.match(html, /分钟 · 0 = 不限/);
+  assert.match(html, /次 · 0 = 不限/);
 });
 
 test("roamPanel：roster 带目标、状态、倒计时与 aria-current", () => {
@@ -69,6 +74,8 @@ test("roamPanel：roster 带目标、状态、倒计时与 aria-current", () => 
 test("roamPanel：运行中禁用选择与开始，启用停止", () => {
   const html = comp.roamPanel(model({ running: true }));
   assert.match(html, /<select class="roam-target" disabled>/);
+  assert.match(html, /data-roam-limit="minutes"[^>]*disabled/);
+  assert.match(html, /data-roam-limit="attempts"[^>]*disabled/);
   assert.match(html, /data-act="roam-start" disabled/);
   assert.match(html, /data-act="roam-stop">停止/);
 });

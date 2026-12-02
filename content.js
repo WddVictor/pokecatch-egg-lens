@@ -20,8 +20,23 @@
   const ROAM_POLL_MS = 5000;
   const ROAM_CONFIRM_POLLS = 1;
   const ROAM_RESTART_DELAY = 2500;
-  const ROAM_MAX_ATTEMPTS = 50;
-  const ROAM_MAX_MS = 30 * 60 * 1000;
+  const ROAM_CONFIG_KEY = "pokecatch-egg-lens-roam-config";
+  const ROAM_DEFAULT_ATTEMPTS = 50;
+  const parseLimit = (value, fallback = 0) => {
+    if (String(value ?? "").trim() === "") return 0;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? Math.min(99999, Math.floor(number)) : fallback;
+  };
+  const roamConfig = { minutes: 0, attempts: ROAM_DEFAULT_ATTEMPTS };
+  try {
+    const stored = JSON.parse(localStorage.getItem(ROAM_CONFIG_KEY) || "null");
+    if (stored && typeof stored === "object") {
+      roamConfig.minutes = parseLimit(stored.minutes, 0);
+      roamConfig.attempts = parseLimit(stored.attempts, ROAM_DEFAULT_ATTEMPTS);
+    }
+  } catch (error) {
+    // 使用默认上限。
+  }
 
   let host = null;
   let shadow = null;
@@ -547,7 +562,8 @@
       rateText: `${(rate.rate * 100).toFixed(1)}%`,
       rateNote: rate.berry || "无",
       log,
-      note: "只点游戏自己的地图与“重新开始”按钮，不修改存档。挂机时保持游戏标签页可见；目标换章会自动前往，失败后约 2.5 秒重开本章。",
+      limits: { minutes: roamConfig.minutes, attempts: roamConfig.attempts },
+      note: "只点游戏自己的地图与“重新开始”按钮，不修改存档。时间/重开上限可在面板里改，0 = 不限；挂机时保持游戏标签页可见；目标换章会自动前往，失败后约 2.5 秒重开本章。",
     };
   }
 
@@ -584,6 +600,13 @@
 
   function renderRoam(save) {
     const model = roamModel(save);
+    const editing = shadow && shadow.activeElement
+      && shadow.activeElement.matches?.(".roam-target, [data-roam-limit]");
+    if (editing) {
+      updateRoamLive();
+      updateRoamBadges();
+      return;
+    }
     const logKey = model.log.map((entry) => `${entry.time}:${entry.text}`).join("|");
     const key = JSON.stringify([
       model.running,
@@ -596,6 +619,8 @@
       model.tries.total,
       model.rateText,
       model.rateNote,
+      model.limits.minutes,
+      model.limits.attempts,
       model.rows.map((row) => [
         row.id, row.status, row.statusText, row.chapterLabel, row.selected, row.weatherName,
       ]),
@@ -636,6 +661,40 @@
     renderRoam(save);
   }
 
+  function saveRoamConfig() {
+    try {
+      localStorage.setItem(ROAM_CONFIG_KEY, JSON.stringify({
+        minutes: roamConfig.minutes,
+        attempts: roamConfig.attempts,
+      }));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+  }
+
+  function roamLimits() {
+    return {
+      maxAttempts: roamConfig.attempts > 0 ? roamConfig.attempts : Infinity,
+      maxMs: roamConfig.minutes > 0 ? roamConfig.minutes * 60000 : Infinity,
+      confirmPolls: ROAM_CONFIRM_POLLS,
+    };
+  }
+
+  function syncRoamLimitsFromPanel() {
+    if (!shadow) return;
+    const minutes = shadow.querySelector('[data-roam-limit="minutes"]');
+    const attempts = shadow.querySelector('[data-roam-limit="attempts"]');
+    if (minutes) {
+      roamConfig.minutes = parseLimit(minutes.value, roamConfig.minutes);
+      minutes.value = String(roamConfig.minutes);
+    }
+    if (attempts) {
+      roamConfig.attempts = parseLimit(attempts.value, roamConfig.attempts);
+      attempts.value = String(roamConfig.attempts);
+    }
+    saveRoamConfig();
+  }
+
   function showRoamToast(text) {
     if (!shadow) return;
     const el = shadow.querySelector("#roam-toast");
@@ -650,6 +709,7 @@
 
   function startRoam() {
     if (roamBot.running) return;
+    syncRoamLimitsFromPanel();
     const save = readSave();
     if (!save) return;
     const gate = roam.canStart(save, roamTargetId, Date.now());
@@ -675,7 +735,9 @@
     roamBot.phase = st.kind === "battle" ? "battle" : "waiting";
     roamBot.message = "";
     roamBot.log = [];
-    roamLog(`开始挂机：${st.row.name} · ${st.row.chapterLabel}`);
+    const limitText = `${roamConfig.minutes > 0 ? `${roamConfig.minutes} 分钟` : "不限时间"}`
+      + ` / ${roamConfig.attempts > 0 ? `${roamConfig.attempts} 次` : "不限重开"}`;
+    roamLog(`开始挂机：${st.row.name} · ${st.row.chapterLabel}（${limitText}）`);
     if (!roamBot.timer) roamBot.timer = setInterval(roamTick, ROAM_POLL_MS);
     roamBot.lastRenderKey = "";
     renderRoam(save);
@@ -731,11 +793,7 @@
       return;
     }
     const beforeBattle = roamBot.sawBattle;
-    const result = roam.next(save, roamTargetId, roamBot, Date.now(), {
-      maxAttempts: ROAM_MAX_ATTEMPTS,
-      maxMs: ROAM_MAX_MS,
-      confirmPolls: ROAM_CONFIRM_POLLS,
-    });
+    const result = roam.next(save, roamTargetId, roamBot, Date.now(), roamLimits());
     roamBot.sawBattle = result.prev.sawBattle;
     roamBot.gonePolls = result.prev.gonePolls;
     roamBot.attempts = result.prev.attempts;
@@ -1077,10 +1135,33 @@
     shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
+    shadow.addEventListener("input", (event) => {
+      const input = event.target instanceof Element ? event.target.closest("[data-roam-limit]") : null;
+      if (!input || roamBot.running) return;
+      const key = input.dataset.roamLimit;
+      const value = parseLimit(
+        input.value,
+        key === "minutes" ? roamConfig.minutes : roamConfig.attempts,
+      );
+      if (key === "minutes") roamConfig.minutes = value;
+      else if (key === "attempts") roamConfig.attempts = value;
+      else return;
+      saveRoamConfig();
+    });
     shadow.addEventListener("change", (event) => {
-      const select = event.target instanceof Element ? event.target.closest(".roam-target") : null;
-      if (!select || roamBot.running) return;
-      setRoamTarget(Number(select.value));
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      const select = target.closest(".roam-target");
+      if (select) {
+        if (!roamBot.running) setRoamTarget(Number(select.value));
+        return;
+      }
+      const limit = target.closest("[data-roam-limit]");
+      if (limit && !roamBot.running) {
+        syncRoamLimitsFromPanel();
+        roamBot.lastRenderKey = "";
+        renderRoam(readSave());
+      }
     });
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;

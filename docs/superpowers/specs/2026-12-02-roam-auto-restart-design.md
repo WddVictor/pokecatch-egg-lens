@@ -59,7 +59,7 @@
   - `canStart(save, id)`：当前章节、目标战、或仍在窗口内的换章状态都允许开始。
   - `next(save, id, prev, now, limits)`：纯状态机，返回 `wait` / `battle` / `navigate` / `restart` / `caught` / `stop`，并维护 `sawBattle`、`gonePolls`、`attempts`。
 - `content.js`（控制器）：
-  - 5 秒轮询存档；页面隐藏时暂停；最多 50 次重开或 30 分钟。
+  - 5 秒轮询存档；页面隐藏时暂停。时间上限/重开上限在面板配置并保存到 localStorage，0 = 不限（默认时间 0、重开 50）。
   - 战斗结束确认 1 次即可重开；重开/前往前再读一次存档，避免把刚抓到的重新开掉。
   - 重开路径：`#chapter-btn` → `#screen-map.active` → `.mp-row[data-ch="${chapter}"]` → `.mp-restart[data-restart="${chapter}"]`。
   - 前往路径：`#chapter-btn` → 如无目标行则 `.rg.open[data-rg="${region}"]` → `.mp-row[data-ch="${chapter}"]` → `.mp-go[data-go="${chapter}"]`。
@@ -88,7 +88,7 @@
 
 ## 8. 验证
 
-- 单元测试：`roam.js` 的解锁、换章/跨地区前往、到期、捕获、`canStart`、战斗确认、尝试上限、时间上限、捕获率、尝试次数。
+- 单元测试：`roam.js` 的解锁、换章/跨地区前往、到期、捕获、`canStart`、战斗确认、尝试上限、捕获率、尝试次数。
 - 组件测试：目标选择、状态、统计、列表、日志、转义与无内联事件/样式。
 - 开发预览：用本地临时 harness 验证过从合众第 83 章前往城都第 20 章、同地区换到第 14 章、失败重开与捕获提示（harness 不入库）。
 - 真实游戏：先用本地临时脚本（不入库）验证存档战斗字段与游戏按钮选择器，再使用正式面板。
