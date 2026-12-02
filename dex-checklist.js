@@ -203,13 +203,17 @@
         if (aWaiting !== bWaiting) return aWaiting - bWaiting;
       }
 
-      const aOrder = SOURCE_ORDER[a.kind] ?? 9;
-      const bOrder = SOURCE_ORDER[b.kind] ?? 9;
-      if (aOrder !== bOrder) return aOrder - bOrder;
-
       const aChapter = Number.isInteger(a.chapter) ? a.chapter : 9999;
       const bChapter = Number.isInteger(b.chapter) ? b.chapter : 9999;
-      if (aChapter !== bChapter) return aChapter - bChapter;
+      const aOrder = SOURCE_ORDER[a.kind] ?? 9;
+      const bOrder = SOURCE_ORDER[b.kind] ?? 9;
+      if (aReady === 0) {
+        if (aOrder !== bOrder) return aOrder - bOrder;
+        if (aChapter !== bChapter) return aChapter - bChapter;
+      } else {
+        if (aChapter !== bChapter) return aChapter - bChapter;
+        if (aOrder !== bOrder) return aOrder - bOrder;
+      }
 
       return String(a.place || "").localeCompare(String(b.place || ""));
     }
@@ -346,7 +350,7 @@
     function jumpRefusal(state = {}) {
       if (state.jumping) return "jumping";
       if (state.roamRunning || state.roamRestarting) return "roam";
-      if (!Number.isInteger(state.chapter)) return "chapter";
+      if (!Number.isInteger(state.chapter) || state.chapter < 0) return "chapter";
       return null;
     }
 

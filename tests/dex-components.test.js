@@ -13,7 +13,7 @@ const giftWay = {
   kind: "gift", typeLabel: "剧情赠送", status: "ready", statusLabel: "可领取",
   place: "大木博士的研究所", regionKey: "kanto", regionName: "关都", chapter: 0, chapterName: "灰色徽章",
   chips: [{ kind: "gift", label: "3 选 1", state: "met" }], detail: "一次性奖励",
-  alternative: null, jump: { regionKey: "kanto", chapter: 0 }, jumpBlocked: null,
+  alternative: "共用 1 颗雷之石", jump: { regionKey: "kanto", chapter: 0 }, jumpBlocked: null,
 };
 const blockedWay = {
   kind: "wild", typeLabel: "野外捕捉", status: "blocked", statusLabel: "等条件",
@@ -65,6 +65,8 @@ test("dexChecklist：摘要、分组、卡片、跳转与 used 子组", () => {
   assert.match(html, /data-dex-group="blocked"/);
   assert.match(html, /data-dex-group="unknown"/);
   assert.match(html, /class="dex-art" src="https:\/\/pokecatch-online\.app\/assets\/pokemon\/art\/still\/1\.png"/);
+  assert.match(html, /class="dex-art" src="[^"]+" alt="妙蛙种子"/);
+  assert.match(html, /class="dex-alternative">备选/);
   assert.match(html, /data-dex-jump data-region="kanto" data-ch="0"/);
   assert.match(html, /class="dex-jump" disabled title="通关联盟后地图显示"/);
   assert.match(html, /<h4 class="dex-subtitle">机会已用<\/h4>/);

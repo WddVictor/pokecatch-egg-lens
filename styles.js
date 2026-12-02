@@ -62,7 +62,7 @@
 .dex-region{color:#f4e1b5;font-size:13px;font-weight:600}
 .dex-progress-num{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .dex-progress-num b{color:#f4e1b5;font-size:16px}
-progress.dex-progress{display:block;width:100%;height:5px;margin:8px 0 6px;appearance:none;
+progress.dex-progress{display:block;width:100%;height:4px;margin:8px 0 6px;appearance:none;
   -webkit-appearance:none;border:0;border-radius:999px;background:var(--line);overflow:hidden}
 progress.dex-progress::-webkit-progress-bar{background:var(--line);border-radius:999px}
 progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radius:999px}
@@ -101,7 +101,7 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .dex-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;min-width:0}
 .dex-chip-tag{font-size:9.5px;padding:1px 6px;border-radius:999px;border:1px solid var(--line);
   color:var(--muted);background:#1a1e27;white-space:nowrap}
-.dex-chip-tag[data-state="active"]{color:#9de9bc;border-color:rgba(127,220,167,.28);background:rgba(127,220,167,.07)}
+.dex-chip-tag[data-state="active"]{color:var(--green);border-color:rgba(127,220,167,.28);background:rgba(127,220,167,.07)}
 .dex-chip-tag[data-state="waiting"]{color:#f3d79a;border-color:rgba(255,192,74,.28);background:rgba(255,192,74,.06)}
 .dex-chip-tag[data-state="unknown"]{color:#7f8492;border-color:#2b303b;background:#181b22}
 .dex-chip-tag[data-state="met"]{color:#aeb6c6;border-color:#2b303b;background:#191c23}
@@ -117,6 +117,8 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .dex-ways[hidden]{display:none}
 .dex-way{padding:5px 0}
 .dex-way+.dex-way{border-top:1px solid #1e222b}
+.dex-way[data-status="used"]{opacity:.55}
+.dex-alternative{color:#ecd6a2;font-size:9.5px;font-weight:600;white-space:nowrap}
 .dex-way-head{display:flex;align-items:baseline;gap:6px;min-width:0}
 .dex-way-head b{font-size:11px;font-weight:600;color:#cfd2db;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dex-way-status{margin-left:auto;color:var(--muted);font-size:9.5px;white-space:nowrap}

@@ -209,7 +209,26 @@ test("jumpRefusal 顺序：jumping → roam → chapter", () => {
   assert.equal(checklist.jumpRefusal({ roamRunning: true, chapter: 0 }), "roam");
   assert.equal(checklist.jumpRefusal({ roamRestarting: true, chapter: 0 }), "roam");
   assert.equal(checklist.jumpRefusal({ chapter: null }), "chapter");
+  assert.equal(checklist.jumpRefusal({ chapter: -1 }), "chapter");
   assert.equal(checklist.jumpRefusal({ chapter: 0 }), null);
+});
+
+test("blocked 来源按章节先于来源类型排序", () => {
+  const lateGift = {
+    kind: "gift", type: "剧情赠送", place: "晚章赠送", region: "关都", regionKey: "kanto",
+    chapter: "灰色徽章", index: 10, status: "blocked", detail: "x",
+    regionOpen: true, chips: [{ kind: "level", label: "x", state: "waiting" }],
+  };
+  const earlyWild = {
+    kind: "wild", type: "野外捕捉", place: "早章野外", region: "关都", regionKey: "kanto",
+    chapter: "灰色徽章", index: 5, status: "blocked", detail: "y",
+    regionOpen: true, chips: [{ kind: "level", label: "y", state: "waiting" }],
+  };
+  const entry = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [lateGift, earlyWild] }] },
+  }).build(makeSave(), NOW, "kanto").entries[0];
+  assert.equal(entry.primary.place, "早章野外");
 });
 
 test("build 不修改输入存档", () => {

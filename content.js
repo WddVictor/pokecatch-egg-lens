@@ -1244,7 +1244,8 @@
       const dexJump = target.closest("[data-dex-jump]");
       if (dexJump) {
         if (!dexJump.disabled) {
-          openChapterOnMap(dexJump.dataset.region, Number(dexJump.dataset.ch), dexJump.dataset.label);
+          openChapterOnMap(dexJump.dataset.region, Number(dexJump.dataset.ch), dexJump.dataset.label)
+            .catch(() => showDexToast("跳转失败"));
         }
         return;
       }

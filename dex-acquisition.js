@@ -58,7 +58,7 @@
             ...location,
             status: "used",
             detail: "已领蛋 · 培育屋里有这只的蛋，等孵化后登记",
-            chips: [{ kind: "egg", label: "已领蛋", state: "waiting" }],
+            chips: [{ kind: "egg", label: "已领蛋", state: "met" }],
           };
         }
         const selected = Number.isInteger(gifts[route.key]) ? ` · 已选${nameOf(gifts[route.key])}` : "";
@@ -66,7 +66,7 @@
           ...location,
           status: "used",
           detail: `这份奖励已领取${selected}`,
-          chips: [{ kind: "gift", label: "已领取", state: "waiting" }],
+          chips: [{ kind: "gift", label: "已领取", state: "met" }],
         };
       }
       if (route.starter) {
@@ -76,7 +76,7 @@
             ...location,
             status: "used",
             detail: `需选${nameOf(required)}开局 · 已选${nameOf(gifts[key])}`,
-            chips: [{ kind: "starter", label: `需选${nameOf(required)}开局`, state: "waiting" }],
+            chips: [{ kind: "starter", label: `需选${nameOf(required)}开局`, state: "met" }],
           };
         }
         if (!gifts[key]) need("starter", `先选择${nameOf(required)}作为初始伙伴`);

@@ -34,6 +34,7 @@ test("初始伙伴三选一，已有选择时显示不能重复领取", () => {
   const gift = entry(dex(save), 4).sources.find(({ kind, index }) => kind === "gift" && index === 0);
   assert.equal(gift.status, "used");
   assert.match(gift.detail, /已选妙蛙种子/);
+  assert.ok(gift.chips.some((chip) => chip.state === "met"));
 });
 
 test("夜间限定和天气限定按实际条件标记", () => {

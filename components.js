@@ -251,6 +251,7 @@
         return `<li class="dex-way" data-status="${esc(way.status)}">`
           + `<div class="dex-way-head"><span class="dex-type">${esc(way.typeLabel)}</span>`
           + `<b>${esc(way.place)}</b><span class="dex-way-status">${esc(way.statusLabel)}</span>`
+          + (way.alternative ? `<span class="dex-alternative">备选</span>` : "")
           + `${jumpButton(way)}</div>`
           + (meta ? `<div class="dex-meta">${esc(meta)}</div>` : "")
           + `<div class="dex-chips">${(way.chips || []).map(chipTag).join("")}</div>`
@@ -272,11 +273,13 @@
           : `<div class="dex-primary dex-muted">本地资料暂无获取方式</div>`;
         return `<div class="dex-card" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}"`
           + ` data-unknown="${esc(entry.unknownReason || "")}" data-search="${esc(entry.search || "")}">`
-          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="">`
+          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}">`
           + `<div class="dex-card-main">`
           + `<div class="dex-card-head"><span class="dex-no">#${esc(entry.number)}</span>`
           + `<b class="dex-name">${esc(entry.name)}</b>`
-          + `<span class="dex-pill" data-status="${esc(entry.status)}">${esc(pill)}</span></div>`
+          + `<span class="dex-pill" data-status="${esc(entry.status)}">${esc(pill)}</span>`
+          + (primary && primary.alternative ? `<span class="dex-alternative">备选</span>` : "")
+          + `</div>`
           + primaryHtml
           + `</div>`
           + jumpButton(primary)

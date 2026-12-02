@@ -39,4 +39,6 @@ test("styles：图鉴卡片使用新类名且不引入动画", () => {
   }
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.match(styles, /progress\.dex-progress\{[^}]*height:4px/);
+  assert.match(styles, /var\(--green\)/);
 });
