@@ -49,6 +49,7 @@ test("wiring：content.js 接入节奏决策、收工与继续本关", () => {
   assert.match(content, /remainingWildNodes/);
   assert.match(content, /restUntil/);
   assert.match(content, /roamBot\.linger/);
+  assert.match(content, /roam\.awayTarget/);
 });
 
 test("wiring：content.js 有休息与继续本关的状态文案", () => {

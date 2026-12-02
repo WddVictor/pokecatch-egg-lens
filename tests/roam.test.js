@@ -263,3 +263,20 @@ test("lingerDone：场数、超时、换章、节点走完都结束 linger", () 
   assert.equal(roam.lingerDone(linger, { ...base, adv: { ...base.adv, chapter: 16 } }, 2000), true);
   assert.equal(roam.lingerDone(linger, { ...base, adv: { ...base.adv, node: 4 } }, 2000), true);
 });
+
+test("awayTarget：窗口内换章返回目标，其余返回 null", () => {
+  const moved = saveWith({ roam: { at: { 243: { ch: 20, until: NOW + 60e3 } } } });
+  const target = roam.awayTarget(moved, 243, NOW);
+  assert.ok(target);
+  assert.equal(target.chapter, 20);
+  assert.equal(target.chapterLabel, "城都 · 第7章");
+
+  assert.equal(roam.awayTarget(baseSave(), 243, NOW), null);
+  assert.equal(roam.awayTarget(
+    saveWith({ roam: { at: { 243: { ch: 20, until: NOW - 1 } } } }),
+    243,
+    NOW,
+  ), null);
+  assert.equal(roam.awayTarget(saveWith({ roam: { caught: [243] } }), 243, NOW), null);
+  assert.equal(roam.awayTarget(null, 243, NOW), null);
+});

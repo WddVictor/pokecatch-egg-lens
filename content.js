@@ -1139,6 +1139,15 @@
     const adv = save.adv || {};
     if (roamBot.restUntil) {
       if (Date.now() < roamBot.restUntil) {
+        const away = roam.awayTarget(save, roamTargetId, Date.now());
+        if (away) {
+          roamBot.restUntil = 0;
+          roamBot.restKind = "";
+          roamBot.resumeDelayMs = 0;
+          roamLog(`目标换到 ${away.chapterLabel}，提前结束休息`);
+          startNavigate(away.chapter, away);
+          return;
+        }
         roamBot.phase = "resting";
         if (screen === "roam") renderRoam(save);
         else updateRoamBadges();
@@ -1250,6 +1259,10 @@
         }
         if (roam.hasBattle(save)) {
           roamBot.pendingRestartDelay = delayMs || ROAM_RESTART_DELAY;
+          return;
+        }
+        if (st.kind === "away" && st.row) {
+          roamBot.phase = "waiting";
           return;
         }
         if (st.kind !== "here") {

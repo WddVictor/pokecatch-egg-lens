@@ -308,6 +308,12 @@
         || (nodes.length > 0 && adv.node >= nodes.length - 1);
     }
 
+    function awayTarget(save, id, now) {
+      const st = state(save, id, now);
+      if (st.kind !== "away" || !st.row) return null;
+      return st.row;
+    }
+
     return {
       analyze,
       state,
@@ -322,6 +328,7 @@
       remainingWildNodes,
       hasBattle,
       lingerDone,
+      awayTarget,
       nameOf: (id) => pokemon[id]?.name || `#${id}`,
     };
   }
