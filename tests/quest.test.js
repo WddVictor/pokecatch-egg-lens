@@ -101,3 +101,105 @@ test("quest：不修改传入的 save", () => {
   build(save);
   assert.equal(JSON.stringify(save), before);
 });
+
+test("quest：8 张卡 / 12 个条目，形态合成一张卡", () => {
+  const model = build();
+  assert.equal(model.cards.length, 8);
+  const entries = model.cards.reduce((n, c) => n + Math.max(1, c.entries.length), 0);
+  assert.equal(entries, 12);
+  const forms = model.cards.find((c) => c.id === "rotom-forms");
+  assert.equal(forms.entries.length, 5);
+  assert.equal(forms.status, "blocked");
+  assert.equal(forms.missing[0].id, 479);
+});
+
+test("quest：抓到基础洛托姆后形态按天气/时段判定", () => {
+  const save = makeSave();
+  save.dex[479] = 1;
+  const model = build(save, { weather: { key: "storm", chapter: 49 } });
+  const forms = model.cards.find((c) => c.id === "rotom-forms");
+  assert.equal(forms.entries.find((e) => e.id === "rotom-fan").status, "ready");
+  assert.equal(forms.entries.find((e) => e.id === "rotom-frost").status, "conditional");
+  assert.equal(forms.status, "ready");
+});
+
+test("quest：天气只在当前章节匹配时采信", () => {
+  const save = makeSave();
+  save.dex[479] = 1;
+  const wrongChapter = build(save, { weather: { key: "storm", chapter: 83 } });
+  assert.equal(wrongChapter.cards.find((c) => c.id === "rotom-forms")
+    .entries.find((e) => e.id === "rotom-fan").status, "conditional");
+});
+
+test("quest：天气 chip 未知时是「看游戏天气」，已知时显示当前", () => {
+  const unknown = build().cards.find((c) => c.id === "red-gyarados");
+  assert.ok(unknown.chips.some((c) => c.kind === "weather"
+    && c.state === "unknown" && c.label.includes("看游戏天气")));
+  const known = build(makeSave(), { weather: { key: "storm", chapter: 20 } })
+    .cards.find((c) => c.id === "red-gyarados");
+  assert.ok(known.chips.some((c) => c.kind === "weather"
+    && c.state === "active" && c.label.includes("雷雨")));
+});
+
+test("quest：孵化槽满加提示，不改变任务蛋状态", () => {
+  const save = makeSave();
+  save.pension = { eggs: [{}, {}, {}, {}], open: { eggs: 4 } };
+  const card = build(save).cards.find((c) => c.id === "egg:490");
+  assert.ok(card.chips.some((c) => c.label.includes("孵化槽满")));
+});
+
+test("quest：玛纳霏 13/20、基线缺失、多地点解锁", () => {
+  const base = build();
+  const manaphy = base.cards.find((c) => c.id === "egg:490");
+  assert.equal(manaphy.status, "conditional");
+  assert.equal(manaphy.progress[0].current, 13);
+  assert.equal(manaphy.progress[0].total, 20);
+  assert.equal(manaphy.progress[0].started, true);
+
+  const noBaseline = makeSave();
+  noBaseline.adv.questFrom = {};
+  const pending = build(noBaseline).cards.find((c) => c.id === "egg:490");
+  assert.equal(pending.progress[0].current, 0);
+  assert.equal(pending.progress[0].started, false);
+
+  const partial = makeSave();
+  partial.adv.unlocked = 58;
+  assert.notEqual(build(partial).cards.find((c) => c.id === "egg:490").status, "blocked");
+
+  const locked = makeSave();
+  locked.adv.unlocked = 57;
+  assert.equal(build(locked).cards.find((c) => c.id === "egg:490").status, "blocked");
+});
+
+test("quest：燃烧虫蛋按晴天 + 合众冠军判定", () => {
+  assert.equal(build(makeSave(), { weather: { key: "sun", chapter: 69 } })
+    .cards.find((c) => c.id === "egg:636").status, "ready");
+  assert.equal(build(makeSave()).cards.find((c) => c.id === "egg:636").status, "conditional");
+  const noBadge = makeSave();
+  noBadge.adv.badges = [];
+  assert.equal(build(noBadge).cards.find((c) => c.id === "egg:636").status, "blocked");
+});
+
+test("quest：缺 adv/stats/pension 不抛异常", () => {
+  const model = build({});
+  assert.equal(model.cards.length, 8);
+  assert.ok(model.cards.every((c) => c.status === "blocked"));
+});
+
+test("quest：白天的四组计数", () => {
+  const model = build();
+  assert.deepEqual(model.counts, { ready: 1, conditional: 4, blocked: 2, done: 1 });
+  const night = build(makeSave(), { now: NIGHT });
+  assert.deepEqual(night.counts, { ready: 2, conditional: 3, blocked: 2, done: 1 });
+});
+
+test("quest：缺前置带地区，章节未开时 jumpBlocked", () => {
+  const model = build(makeSave(), { weather: { key: "storm", chapter: 20 } });
+  const spiritomb = model.cards.find((c) => c.id === "spiritomb");
+  assert.equal(spiritomb.missing.find((m) => m.id === 477).regionKey, "sinnoh");
+  const locked = makeSave();
+  locked.adv.unlocked = 10;
+  const axew = build(locked).cards.find((c) => c.id === "axew-nest");
+  assert.equal(axew.locations[0].jump, null);
+  assert.equal(axew.locations[0].jumpBlocked, "章节未开");
+});

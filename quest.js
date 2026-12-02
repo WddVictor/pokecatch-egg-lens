@@ -95,14 +95,16 @@
       else if (models.some((model) => model.status === "conditional")) status = "conditional";
 
       const speciesId = Array.isArray(first.species) ? first.species[0] : undefined;
+      const formsCard = cardKey === "rotom-forms";
       const progress = multi
         ? [{ key: "forms", label: "形态", current: doneCount, total: totalCount, done: doneCount === totalCount }]
         : models[0].progress;
       const reasonEntry = models.find((model) => model.status === status);
+      const missing = multi ? dedupeMissing(models.flatMap((model) => model.missing)) : models[0].missing;
       return {
         id: cardKey,
         card: cardKey,
-        name: multi ? `${nameOf(speciesId)}（${totalCount} 形态）` : models[0].name,
+        name: formsCard ? "洛托姆（5 形态）" : multi ? `${nameOf(speciesId)}（${totalCount} 形态）` : models[0].name,
         number: multi ? String(speciesId ?? first.art ?? "") : models[0].number,
         artId: multi ? (speciesId ?? first.art) : models[0].artId,
         kind: first.kind || "static",
@@ -112,10 +114,14 @@
         statusReason: reasonEntry?.statusReason || STATUS_LABELS[status],
         progress,
         chips: multi ? [] : models[0].chips,
-        next: multi ? "" : models[0].next,
+        next: multi
+          ? (missing.some((item) => item.id === 479)
+            ? "先抓基础洛托姆 #479；之后每个形态还要对应天气。"
+            : "展开后按各形态的天气/时段逐个前往。")
+          : models[0].next,
         detail: multi ? "" : models[0].detail,
         locations: multi ? dedupeLocations(models.flatMap((model) => model.locations)) : models[0].locations,
-        missing: multi ? dedupeMissing(models.flatMap((model) => model.missing)) : models[0].missing,
+        missing,
         entries: multi ? models : [],
         doneCount,
         totalCount,
@@ -153,7 +159,8 @@
     function buildProgress(entry, ctx) {
       if (entry.id === "axew-nest") {
         const current = Math.max(0, Number(ctx.items["axew-fang"]) || 0);
-        return [{ key: "axew-fang", label: ITEM_LABELS["axew-fang"], current, total: 10, done: current >= 10 }];
+        const total = itemAmount(entry, "axew-fang", 10);
+        return [{ key: "axew-fang", label: ITEM_LABELS["axew-fang"], current, total, done: current >= total }];
       }
       if (entry.id === "spiritomb") {
         const ghostIds = Array.isArray(entry.requires?.dex) ? entry.requires.dex : [];
@@ -216,10 +223,8 @@
       }
       if (entry.id === "marowak-ghost") return { status: "ready", reason: "去宝可梦塔" };
 
-      // Task 3 completes the form and quest-egg conditions; until then they wait.
-      if (entry.kind === "egg" || entry.card === "rotom-forms") {
-        return { status: "conditional", reason: "等条件" };
-      }
+      if (entry.card === "rotom-forms") return formStatus(entry, ctx);
+      if (entry.kind === "egg") return eggStatus(entry, ctx, progress);
       if (entry.weather || entry.skies) {
         return weatherReady(entry, ctx)
           ? { status: "ready", reason: "现在能做" }
@@ -279,6 +284,44 @@
       return true;
     }
 
+    function weatherName(key) {
+      return WEATHER[key] || key;
+    }
+
+    function weatherWaitReason(state) {
+      return state.known
+        ? `等天气：${state.keys.map(weatherName).join("/")}`
+        : "看游戏天气";
+    }
+
+    function formStatus(entry, ctx) {
+      if (entry.phase && !phaseReady(entry, ctx)) {
+        return { status: "conditional", reason: "等到对应时段" };
+      }
+      const state = weatherState(entry, ctx);
+      if (state && (!state.known || !state.match)) {
+        return { status: "conditional", reason: weatherWaitReason(state) };
+      }
+      return { status: "ready", reason: "现在能做" };
+    }
+
+    function eggStatus(entry, ctx, progress) {
+      if (entry.phase && !phaseReady(entry, ctx)) {
+        return { status: "conditional", reason: "等到对应时段" };
+      }
+      const state = weatherState(entry, ctx);
+      if (state && (!state.known || !state.match)) {
+        return { status: "conditional", reason: weatherWaitReason(state) };
+      }
+      const egg = progress.find((item) => item.key === "egg");
+      if (!egg) return { status: "ready", reason: "去对应地点找蛋" };
+      if (!egg.started) {
+        return { status: "conditional", reason: "未开始计数 · 首次进入对应章节后开始" };
+      }
+      if (!egg.done) return { status: "conditional", reason: `还需孵化 ${egg.total - egg.current} 颗蛋` };
+      return { status: "ready", reason: "去培育屋领取" };
+    }
+
     function buildChips(entry, ctx, status) {
       const chips = [];
       if (entry.shiny) chips.push({ kind: "shiny", label: "异色", state: "met" });
@@ -296,6 +339,14 @@
       }
       if (entry.chance) {
         chips.push({ kind: "chance", label: `${Math.round(entry.chance * 100)}% 概率/次`, state: "met" });
+      }
+      if (entry.kind === "egg") {
+        const pension = ctx.save?.pension;
+        const eggs = Array.isArray(pension?.eggs) ? pension.eggs : [];
+        const openSlots = pension?.open?.eggs;
+        if (typeof openSlots === "number" && eggs.length >= openSlots) {
+          chips.push({ kind: "pension", label: "孵化槽满，等空位", state: "waiting" });
+        }
       }
       return chips;
     }
@@ -315,6 +366,14 @@
       if (entry.id === "spiritomb") {
         const soul = progress.find((item) => item.key === "soul");
         return soul.done ? "夜晚去灵魂之塔唤醒花岩怪。" : `集满 ${soul.total} 个灵魂后，夜晚去灵魂之塔。`;
+      }
+      if (entry.kind === "egg") {
+        const egg = progress.find((item) => item.key === "egg");
+        if (!egg) return status === "ready" ? "天气合适，去对应地点找蛋。" : "条件满足后即可去做。";
+        if (!egg.started) return "未开始计数 · 首次进入对应章节后开始。";
+        return egg.done
+          ? "孵化完成，去培育屋领取。"
+          : `再孵化 ${egg.total - egg.current} 颗蛋即可领取。`;
       }
       return status === "ready" ? "现在可以去做。" : "条件满足后即可去做。";
     }
