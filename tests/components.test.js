@@ -237,27 +237,6 @@ test("legend：两色 + 两种果标", () => {
   assert.match(html, /class="chk"/);
 });
 
-test("图鉴补全显示实际可补数量、备选和需要的等级", () => {
-  const html = comp.dexChecklist({
-    region: "关都", readyCount: 1, itemCount: 0, levelCount: 1,
-    ready: [
-      { targetName: "雷丘", sourceName: "皮卡丘", sourceLevel: 20, detail: "使用 1 颗雷之石" },
-      { targetName: "雷伊布", sourceName: "伊布", sourceLevel: 20, detail: "使用 1 颗雷之石", alternative: "共用 1 颗雷之石" },
-    ],
-    blocked: [{ targetName: "火恐龙", sourceName: "小火龙", sourceLevel: 14, detail: "还差 2 级" }],
-  });
-  assert.match(html, /现在最多补.*1.*格/);
-  assert.match(html, /雷伊布.*备选/);
-  assert.match(html, /共用 1 颗雷之石/);
-  assert.match(html, /火恐龙.*小火龙 Lv\.14.*还差 2 级/);
-});
-
-test("图鉴补全区分没有存档和当前没有进化机会", () => {
-  assert.match(comp.dexChecklist(null), /没有找到可读取的本地存档/);
-  const html = comp.dexChecklist({ region: "关都", readyCount: 0, itemCount: 0, levelCount: 0, ready: [], blocked: [] });
-  assert.match(html, /当前持有的宝可梦暂无可补全的进化目标/);
-});
-
 // ---------- 全局约束 ----------
 
 test("所有构建器都不输出内联事件或内联样式", () => {

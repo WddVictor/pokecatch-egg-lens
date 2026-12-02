@@ -32,3 +32,13 @@ test("styles：保留无动画、无模糊约束", () => {
   assert.doesNotMatch(styles, /@keyframes/);
   assert.doesNotMatch(styles, /blur\(/);
 });
+
+test("styles：图鉴卡片使用新类名且不引入动画", () => {
+  for (const cls of ["dex-card", "dex-art", "dex-pill", "dex-chips", "dex-jump", "dex-progress"]) {
+    assert.match(styles, new RegExp(`\\.${cls}\\b`));
+  }
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.match(styles, /progress\.dex-progress\{[^}]*height:4px/);
+  assert.match(styles, /var\(--green\)/);
+});

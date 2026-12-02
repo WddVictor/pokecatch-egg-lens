@@ -9,6 +9,13 @@
     pokemon: self.PokecatchEggData.pokemon,
     chapters: self.PokecatchDexSourceData.chapters,
   });
+  const dexModel = self.PokecatchDexChecklist.create({
+    data: self.PokecatchEggData,
+    regions: self.PokecatchEggEngine.REGIONS,
+    planner: dex,
+    acquisition,
+    roam,
+  });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
@@ -44,12 +51,16 @@
   let lastSaveText = "";
   let lastSave = null;
   let lastSaveKey = "";
-  let lastDexHour = null;
+  let lastDexMinute = "";
   let lastDexHtml = "";
+  let dexStatus = "all";
+  const openedDex = new Set();
   let renderRows = new Map();
   let incubatingEggs = [];
   let activeKey = null;
   let pinnedKey = null;
+  let jumping = false;
+  let dexToastTimer = null;
   let roamTargetId = 0;
   try {
     roamTargetId = Number(localStorage.getItem(ROAM_TARGET_KEY)) || 0;
@@ -364,31 +375,46 @@
     refreshTipAfterRender();
   }
 
+  function updateDexStatus() {
+    for (const chip of shadow.querySelectorAll("[data-dex-filter]")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.dexFilter === dexStatus));
+    }
+  }
+
   function renderDex(save) {
     const now = new Date();
-    lastDexHour = now.getHours();
-    let summary = null;
+    lastDexMinute = `${now.getHours()}:${now.getMinutes()}`;
+    let model = null;
     const region = shadow.querySelector(".dex-filter-region");
     try {
-      summary = dex.analyze(save, now.getTime(), screen === "dex" ? region.value : undefined);
+      model = dexModel.build(save, now.getTime(), region.value || undefined);
     } catch (error) {
       // 保留入口，让存档恢复或升级格式后可以重新计算。
     }
     const badge = shadow.querySelector(".dex-badge");
-    badge.hidden = !summary;
-    if (summary) badge.textContent = `可补 ${summary.readyCount} 格`;
+    badge.hidden = !model;
+    if (model) badge.textContent = `可补 ${model.counts.ready} 只`;
 
     if (screen !== "dex") return;
     const filters = shadow.querySelector(".dex-filters");
-    filters.hidden = !summary;
-    const html = components.dexChecklist(summary, summary ? acquisition.missing(save, summary.regionKey, now.getTime()) : []);
-    if (html === lastDexHtml) return;
+    filters.hidden = !model;
+    const html = components.dexChecklist(model);
+    if (html === lastDexHtml) {
+      updateDexStatus();
+      filterDex();
+      return;
+    }
     const list = shadow.querySelector(".dex-view");
     const scrollTop = list.scrollTop;
     const results = list.querySelector(".dex-results");
-    const opened = new Set([...results.querySelectorAll(".dex-species[open]")].map(({ dataset }) => dataset.id));
     results.innerHTML = html;
-    for (const detail of results.querySelectorAll(".dex-species")) detail.open = opened.has(detail.dataset.id);
+    for (const ways of results.querySelectorAll("[data-dex-ways]")) {
+      const open = openedDex.has(ways.dataset.dexWays);
+      ways.hidden = !open;
+      const toggle = results.querySelector(`[data-dex-toggle="${ways.dataset.dexWays}"]`);
+      if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    }
+    updateDexStatus();
     filterDex();
     list.scrollTop = scrollTop;
     lastDexHtml = html;
@@ -396,14 +422,27 @@
 
   function filterDex() {
     const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
-    const rows = shadow.querySelectorAll(".dex-species");
+    const cards = shadow.querySelectorAll(".dex-card");
     let matches = 0;
-    for (const row of rows) {
-      row.hidden = !row.dataset.search.includes(query);
-      if (!row.hidden) matches++;
+    for (const card of cards) {
+      const visible = dexModel.matches(
+        { search: card.dataset.search, status: card.dataset.status },
+        query,
+        dexStatus,
+      );
+      card.hidden = !visible;
+      if (visible) matches++;
+    }
+    for (const group of shadow.querySelectorAll("[data-dex-group]")) {
+      group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+    }
+    for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
+      subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
     }
     const empty = shadow.querySelector(".dex-no-matches");
-    if (empty) empty.hidden = !query || !rows.length || matches > 0;
+    if (empty) {
+      empty.hidden = !(query || dexStatus !== "all") || !cards.length || matches > 0;
+    }
   }
 
   // ---- 游走挂机 ---------------------------------------------------------
@@ -705,6 +744,86 @@
     roamBot.toastTimer = setTimeout(() => {
       el.hidden = true;
     }, 10000);
+  }
+
+  function showDexToast(text) {
+    if (!shadow) return;
+    const el = shadow.querySelector("#dex-toast");
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    if (dexToastTimer) clearTimeout(dexToastTimer);
+    dexToastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 2000);
+  }
+
+  async function openChapterOnMap(regionKey, chapter, label) {
+    const refusal = dexModel.jumpRefusal({
+      jumping,
+      roamRunning: roamBot.running,
+      roamRestarting: roamBot.restarting,
+      chapter,
+    });
+    if (refusal === "jumping") return false;
+    if (refusal === "roam") {
+      showDexToast("先停止游走挂机再跳转");
+      return false;
+    }
+    if (refusal === "chapter") {
+      showDexToast("这一章没有地图位置");
+      return false;
+    }
+
+    jumping = true;
+    try {
+      const tab = document.querySelector('#tabs [data-screen="map"]');
+      if (!tab || tab.classList.contains("locked")) {
+        showDexToast("没找到游戏地图");
+        return false;
+      }
+      tab.click();
+      if (!await waitFor(() => document.querySelector("#screen-map.active"), 1500)) {
+        showDexToast("没找到游戏地图");
+        return false;
+      }
+      const region = await waitFor(() => document.querySelector(`.rg.open[data-rg="${regionKey}"]`), 1500);
+      if (!region) {
+        showDexToast("该地区尚未解锁");
+        return false;
+      }
+      region.click();
+      const row = await waitFor(() => document.querySelector(`.mp-row[data-ch="${chapter}"]`), 1500);
+      if (!row) {
+        showDexToast("地图上没有找到这一章");
+        return false;
+      }
+      row.scrollIntoView({ block: "center" });
+      row.click();
+      await delay(120);
+      const fresh = document.querySelector(`.mp-row[data-ch="${chapter}"]`);
+      if (fresh) {
+        fresh.scrollIntoView({ block: "center" });
+        fresh.style.outline = "2px solid #e9b85f";
+        fresh.style.outlineOffset = "2px";
+        setTimeout(() => {
+          fresh.style.outline = "";
+          fresh.style.outlineOffset = "";
+        }, 2500);
+      }
+      const detail = document.querySelector("#screen-map .pg-info");
+      if (detail) {
+        detail.style.outline = "2px solid #e9b85f";
+        setTimeout(() => {
+          detail.style.outline = "";
+        }, 2500);
+      }
+      showScreen(null);
+      showDexToast(`已定位：${label}`);
+      return true;
+    } finally {
+      jumping = false;
+    }
   }
 
   function startRoam() {
@@ -1123,13 +1242,14 @@
               <option value="">当前地区</option>
               ${Object.entries(dexRegions).map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
             </select>
-            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索缺失宝可梦 / 编号">
+            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 编号 / 地点">
           </div>
           <div class="dex-results"></div>
         </div>
         <div class="roam-view" hidden></div>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
+      <div class="dex-toast" id="dex-toast" hidden></div>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
     shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
@@ -1180,6 +1300,33 @@
             unpinAndHide();
             render();
             break;
+        }
+        return;
+      }
+      const dexFilter = target.closest("[data-dex-filter]");
+      if (dexFilter) {
+        dexStatus = dexFilter.dataset.dexFilter;
+        updateDexStatus();
+        filterDex();
+        return;
+      }
+      const dexToggle = target.closest("[data-dex-toggle]");
+      if (dexToggle) {
+        const id = dexToggle.dataset.dexToggle;
+        const ways = shadow.querySelector(`[data-dex-ways="${id}"]`);
+        if (!ways) return;
+        const open = ways.hidden;
+        ways.hidden = !open;
+        dexToggle.setAttribute("aria-expanded", String(open));
+        if (open) openedDex.add(id);
+        else openedDex.delete(id);
+        return;
+      }
+      const dexJump = target.closest("[data-dex-jump]");
+      if (dexJump) {
+        if (!dexJump.disabled) {
+          openChapterOnMap(dexJump.dataset.region, Number(dexJump.dataset.ch), dexJump.dataset.label)
+            .catch(() => showDexToast("跳转失败"));
         }
         return;
       }
@@ -1267,7 +1414,9 @@
       const save = parseSave(text);
       if (engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
     } else if (screen === "dex") {
-      if (changed || new Date().getHours() !== lastDexHour) {
+      const now = new Date();
+      const minute = `${now.getHours()}:${now.getMinutes()}`;
+      if (changed || minute !== lastDexMinute) {
         renderDex(changed ? parseSave(text) : lastSave);
       }
     } else if (screen === "roam") {

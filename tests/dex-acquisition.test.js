@@ -34,6 +34,7 @@ test("初始伙伴三选一，已有选择时显示不能重复领取", () => {
   const gift = entry(dex(save), 4).sources.find(({ kind, index }) => kind === "gift" && index === 0);
   assert.equal(gift.status, "used");
   assert.match(gift.detail, /已选妙蛙种子/);
+  assert.ok(gift.chips.some((chip) => chip.state === "met"));
 });
 
 test("夜间限定和天气限定按实际条件标记", () => {
@@ -69,4 +70,31 @@ test("未开放地区和依初始伙伴决定的赠品显示各自的条件", ()
   assert.equal(gift(save).status, "used");
   save.adv.gifts["starter-unova"] = 495;
   assert.equal(gift(save).status, "ready");
+});
+
+test("来源带结构化 chips、regionKey 与 regionOpen", () => {
+  const save = { dex: {}, adv: { chapter: 1, unlocked: 1 } };
+  const route = at(dex(save), 4, "3号道路");
+  assert.equal(route.regionKey, "kanto");
+  assert.equal(route.regionOpen, true);
+  assert.ok(route.chips.some((chip) => chip.kind === "phase" && chip.state === "waiting"));
+
+  const weather = at(dex(save), 7, "1号道路");
+  assert.equal(weather.status, "conditional");
+  assert.ok(weather.chips.some((chip) => chip.kind === "weather" && chip.state === "unknown"));
+
+  const gift = at(dex({ dex: {}, adv: { chapter: 0, unlocked: 0 } }), 4, "大木博士的研究所", "gift");
+  assert.ok(gift.chips.some((chip) => /3 选 1/.test(chip.label) && chip.state === "met"));
+
+  const locked = entry(dex({ dex: {}, adv: { chapter: 0, unlocked: 0 } }, "unova"), 515)
+    .sources.find((source) => source.type === "剧情赠送");
+  assert.equal(locked.regionOpen, false);
+});
+
+test("季节与潮汐来源带对应 chip", () => {
+  const unova = at(dex({ dex: {}, adv: { chapter: 74, unlocked: 74 } }, "unova"), 585, "龙螺旋之塔");
+  assert.ok(unova.chips.some((chip) => chip.kind === "season"));
+
+  const hoenn = at(dex({ dex: {}, adv: { chapter: 39, unlocked: 39 } }, "hoenn"), 361, "冰之间");
+  assert.ok(hoenn.chips.some((chip) => chip.kind === "tide"));
 });

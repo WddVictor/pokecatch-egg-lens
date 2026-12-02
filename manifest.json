@@ -15,6 +15,7 @@
         "dex-source-data.js",
         "dex-acquisition.js",
         "roam.js",
+        "dex-checklist.js",
         "view-model.js",
         "components.js",
         "styles.js",

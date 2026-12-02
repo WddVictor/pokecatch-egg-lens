@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { runInNewContext } = require("node:vm");
-const { create } = require("../dex-planner.js");
+const { create, currentRegion, regionDone } = require("../dex-planner.js");
 
 const scope = { self: {} };
 runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
@@ -78,6 +78,37 @@ test("等级上限、另一地区的道具和时段不会被算成现在能补",
   const night = planner.analyze(johto, new Date(2026, 11, 1, 23).getTime());
   assert.deepEqual(night.ready.map(({ targetId }) => targetId), [197]);
   assert.match(night.blocked.find(({ targetId }) => targetId === 196).detail, /白天/);
+});
+
+const day = new Date(2026, 11, 1, 13).getTime();
+const night = new Date(2026, 11, 1, 23).getTime();
+
+test("chips：缺等级、缺道具、需要夜晚、已达成的等级", () => {
+  const result = planner.analyze(localSave(), day);
+  const chipsOf = (targetId) => result.blocked.find((row) => row.targetId === targetId).chips;
+  assert.ok(chipsOf(5).some((chip) =>
+    chip.kind === "level" && /还差 2 级/.test(chip.label) && chip.state === "waiting"));
+  assert.ok(chipsOf(59).some((chip) =>
+    chip.kind === "item" && /缺 1 颗火之石/.test(chip.label) && chip.state === "waiting"));
+  const johto = localSave({
+    mons: [{ uid: "eevee", id: 133, level: 18, reg: "johto" }],
+    items: { "soothe-bell": 1 },
+    adv: { chapter: 14, unlocked: 14 },
+  });
+  const umbreon = planner.analyze(johto, day).blocked.find((row) => row.targetId === 197);
+  assert.ok(umbreon.chips.some((chip) =>
+    chip.kind === "phase" && chip.label === "需要夜晚" && chip.state === "waiting"));
+  const ivysaur = planner.analyze(localSave(), day).ready.find((row) => row.targetId === 2);
+  assert.ok(ivysaur.chips.some((chip) =>
+    chip.kind === "level" && chip.state === "met"));
+});
+
+test("currentRegion 与 regionDone", () => {
+  assert.equal(currentRegion({ adv: { chapter: 20 } }, day), "johto");
+  assert.equal(currentRegion({}, day), "kanto");
+  assert.equal(regionDone({ adv: { unlocked: 29 } }, "johto"), false);
+  assert.equal(regionDone({ adv: { unlocked: 30 } }, "johto"), true);
+  assert.equal(regionDone({ adv: { unlocked: 14 } }, "kanto"), true);
 });
 
 test("从压缩存档读取持有个体并按登记过的图鉴去重", () => {

@@ -214,26 +214,133 @@
         + `</div>`;
     }
 
-    function dexChecklist(summary, missing = []) {
-      if (!summary) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
-      const { region, readyCount, itemCount, levelCount, ready, blocked } = summary;
-      const row = (entry) => `<li class="dex-row">`
-        + `<div class="dex-target"><strong>${esc(entry.targetName)}</strong>`
-        + `${entry.alternative ? `<span class="dex-alternative">备选</span>` : ""}</div>`
-        + `<div class="dex-source">${esc(entry.sourceName)} Lv.${esc(entry.sourceLevel)}${entry.shiny ? " · 闪光" : ""}</div>`
-        + `<div class="dex-detail">${esc(entry.detail)}${entry.alternative ? ` · ${esc(entry.alternative)}` : ""}</div>`
-        + `</li>`;
-      const section = (label, rows) => rows.length
-        ? `<section class="dex-group"><h3>${label}</h3><ul>${rows.map(row).join("")}</ul></section>`
+    function dexChecklist(model) {
+      if (!model) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
+      const counts = model.counts || {};
+      const chip = (key, label, count, pressed) =>
+        `<button class="dex-chip" type="button" data-dex-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
+        + `${label} ${esc(count == null ? 0 : count)}</button>`;
+      const summary = `<div class="dex-summary">`
+        + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
+        + `<span class="dex-progress-num"><b>${esc(model.registered)}</b> / ${esc(model.total)}</span></div>`
+        + `<progress class="dex-progress" value="${esc(model.registered)}" max="${esc(model.total)}"></progress>`
+        + `<div class="dex-now">${esc(model.now ? model.now.label : "")}</div>`
+        + `<div class="dex-status">`
+        + chip("all", "全部", model.total, true)
+        + chip("ready", "现在能补", counts.ready, false)
+        + chip("blocked", "等条件", counts.blocked, false)
+        + chip("unknown", "暂无来源", counts.unknown, false)
+        + `</div></div>`;
+
+      const chipTag = (item) =>
+        `<span class="dex-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
+      const jumpButton = (way) => {
+        if (!way) return "";
+        if (way.jump) {
+          const label = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
+          return `<button class="dex-jump" data-dex-jump data-region="${esc(way.jump.regionKey)}"`
+            + ` data-ch="${esc(way.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
+        }
+        if (way.jumpBlocked) {
+          return `<button class="dex-jump" disabled title="${esc(way.jumpBlocked)}">地图</button>`;
+        }
+        return "";
+      };
+      const wayRow = (way) => {
+        const meta = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
+        return `<li class="dex-way" data-status="${esc(way.status)}">`
+          + `<div class="dex-way-head"><span class="dex-type">${esc(way.typeLabel)}</span>`
+          + `<b>${esc(way.place)}</b><span class="dex-way-status">${esc(way.statusLabel)}</span>`
+          + (way.alternative ? `<span class="dex-alternative">备选</span>` : "")
+          + `${jumpButton(way)}</div>`
+          + (meta ? `<div class="dex-meta">${esc(meta)}</div>` : "")
+          + `<div class="dex-chips">${(way.chips || []).map(chipTag).join("")}</div>`
+          + (way.detail ? `<div class="dex-detail">${esc(way.detail)}</div>` : "")
+          + `</li>`;
+      };
+      const card = (entry) => {
+        const primary = entry.primary;
+        const pill = entry.status === "ready"
+          ? "现在能补"
+          : entry.status === "blocked"
+            ? "等条件"
+            : entry.unknownReason === "used" ? "机会已用" : "暂无来源";
+        const primaryHtml = primary
+          ? `<div class="dex-primary"><span class="dex-type">${esc(primary.typeLabel)}</span>`
+            + `<b>${esc(primary.place)}</b></div>`
+            + `<div class="dex-meta">${esc([primary.regionName, primary.chapterName].filter(Boolean).join(" · "))}</div>`
+            + `<div class="dex-chips">${(primary.chips || []).slice(0, 3).map(chipTag).join("")}</div>`
+          : `<div class="dex-primary dex-muted">本地资料暂无获取方式</div>`;
+        return `<div class="dex-card" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}"`
+          + ` data-unknown="${esc(entry.unknownReason || "")}" data-search="${esc(entry.search || "")}">`
+          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}">`
+          + `<div class="dex-card-main">`
+          + `<div class="dex-card-head"><span class="dex-no">#${esc(entry.number)}</span>`
+          + `<b class="dex-name">${esc(entry.name)}</b>`
+          + `<span class="dex-pill" data-status="${esc(entry.status)}">${esc(pill)}</span>`
+          + (primary && primary.alternative ? `<span class="dex-alternative">备选</span>` : "")
+          + `</div>`
+          + primaryHtml
+          + `</div>`
+          + jumpButton(primary)
+          + (entry.extra > 0
+            ? `<button class="dex-more" type="button" data-dex-toggle="${esc(entry.id)}" aria-expanded="false">`
+              + `全部 ${esc(entry.ways.length)} 处来源 ▾</button>`
+            : "")
+          + (entry.extra > 0
+            ? `<ul class="dex-ways" data-dex-ways="${esc(entry.id)}" hidden>`
+              + `${entry.ways.map(wayRow).join("")}</ul>`
+            : "")
+          + `</div>`;
+      };
+      const group = (status, label, entries) => {
+        if (!entries.length) return "";
+        if (status !== "unknown") {
+          return `<section class="dex-group" data-dex-group="${status}">`
+            + `<h3 class="dex-group-title">${label} <span>${entries.length}</span></h3>`
+            + `${entries.map(card).join("")}</section>`;
+        }
+        const used = entries.filter((entry) => entry.unknownReason === "used");
+        const noSource = entries.filter((entry) => entry.unknownReason !== "used");
+        return `<section class="dex-group" data-dex-group="unknown">`
+          + `<h3 class="dex-group-title">${label} <span>${entries.length}</span></h3>`
+          + (used.length
+            ? `<div class="dex-subgroup" data-dex-subgroup="used">`
+              + `<h4 class="dex-subtitle">机会已用</h4>${used.map(card).join("")}</div>`
+            : "")
+          + (noSource.length
+            ? `<div class="dex-subgroup" data-dex-subgroup="no-source">`
+              + `<h4 class="dex-subtitle">资料未收录</h4>`
+              + `<p class="dex-note">本地资料未收录：活动、限时轮换或特殊形态请在游戏内确认。</p>`
+              + `${noSource.map(card).join("")}</div>`
+            : "")
+          + `</section>`;
+      };
+
+      const groups = { ready: [], blocked: [], unknown: [] };
+      for (const entry of model.entries || []) {
+        (groups[entry.status] || groups.unknown).push(entry);
+      }
+      const body = group("ready", "现在能补", groups.ready)
+        + group("blocked", "等条件", groups.blocked)
+        + group("unknown", "暂无来源", groups.unknown);
+
+      const errorNote = model.missingError && body
+        ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>`
         : "";
-      const lists = section("现在能补", ready) + section("还差条件", blocked);
-      return `<div class="dex-summary">`
-        + `<div class="dex-region">${esc(region)}图鉴</div>`
-        + `<div class="dex-count">现在最多补 <strong>${esc(readyCount)}</strong> 格</div>`
-        + `<div class="dex-gaps">一步进化 · 差道具 ${esc(itemCount)} 格 · 差等级 ${esc(levelCount)} 格</div>`
-        + `</div>`
-        + (lists || `<p class="dex-empty">当前持有的宝可梦暂无可补全的进化目标</p>`)
-        + dexSources(missing, ready, blocked);
+      const empty = body
+        ? ""
+        : model.missingError
+          ? `<p class="dex-note">来源数据读取失败，无法判断这个地区是否已经补齐。</p>`
+          : `<p class="dex-empty">这个地区的图鉴已经补齐了</p>`;
+      return summary
+        + (model.plannerAvailable === false
+          ? `<p class="dex-note">无法读取持有宝可梦，进化来源未计算</p>`
+          : "")
+        + errorNote
+        + body
+        + empty
+        + `<p class="dex-no-matches dex-empty" hidden>没有符合搜索的缺失宝可梦</p>`;
     }
 
     function roamPanel(model) {
@@ -304,46 +411,6 @@
           : "")
         + `<p class="roam-note">${esc(model.note || "")}</p>`
         + `</div>`;
-    }
-
-    function dexSources(missing, ready, blocked) {
-      const evolution = new Map([...ready, ...blocked].map((row) => [row.targetId, row]));
-      const readyTargets = new Set(ready.map((row) => row.targetId));
-      const labels = { ready: "现在可去", conditional: "需确认", blocked: "待满足条件", used: "已用机会" };
-      const sections = missing.map(({ id, name, sources }) => {
-        const number = String(id).padStart(3, "0");
-        const from = evolution.get(id);
-        const ways = from ? [{
-          type: "进化", place: from.sourceName,
-          status: readyTargets.has(id) ? "ready" : "blocked",
-          detail: from.detail + (from.alternative ? ` · 备选 · ${from.alternative}` : ""),
-        }, ...sources] : sources;
-        const preferred = ways.find(({ status }) => status === "ready") ?? ways[0];
-        const hint = preferred ? `${label(preferred)} · ${preferred.place}` : "暂无本地来源";
-        const rows = ways.map((source) => {
-          const location = [source.region, source.chapter, source.place].filter(Boolean).join(" · ");
-          return `<li class="dex-way"><div><strong>${esc(source.type)}</strong>`
-            + `<span class="dex-way-status" data-status="${esc(source.status)}">${esc(label(source))}</span></div>`
-            + `<div>${esc(location)}</div>`
-            + (source.detail ? `<div class="dex-detail">${esc(source.detail)}</div>` : "")
-            + `</li>`;
-        });
-        return `<details class="dex-species" data-id="${esc(id)}" data-search="${esc(`${number} ${id} ${name}`)}">`
-          + `<summary><span class="dex-species-name"><small>#${esc(number)}</small> ${esc(name)}</span><span class="dex-hint">${esc(hint)}</span></summary>`
-          + (rows.length ? `<ul>${rows.join("")}</ul>` : `<p class="dex-empty">本地资料暂无这只的获取方式</p>`)
-          + `</details>`;
-      });
-      return `<section class="dex-group dex-directory"><h3>缺失图鉴 · ${missing.length} 格</h3>`
-        + (sections.length ? sections.join("") : `<p class="dex-empty">这个地区的图鉴已补齐</p>`)
-        + `<p class="dex-no-matches dex-empty" hidden>没有符合搜索的缺失宝可梦</p></section>`;
-
-      function label(source) {
-        if (source.status !== "ready") return labels[source.status];
-        if (source.type === "进化") return "可进化";
-        if (source.kind === "gift" || source.kind === "egg") return "可前往领取";
-        if (source.kind === "fossil") return "可前往复活";
-        return "可前往捕捉";
-      }
     }
 
     return {
