@@ -378,4 +378,12 @@ test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 l
     hunt.activePool({ type: "wild", name: "Level", areas: ["test-area"], lv: [2, 5] }, johto, NOON).pool,
     [{ id: 1, w: 100, min: 5, max: 8 }],
   );
+
+  const noLevel = hunt.activePool({ type: "wild", name: "Special", species: [7] }, johto, NOON);
+  assert.equal(noLevel.source, "habitat");
+  assert.equal(noLevel.levelUnknown, true);
+  assert.deepEqual(noLevel.pool, [
+    { id: 7, w: 60, min: null, max: null },
+    { id: 9, w: 40, min: null, max: null },
+  ]);
 });
