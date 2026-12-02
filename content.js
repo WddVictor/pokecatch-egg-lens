@@ -582,18 +582,24 @@
       filterQuest();
       return;
     }
-    const list = shadow.querySelector(".quest-view");
-    const scrollTop = list.scrollTop;
-    list.innerHTML = html;
-    for (const entries of shadow.querySelectorAll("[data-quest-entries]")) {
+    // components.questChecklist 自带 .quest-view 滚动容器；直接替换它，避免再套一层。
+    const current = shadow.querySelector(".quest-view");
+    const scrollTop = current ? current.scrollTop : 0;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const next = template.content.firstElementChild;
+    if (!next) return;
+    if (current) current.replaceWith(next);
+    else shadow.querySelector(".panel").appendChild(next);
+    for (const entries of next.querySelectorAll("[data-quest-entries]")) {
       const id = entries.dataset.questEntries;
       const open = openedQuests.has(id);
       entries.hidden = !open;
-      const toggle = shadow.querySelector(`[data-quest-toggle="${id}"]`);
+      const toggle = next.querySelector(`[data-quest-toggle="${id}"]`);
       if (toggle) toggle.setAttribute("aria-expanded", String(open));
     }
     filterQuest();
-    list.scrollTop = scrollTop;
+    next.scrollTop = scrollTop;
     lastQuestHtml = html;
   }
 
@@ -1818,7 +1824,8 @@
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
-    shadow.querySelector(".quest-view").hidden = screen !== "quest";
+    const questView = shadow.querySelector(".quest-view");
+    if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
@@ -1888,7 +1895,6 @@
         </div>
         <div class="roam-view" hidden></div>
         <div class="hunt-view" hidden></div>
-        <div class="quest-view" hidden></div>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
