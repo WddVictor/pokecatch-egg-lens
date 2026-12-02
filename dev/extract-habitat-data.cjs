@@ -29,21 +29,38 @@ function extract(source, anchor) {
 const habitats = extract(client, "a.HABITATS=");
 const encounters = extract(client, "a.ENCOUNTERS=");
 
-// The client keys habitats by "step|areas"; consumers only need the areas part.
-const keyed = Object.fromEntries(Object.entries(habitats).map(([key, value]) => [
-  key.includes("|") ? key.split("|").slice(1).join("|") : key,
-  value,
-]));
+// The client keys habitats by "step|areas"; most consumers only need the areas part.
+const areasKeyOf = (key) => (key.includes("|") ? key.split("|").slice(1).join("|") : key);
+const nameOf = (key) => (key.includes("|") ? key.slice(0, key.indexOf("|")) : key);
+
+// Some distinct habitats share the same areas; keep the historical last-wins map,
+// but also expose every original key and every variant so none are lost.
+const keyed = Object.fromEntries(Object.entries(habitats).map(([key, value]) => [areasKeyOf(key), value]));
+const grouped = {};
+for (const [key, value] of Object.entries(habitats)) {
+  (grouped[areasKeyOf(key)] ??= []).push({ name: nameOf(key), key, value });
+}
+const habitatVariants = Object.fromEntries(Object.entries(grouped).filter(([, list]) => list.length > 1));
 
 // One record per line makes client data updates reviewable.
-const block = (entries) => `{\n${entries.map(([key, value]) =>
-  `    ${JSON.stringify(key)}: ${JSON.stringify(value)}`).join(",\n")}\n  }`;
+const block = (object) => {
+  const rows = Object.entries(object).map(([key, value]) =>
+    `    ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+  return rows.length ? `{\n${rows.join(",\n")}\n  }` : "{}";
+};
+const variantsBlock = () => {
+  const rows = Object.entries(habitatVariants).map(([areasKey, list]) =>
+    `    ${JSON.stringify(areasKey)}: [\n${list.map((variant) => `      ${JSON.stringify(variant)}`).join(",\n")}\n    ]`);
+  return rows.length ? `{\n${rows.join(",\n")}\n  }` : "{}";
+};
 
 console.log(`// Generated from the local PokeCatch client by dev/extract-habitat-data.cjs.
 (function (root) {
   const data = {
-    habitats: ${block(Object.entries(keyed))},
-    encounters: ${block(Object.entries(encounters))},
+    habitats: ${block(keyed)},
+    habitatVariants: ${variantsBlock()},
+    habitatsByKey: ${block(habitats)},
+    encounters: ${block(encounters)},
   };
   if (typeof module === "object" && module.exports) module.exports = data;
   else root.PokecatchHabitatData = data;
