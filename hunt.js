@@ -8,8 +8,12 @@
   const SPECIES_SALT = 0;
   const LEVEL_SALT = 1;
   const HOUR = 3600000;
+  const MINUTE = 60000;
   const SEASONS = ["spring", "summer", "autumn", "winter"];
   const STAGE_ODDS = [70, 25, 5];
+  const PACE_WINDOW = 600000;
+  const PACE_GAP = 60000;
+  const PACE_MIN_BATTLES = 20;
 
   function phaseOf(now) {
     const hour = new Date(now).getHours();
@@ -29,6 +33,39 @@
       return fixed.length ? fixed[Math.floor(now / HOUR) % fixed.length] : undefined;
     }
     return fixed || undefined;
+  }
+
+  // Only the most recent 10 minutes count; a gap over a minute starts a new
+  // segment, and the trailing segment must cover at least 20 battles and a
+  // minute of wall clock before its rate is trusted.
+  function paceOf(samples, now = Date.now()) {
+    if (!Array.isArray(samples)) return null;
+    const recent = samples
+      .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.wildN))
+      .filter((sample) => now - +sample.at <= PACE_WINDOW)
+      .sort((a, b) => +a.at - +b.at);
+    if (recent.length < 2) return null;
+
+    let startIndex = recent.length - 1;
+    while (startIndex > 0 && +recent[startIndex].at - +recent[startIndex - 1].at <= PACE_GAP) {
+      startIndex -= 1;
+    }
+    const segment = recent.slice(startIndex);
+    const first = segment[0];
+    const last = segment[segment.length - 1];
+    const spanMs = +last.at - +first.at;
+    const battles = +last.wildN - +first.wildN;
+    if (spanMs < PACE_GAP || battles < PACE_MIN_BATTLES) return null;
+    return { perMinute: battles / (spanMs / MINUTE), spanMs, count: segment.length };
+  }
+
+  function formatEta(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "—";
+    const totalMinutes = Math.round(ms / MINUTE);
+    if (totalMinutes < 60) return `约 ${totalMinutes} 分钟`;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return minutes ? `约 ${hours} 小时 ${minutes} 分` : `约 ${hours} 小时`;
   }
 
   function create(deps) {
@@ -398,6 +435,41 @@
       };
     }
 
+    // With a pace, estimate the wall-clock time of each future battle so a
+    // shiny buff expiring mid-scan lowers the rate from that N onward.
+    function nextShinyTimed(save, now = Date.now(), pace) {
+      if (!pace) return nextShiny(save, now);
+      const start = readWildN(save);
+      const regionKey = chapterOf(save)?.region || null;
+      const seed = seedOf(save);
+      const end = start.value + SCAN_LIMIT;
+      for (let n = start.value; n < end; n++) {
+        const rate = rateFor(
+          save,
+          regionKey,
+          now + (n - start.value) / pace.perMinute * MINUTE,
+        );
+        if (roll(seed, n) < rate.rate) {
+          return {
+            start: start.value,
+            source: start.source,
+            n,
+            distance: n - start.value,
+            rate,
+            capped: false,
+          };
+        }
+      }
+      return {
+        start: start.value,
+        source: start.source,
+        n: null,
+        distance: null,
+        rate: rateFor(save, regionKey, now),
+        capped: true,
+      };
+    }
+
     // 节点一旦带上 roamer，就会一直按游走战处理，直到那只神兽被捕获；
     // 到期、换章不会改已经生成的节点，所以这里只看 caught。
     function roamerHere(save, node) {
@@ -443,7 +515,33 @@
       };
     }
 
-    function analyze(save, now = Date.now()) {
+    // 本轮第一只「闪且进化链包含目标」的节点；概率只算目标阶段，不乘闪率。
+    function findTargetShiny(run, targetId) {
+      if (targetId === null || !Number.isFinite(targetId) || !run || !Array.isArray(run.nodes)) {
+        return null;
+      }
+      for (const entry of run.nodes) {
+        if (!entry || !entry.shiny || !Array.isArray(entry.stages)) continue;
+        if (!entry.stages.some((stage) => stage.id === targetId)) continue;
+        let probability = 0;
+        for (const stage of entry.stages) {
+          if (stage.id === targetId) probability += stage.p;
+        }
+        return {
+          id: entry.base ? entry.base.id : null,
+          probability,
+          certainty: probability >= 0.999,
+          n: entry.n,
+          nodeIndex: entry.nodeIndex,
+          place: entry.place,
+          base: entry.base || null,
+          stages: entry.stages,
+        };
+      }
+      return null;
+    }
+
+    function analyze(save, now = Date.now(), options = {}) {
       if (!save) return { ok: false, reason: "no-save", battleShiny: false };
       const adv = save.adv;
       if (!adv) return { ok: false, reason: "no-adventure", battleShiny: false };
@@ -486,7 +584,13 @@
         };
       }
 
-      const next = nextShiny(save, now);
+      const pace = paceOf(options.paceSamples, now);
+      const start = readWildN(save);
+      const rateAtN = pace
+        ? (n) => rateFor(save, regionKey, now + (n - start.value) / pace.perMinute * MINUTE).rate
+        : () => rateFor(save, regionKey, now).rate;
+      const next = nextShinyTimed(save, now, pace);
+
       if (next.capped) {
         return {
           ok: false,
@@ -497,6 +601,20 @@
           regionKey,
         };
       }
+
+      const run = upcomingWild(save, now, rateAtN);
+      const nextShinyResult = { ...next, inRun: false, runNode: null };
+      if (next.n !== null) {
+        const entry = run.nodes.find((node) => node.n === next.n) || null;
+        if (entry) {
+          nextShinyResult.inRun = true;
+          nextShinyResult.runNode = entry;
+        }
+      }
+
+      const targetId = options.targetId === null || options.targetId === undefined
+        ? null
+        : +options.targetId;
 
       return {
         ok: true,
@@ -510,6 +628,15 @@
         distance: next.distance,
         rate: next.rate,
         node: mapNode(save, next.distance, now),
+        pace,
+        run,
+        nextShiny: nextShinyResult,
+        targetShiny: findTargetShiny(run, targetId),
+        conditions: {
+          phase: phaseOf(now),
+          weather: chapterWeather(chapter, now),
+          season: seasonOf(now),
+        },
       };
     }
 
@@ -520,6 +647,9 @@
       shinyAt,
       upcomingWild,
       nextShiny,
+      nextShinyTimed,
+      paceOf,
+      formatEta,
       mapNode,
       analyze,
       activePool,

@@ -482,3 +482,50 @@ test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 l
     { id: 9, w: 40, min: null, max: null },
   ]);
 });
+
+test("paceOf：最近 10 分钟、间隔断开与样本不足", () => {
+  const hunt = makeHunt();
+  const samples = Array.from({ length: 11 }, (_, i) => ({ at: NOW + i * 10000, wildN: 100 + i * 10 }));
+  const pace = hunt.paceOf(samples, NOW + 100000);
+  assert.equal(Math.round(pace.perMinute), 60);
+  assert.equal(pace.count, 11);
+
+  const gapped = [...samples.slice(0, 2), { at: NOW + 200000, wildN: 200 }];
+  assert.equal(hunt.paceOf(gapped, NOW + 200000), null);
+  assert.equal(hunt.paceOf([{ at: NOW, wildN: 100 }], NOW), null);
+});
+
+test("nextShinyTimed：buff 到期后使用较低率，N 晚于当前率", () => {
+  const hunt = makeHunt();
+  const save = baseSave({
+    wildN: 0,
+    buffs: { shiny: { key: "starf-berry", until: NOW + 1000 } },
+    adv: { chapter: 15, node: 0, nodes: [], battle: null },
+  });
+  const fast = hunt.nextShinyTimed(save, NOW, null);
+  const timed = hunt.nextShinyTimed(save, NOW, { perMinute: 60, spanMs: 60000, count: 60 });
+  assert.ok(timed.n >= fast.n);
+});
+
+test("analyze：目标闪概率与 certainty", () => {
+  const hunt = makeHunt({
+    qs: (value) => (value.includes("|wild|") ? 0 : 0.5),
+    pokemon: POKEMON,
+    evolutions: EVOLUTIONS,
+  });
+  const save = baseSave({
+    wildN: 100,
+    adv: {
+      chapter: 0,
+      node: 0,
+      battle: null,
+      nodes: [{ type: "wild", name: "x", pool: [{ id: 1, min: 20, max: 20, w: 1 }] }],
+    },
+  });
+  const result = hunt.analyze(save, NOW, { targetId: 2 });
+  assert.equal(result.run.nodes[0].shiny, true);
+  assert.equal(result.run.nodes[0].base.id, 1);
+  assert.equal(result.targetShiny.id, 1);
+  assert.ok(Math.abs(result.targetShiny.probability - 25 / 95) < 1e-9);
+  assert.equal(result.targetShiny.certainty, false);
+});
