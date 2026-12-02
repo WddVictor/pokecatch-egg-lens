@@ -413,6 +413,27 @@
         + `</div>`;
     }
 
+    function huntPanel(model) {
+      const data = model || {};
+      if (!data.ok) {
+        return `<div class="hunt" data-state="${esc(data.reason || "unknown")}">`
+          + `<p class="hunt-empty">${esc(data.message || "没有找到存档")}</p>`
+          + `</div>`;
+      }
+      return `<div class="hunt" data-state="ok">`
+        + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
+        + (data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
+        + (data.distanceText ? `<div class="hunt-next"><span>下一只闪</span><b>${esc(data.distanceText)}</b></div>` : "")
+        + (data.nodeText ? `<p class="hunt-node">${esc(data.nodeText)}</p>` : "")
+        + `<p class="hunt-rate"><span>闪光率</span><b>${esc(data.rateText || "—")}</b>`
+        + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
+        + `</p>`
+        + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
+        + `<p class="hunt-note">${esc(data.note || "只做预测，不会点击游戏。")}</p>`
+        + `</div>`;
+    }
+
+
     return {
       actionBar,
       eggCell,
@@ -421,6 +442,7 @@
       legend,
       dexChecklist,
       roamPanel,
+      huntPanel,
       assetUrl,
     };
   }

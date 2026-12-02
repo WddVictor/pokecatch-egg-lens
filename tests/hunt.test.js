@@ -1,0 +1,277 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const engine = require("../engine.js");
+const { chapters } = require("../dex-source-data.js");
+const huntModule = require("../hunt.js");
+
+const NOW = Date.UTC(2026, 11, 2, 12, 0);
+const SEED = { since: "2026-12-02", id: "00001" }; // qs("2026-12-02:00001|wild|36|0") < 1/2048
+
+function makeHunt(overrides = {}) {
+  return huntModule.create({
+    qs: overrides.qs || engine.qs,
+    regions: engine.REGIONS,
+    chapters: overrides.chapters || chapters,
+  });
+}
+
+const NODES = [
+  { type: "wild", name: "Route 42" },
+  { type: "trainer" },
+  { type: "wild", name: "Lake of Rage", roamer: 243 },
+  { type: "item" },
+  { type: "wild", name: "Route 43" },
+  { type: "wild", name: "Route 44" },
+];
+
+function baseSave(overrides = {}) {
+  const base = {
+    trainer: { ...SEED },
+    stats: { battles: 0 },
+    dex: {},
+    buffs: {},
+    roam: { at: {} },
+    wildN: 35,
+    adv: {
+      chapter: 15,
+      node: 0,
+      nodes: NODES.map((node) => ({ ...node })),
+      battle: null,
+    },
+  };
+  return {
+    ...base,
+    ...overrides,
+    adv: { ...base.adv, ...(overrides.adv || {}) },
+    roam: { ...base.roam, ...(overrides.roam || {}) },
+  };
+}
+
+function freeRoamer() {
+  return { at: { 243: { ch: 15, until: NOW + 1000 } }, caught: [] };
+}
+
+function rollOf(n) {
+  return engine.qs(`${SEED.since}:${SEED.id}|wild|${n}|0`);
+}
+
+test("readWildN：有 wildN 用 wildN，缺失回退 stats.battles，0 有效", () => {
+  const hunt = makeHunt();
+  assert.deepEqual(hunt.readWildN({ wildN: 42 }), { value: 42, source: "wildN" });
+  assert.deepEqual(hunt.readWildN({ stats: { battles: 17 } }), { value: 17, source: "battles" });
+  assert.deepEqual(hunt.readWildN({ wildN: 0 }), { value: 0, source: "wildN" });
+});
+
+test("rateFor：基础率、地区图鉴 ×2、星桃果 ×2 与到期", () => {
+  const hunt = makeHunt();
+  const base = hunt.rateFor(baseSave(), "johto", NOW);
+  assert.equal(base.base, 1 / 2048);
+  assert.equal(base.regionBonus, 1);
+  assert.equal(base.buffMult, 1);
+  assert.equal(base.rate, 1 / 2048);
+
+  const dex = {};
+  for (let id = 1; id <= 151; id++) dex[id] = 1;
+  const complete = hunt.rateFor(baseSave({ dex }), "kanto", NOW);
+  assert.equal(complete.regionBonus, 2);
+  assert.equal(complete.rate, 2 / 2048);
+
+  const active = hunt.rateFor(baseSave({
+    buffs: { shiny: { key: "starf-berry", until: NOW + 1000 } },
+  }), "johto", NOW);
+  assert.equal(active.buffMult, 2);
+  assert.equal(active.buffKey, "starf-berry");
+  assert.equal(active.rate, 2 / 2048);
+
+  const expired = hunt.rateFor(baseSave({
+    buffs: { shiny: { key: "starf-berry", until: NOW - 1 } },
+  }), "johto", NOW);
+  assert.equal(expired.buffMult, 1);
+  assert.equal(expired.buffKey, null);
+
+  const both = hunt.rateFor(baseSave({
+    dex,
+    buffs: { shiny: { key: "starf-berry", until: NOW + 1000 } },
+  }), "kanto", NOW);
+  assert.equal(both.rate, 4 / 2048);
+
+  const unknown = hunt.rateFor(baseSave({
+    buffs: { shiny: { key: "mystery-berry", until: NOW + 1000 } },
+  }), "johto", NOW);
+  assert.equal(unknown.buffMult, 1);
+
+  const proto = hunt.rateFor(baseSave({
+    buffs: { shiny: { key: "toString", until: NOW + 1000 } },
+  }), "johto", NOW);
+  assert.equal(proto.buffMult, 1);
+
+  const boundary = hunt.rateFor(baseSave({
+    buffs: { shiny: { key: "starf-berry", until: NOW } },
+  }), "johto", NOW);
+  assert.equal(boundary.buffMult, 1);
+
+  const almost = {};
+  for (let id = 1; id <= 151; id++) almost[id] = 1;
+  delete almost[25];
+  const incomplete = hunt.rateFor(baseSave({ dex: almost }), "kanto", NOW);
+  assert.equal(incomplete.regionBonus, 1);
+});
+
+test("nextShiny：从 wildN 扫描到第 36 只，距离为 6", () => {
+  const hunt = makeHunt();
+  const result = hunt.nextShiny(baseSave({ wildN: 30 }), NOW);
+  assert.equal(result.start, 30);
+  assert.equal(result.source, "wildN");
+  assert.equal(result.n, 36);
+  assert.equal(result.distance, 6);
+  assert.equal(result.capped, false);
+  assert.ok(rollOf(35) >= result.rate.rate);
+  assert.ok(rollOf(36) < result.rate.rate);
+  assert.equal(hunt.nextShiny(baseSave({ wildN: 36 }), NOW).distance, 0);
+});
+
+test("nextShiny：扫描上限返回 capped", () => {
+  const hunt = makeHunt({ qs: () => 0.5 });
+  const result = hunt.nextShiny(baseSave({ wildN: 0 }), NOW);
+  assert.equal(result.capped, true);
+  assert.equal(result.n, null);
+  assert.equal(result.distance, null);
+});
+
+test("mapNode：本章游走神兽节点不计入普通野外", () => {
+  const hunt = makeHunt();
+  const save = baseSave({ roam: freeRoamer() });
+
+  const first = hunt.mapNode(save, 0, NOW);
+  assert.equal(first.available, true);
+  assert.equal(first.inChapter, true);
+  assert.equal(first.nodeIndex, 0);
+  assert.equal(first.ordinal, 1);
+  assert.equal(first.name, "Route 42");
+  assert.equal(first.remaining, 3);
+
+  const second = hunt.mapNode(save, 1, NOW);
+  assert.equal(second.nodeIndex, 4);
+  assert.equal(second.ordinal, 2);
+  assert.equal(second.name, "Route 43");
+
+  const third = hunt.mapNode(save, 2, NOW);
+  assert.equal(third.nodeIndex, 5);
+  assert.equal(third.ordinal, 3);
+  assert.equal(third.name, "Route 44");
+
+  const beyond = hunt.mapNode(save, 3, NOW);
+  assert.equal(beyond.inChapter, false);
+  assert.equal(beyond.nodeIndex, null);
+  assert.equal(beyond.remaining, 3);
+});
+
+test("mapNode：游走神兽到期不影响已生成节点", () => {
+  const hunt = makeHunt();
+  const save = baseSave({ roam: { at: { 243: { ch: 15, until: NOW - 1 } }, caught: [] } });
+  const second = hunt.mapNode(save, 1, NOW);
+  assert.equal(second.nodeIndex, 4);
+  assert.equal(second.name, "Route 43");
+});
+
+test("mapNode：游走神兽捕获后按普通野外计数", () => {
+  const hunt = makeHunt();
+  const save = baseSave({ roam: { at: { 243: { ch: 15, until: NOW + 1000 } }, caught: [243] } });
+  const second = hunt.mapNode(save, 1, NOW);
+  assert.equal(second.nodeIndex, 2);
+  assert.equal(second.name, "Lake of Rage");
+  assert.equal(second.remaining, 4);
+});
+
+test("mapNode：战斗中从下一个节点开始", () => {
+  const hunt = makeHunt();
+  const save = baseSave({
+    roam: freeRoamer(),
+    adv: { node: 0, battle: { kind: "wild" } },
+  });
+  const node = hunt.mapNode(save, 0, NOW);
+  assert.equal(node.nodeIndex, 4);
+  assert.equal(node.name, "Route 43");
+  assert.equal(node.remaining, 2);
+});
+
+test("mapNode：特殊模式与无节点状态", () => {
+  const hunt = makeHunt();
+  assert.equal(hunt.mapNode(baseSave({ adv: { event: {} } }), 0, NOW).reason, "special");
+  assert.equal(hunt.mapNode({}, 0, NOW).reason, "no-adventure");
+  assert.equal(hunt.mapNode(baseSave({ adv: { nodes: [] } }), 0, NOW).reason, "no-nodes");
+});
+
+test("analyze：组合章节、闪光编号与节点位置", () => {
+  const hunt = makeHunt();
+  const result = hunt.analyze(baseSave({ wildN: 35, roam: freeRoamer() }), NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.chapterIndex, 15);
+  assert.equal(result.chapterName, "昆虫徽章");
+  assert.equal(result.regionKey, "johto");
+  assert.equal(result.start, 35);
+  assert.equal(result.source, "wildN");
+  assert.equal(result.nextN, 36);
+  assert.equal(result.distance, 1);
+  assert.equal(result.node.name, "Route 43");
+  assert.equal(result.node.ordinal, 2);
+  assert.equal(result.battleShiny, false);
+});
+
+test("analyze：无存档、无冒险进度、特殊模式与扫描上限", () => {
+  const hunt = makeHunt();
+  assert.equal(hunt.analyze(null, NOW).reason, "no-save");
+  assert.equal(hunt.analyze({}, NOW).reason, "no-adventure");
+  assert.equal(hunt.analyze(baseSave({ adv: { event: {} } }), NOW).reason, "special");
+  assert.equal(makeHunt({ qs: () => 0.5 }).analyze(baseSave({ wildN: 0 }), NOW).reason, "scan-limit");
+});
+
+test("analyze：wildN 缺失时用 stats.battles 起算", () => {
+  const hunt = makeHunt();
+  const result = hunt.analyze(baseSave({
+    wildN: undefined,
+    stats: { battles: 35 },
+    roam: freeRoamer(),
+  }), NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.start, 35);
+  assert.equal(result.source, "battles");
+  assert.equal(result.nextN, 36);
+  assert.equal(result.distance, 1);
+});
+
+test("analyze：战斗中的节点偏移与 wildN 一致", () => {
+  const hunt = makeHunt();
+  const result = hunt.analyze(baseSave({
+    wildN: 35,
+    roam: freeRoamer(),
+    adv: { node: 0, battle: { kind: "wild", enemies: [{ id: 25 }] } },
+  }), NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.distance, 1);
+  assert.equal(result.node.nodeIndex, 5);
+  assert.equal(result.node.name, "Route 44");
+  assert.equal(result.node.ordinal, 2);
+  assert.equal(result.node.remaining, 2);
+});
+
+test("analyze：当前战斗本身是闪", () => {
+  const hunt = makeHunt();
+  const result = hunt.analyze(baseSave({
+    wildN: 100,
+    adv: { battle: { kind: "wild", enemies: [{ id: 25, shiny: true }] } },
+  }), NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.battleShiny, true);
+  assert.equal(result.nextN, null);
+});
+
+test("analyze：当前闪优先于扫描上限", () => {
+  const hunt = makeHunt({ qs: () => 0.5 });
+  const result = hunt.analyze(baseSave({
+    wildN: 0,
+    adv: { battle: { kind: "wild", enemies: [{ id: 25, shiny: true }] } },
+  }), NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.battleShiny, true);
+});
