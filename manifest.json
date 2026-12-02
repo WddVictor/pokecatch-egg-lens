@@ -19,6 +19,7 @@
         "engine.js",
         "dex-planner.js",
         "dex-source-data.js",
+        "dex-habitat-data.js",
         "dex-acquisition.js",
         "roam.js",
         "roam-pacing.js",

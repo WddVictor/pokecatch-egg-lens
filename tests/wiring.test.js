@@ -32,6 +32,12 @@ test("wiring：styles.js 有巡猎样式且无动画", () => {
   assert.doesNotMatch(styles, /@keyframes/);
 });
 
+test("wiring：habitat 数据在 hunt.js 之前加载", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("dex-habitat-data.js") >= 0);
+  assert.ok(scripts.indexOf("dex-habitat-data.js") < scripts.indexOf("hunt.js"));
+});
+
 test("wiring：roam-pacing.js 在 roam.js 与 content.js 之间加载", () => {
   const scripts = manifest.content_scripts[0].js;
   const roamIndex = scripts.indexOf("roam.js");
