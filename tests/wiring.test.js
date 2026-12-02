@@ -127,3 +127,37 @@ test("wiring：道馆节点不再误停", () => {
   assert.doesNotMatch(content, /需要手动开始道馆战/);
   assert.doesNotMatch(content, /adv\.nodes\[adv\.node\]\?\.type === "gym"/);
 });
+
+test("wiring：quest-data.js 和 quest.js 在 content.js 之前", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("quest-data.js") >= 0);
+  assert.ok(scripts.indexOf("quest.js") > scripts.indexOf("quest-data.js"));
+  assert.ok(scripts.indexOf("content.js") > scripts.indexOf("quest.js"));
+});
+
+test("wiring：content.js 有任务入口、渲染、天气读取和交互", () => {
+  assert.match(content, /PokecatchQuest\.create/);
+  assert.match(content, /show-quest/);
+  assert.match(content, /renderQuest/);
+  assert.match(content, /readSceneWeather/);
+  assert.match(content, /\.quest-view/);
+  assert.match(content, /screen === "quest"/);
+  assert.match(content, /data-quest-filter/);
+  assert.match(content, /data-quest-toggle/);
+  assert.match(content, /data-quest-dex/);
+  assert.match(content, /openDexFor/);
+});
+
+test("wiring：content.js 不自行生成 quest-view 容器", () => {
+  assert.doesNotMatch(content, /class="quest-view"/);
+});
+
+test("wiring：styles.js 有任务样式且无动画", () => {
+  assert.match(styles, /\.quest-view/);
+  assert.match(styles, /\.quest-card/);
+  assert.match(styles, /\.quest-progress/);
+  assert.match(styles, /\.quest-badge/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+  assert.doesNotMatch(styles, /@keyframes/);
+});

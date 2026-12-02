@@ -27,6 +27,12 @@
     pokemon: pokemonData,
     evolutions: self.PokecatchEggData.evolutions,
   });
+  const quest = self.PokecatchQuest.create({
+    data: self.PokecatchEggData,
+    chapters: self.PokecatchDexSourceData.chapters,
+    regions: self.PokecatchEggEngine.REGIONS,
+    questData: self.PokecatchQuestData,
+  });
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
@@ -96,6 +102,10 @@
   let lastDexHtml = "";
   let dexStatus = "all";
   const openedDex = new Set();
+  let lastQuestHtml = "";
+  let lastQuestMinute = "";
+  let questStatus = "all";
+  const openedQuests = new Set();
   let lastHuntKey = "";
   let renderRows = new Map();
   let incubatingEggs = [];
@@ -565,6 +575,83 @@
     if (empty) {
       empty.hidden = !(query || dexStatus !== "all") || !cards.length || matches > 0;
     }
+  }
+
+  function readSceneWeather() {
+    const arena = document.querySelector("#arena");
+    const key = arena && arena.dataset ? arena.dataset.weather : null;
+    if (!key) return null;
+    const save = readSave();
+    return { key, chapter: save && save.adv ? save.adv.chapter : null };
+  }
+
+  function renderQuest(save) {
+    const now = Date.now();
+    const date = new Date(now);
+    lastQuestMinute = `${date.getHours()}:${date.getMinutes()}`;
+    const model = quest.build(save, now, { weather: readSceneWeather() });
+    const badge = shadow.querySelector(".quest-badge");
+    const valid = model.hasSave && model.hasData;
+    badge.hidden = !valid;
+    if (valid) badge.textContent = `可做 ${model.counts.ready}`;
+
+    if (screen !== "quest") return;
+    const html = components.questChecklist(model);
+    if (html === lastQuestHtml) {
+      filterQuest();
+      return;
+    }
+    // components.questChecklist 自带 .quest-view 滚动容器；直接替换它，避免再套一层。
+    const current = shadow.querySelector(".quest-view");
+    const scrollTop = current ? current.scrollTop : 0;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const next = template.content.firstElementChild;
+    if (!next) return;
+    if (current) current.replaceWith(next);
+    else shadow.querySelector(".panel").appendChild(next);
+    for (const entries of next.querySelectorAll("[data-quest-entries]")) {
+      const id = entries.dataset.questEntries;
+      const open = openedQuests.has(id);
+      entries.hidden = !open;
+      const toggle = next.querySelector(`[data-quest-toggle="${id}"]`);
+      if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    }
+    filterQuest();
+    next.scrollTop = scrollTop;
+    lastQuestHtml = html;
+  }
+
+  function filterQuest() {
+    if (!shadow) return;
+    for (const chip of shadow.querySelectorAll("[data-quest-filter]")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.questFilter === questStatus));
+    }
+    const cards = shadow.querySelectorAll(".quest-card");
+    let visible = 0;
+    for (const card of cards) {
+      const matches = questStatus === "all" || card.dataset.status === questStatus;
+      card.hidden = !matches;
+      if (matches) visible++;
+    }
+    for (const group of shadow.querySelectorAll("[data-quest-group]")) {
+      group.hidden = questStatus !== "all" && group.dataset.questGroup !== questStatus;
+    }
+    const empty = shadow.querySelector(".quest-empty");
+    if (empty && cards.length) empty.hidden = questStatus === "all" || visible > 0;
+  }
+
+  function openDexFor(region, id, name) {
+    const regionSelect = shadow.querySelector(".dex-filter-region");
+    regionSelect.value = region || "";
+    showScreen("dex");
+    dexStatus = "all";
+    updateDexStatus();
+    shadow.querySelector(".dex-filter-query").value = name || `#${id}`;
+    filterDex();
+    const card = shadow.querySelector(`.dex-card[data-id="${id}"]`);
+    if (card) card.scrollIntoView({ block: "center" });
+    else showDexToast("图鉴里没有找到这只");
   }
 
   // ---- 游走挂机 ---------------------------------------------------------
@@ -1928,6 +2015,7 @@
     else if (screen === "dex") renderDex(save);
     else if (screen === "roam") renderRoam(save);
     else if (screen === "hunt") renderHunt(save);
+    else if (screen === "quest") renderQuest(save);
   }
 
   function showScreen(next) {
@@ -1952,7 +2040,9 @@
           ? "游走挂机"
           : screen === "hunt"
             ? "巡猎"
-            : "助手";
+            : screen === "quest"
+              ? "任务"
+              : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
@@ -1960,13 +2050,18 @@
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
+    const questView = shadow.querySelector(".quest-view");
+    if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
     if (screen === "hunt") renderHuntTarget();
-    if (screen === "menu") refreshBgState();
+    if (screen === "menu") {
+      renderQuest(readSave());
+      refreshBgState();
+    }
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
       ? shadow.querySelector('[data-act="show-eggs"]')
@@ -1998,6 +2093,7 @@
           <button class="assistant-choice" data-act="show-dex" type="button">
             <span>图鉴补全</span><span class="dex-badge" hidden></span>
           </button>
+          <button class="assistant-choice" data-act="show-quest" type="button"><span>任务</span><span class="quest-badge" hidden></span></button>
           <button class="assistant-choice" data-act="show-roam" type="button">
             <span>游走挂机</span><span class="roam-badge" hidden></span>
           </button>
@@ -2113,6 +2209,7 @@
           case "show-dex": showScreen("dex"); break;
           case "show-roam": showScreen("roam"); break;
           case "show-hunt": showScreen("hunt"); break;
+          case "show-quest": showScreen("quest"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "hunt-clear": setHuntTarget(null); break;
@@ -2122,6 +2219,29 @@
             render();
             break;
         }
+        return;
+      }
+      const questFilter = target.closest("[data-quest-filter]");
+      if (questFilter) {
+        questStatus = questFilter.dataset.questFilter;
+        filterQuest();
+        return;
+      }
+      const questToggle = target.closest("[data-quest-toggle]");
+      if (questToggle) {
+        const id = questToggle.dataset.questToggle;
+        const entries = shadow.querySelector(`[data-quest-entries="${id}"]`);
+        if (!entries) return;
+        const open = entries.hidden;
+        entries.hidden = !open;
+        questToggle.setAttribute("aria-expanded", String(open));
+        if (open) openedQuests.add(id);
+        else openedQuests.delete(id);
+        return;
+      }
+      const questDex = target.closest("[data-quest-dex]");
+      if (questDex) {
+        openDexFor(questDex.dataset.region, Number(questDex.dataset.questDex), questDex.dataset.name);
         return;
       }
       const dexFilter = target.closest("[data-dex-filter]");
@@ -2259,6 +2379,12 @@
       else updateRoamLive();
     } else if (screen === "hunt") {
       renderHunt(changed ? parseSave(text) : lastSave);
+    } else if (screen === "quest") {
+      const now = new Date();
+      const minute = `${now.getHours()}:${now.getMinutes()}`;
+      if (changed || minute !== lastQuestMinute) {
+        renderQuest(changed ? parseSave(text) : lastSave);
+      }
     }
   }
 
