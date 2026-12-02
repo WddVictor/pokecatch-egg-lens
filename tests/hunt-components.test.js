@@ -75,3 +75,34 @@ test("huntPanel：空模型不抛错", () => {
   const html = comp.huntPanel({});
   assert.match(html, /没有找到存档/);
 });
+
+test("huntPanel：目标闪主卡显示概率与 ETA", () => {
+  const html = comp.huntPanel(model({
+    target: { id: 263, name: "蛇纹熊", number: "263" },
+    targetShiny: {
+      n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟",
+      place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3,
+      probabilityText: "74%", certainty: false, stages: [{ name: "直冲熊", p: 0.26 }],
+    },
+    nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "74%", inRun: true },
+    upcoming: [{ n: 73376, place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, shiny: true, targetProbability: "74%", stages: [{ name: "直冲熊", p: 0.26 }] }],
+  }));
+  assert.match(html, /目标闪/);
+  assert.match(html, /蛇纹熊/);
+  assert.match(html, /目标概率 74%/);
+  assert.match(html, /约 6 分钟/);
+  assert.match(html, /data-shiny="true"/);
+  assert.match(html, /data-target="true"/);
+});
+
+test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来", () => {
+  const html = comp.huntPanel(model({
+    target: { id: 25, name: "皮卡丘", number: "025" },
+    targetShiny: null,
+    nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "0%", inRun: true },
+    upcoming: [],
+  }));
+  assert.match(html, /本轮内没有目标闪/);
+  assert.match(html, /不是目标/);
+  assert.doesNotMatch(html, /即将到来/);
+});

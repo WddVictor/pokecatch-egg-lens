@@ -28,6 +28,8 @@
     return `${(+rate * 100).toFixed(+rate < 0.01 ? 3 : 2)}%`;
   };
 
+  const trimPct = (rate) => pct(rate).replace(/\.?0+%$/, "%");
+
   function assetScope() {
     if (typeof self !== "undefined" && self) return self;
     return fallbackRoot;
@@ -439,16 +441,94 @@
           + `<p class="hunt-empty">${esc(data.message || "没有找到存档")}</p>`
           + `</div>`;
       }
+      const target = data.target || null;
+      const targetShiny = data.targetShiny || null;
+      const nextShiny = data.nextShiny || null;
+      const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+
+      const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
+        .filter((stage) => stage && stage.name)
+        .map((stage) => `<span class="hunt-stage">${esc(stage.name)}`
+          + (stage.p != null && Number.isFinite(+stage.p) ? ` ${esc(trimPct(stage.p))}` : "")
+          + `</span>`)
+        .join("");
+
+      const targetCard = target
+        ? `<div class="hunt-target-card">`
+          + `<div class="hunt-target-head"><span>目标</span><b>${esc(target.name || "—")}</b>`
+          + (target.number != null ? `<em>#${esc(target.number)}</em>` : "")
+          + `</div>`
+          + (targetShiny
+            ? `<p class="hunt-target-shiny"><span>目标闪</span><b>N ${esc(targetShiny.n)}</b>`
+              + (targetShiny.distanceText ? `<em>${esc(targetShiny.distanceText)}</em>` : "")
+              + (targetShiny.etaText ? `<em>${esc(targetShiny.etaText)}</em>` : "")
+              + `</p>`
+              + `<p class="hunt-target-where">${esc(targetShiny.place || "—")} · ${esc(targetShiny.baseName || "—")}`
+              + (targetShiny.level != null ? ` · Lv.${esc(targetShiny.level)}` : "")
+              + `</p>`
+              + `<p class="hunt-target-prob">`
+              + (targetShiny.certainty ? "确定" : `目标概率 ${esc(targetShiny.probabilityText || "—")}`)
+              + `</p>`
+              + (stageHtml(targetShiny.stages)
+                ? `<p class="hunt-target-stages">${stageHtml(targetShiny.stages)}</p>`
+                : "")
+            : `<p class="hunt-target-empty">本轮内没有目标闪</p>`)
+          + `</div>`
+        : "";
+
+      const nextShinyRow = nextShiny
+        ? `<div class="hunt-next-any"><span>下一只闪（任意）</span>`
+          + (nextShiny.distanceText ? `<b>${esc(nextShiny.distanceText)}</b>` : "")
+          + (nextShiny.etaText ? `<em>${esc(nextShiny.etaText)}</em>` : "")
+          + (nextShiny.probabilityText != null
+            ? `<em>${nextShiny.probabilityText === "0%"
+              ? "不是目标"
+              : `目标概率 ${esc(nextShiny.probabilityText)}`}</em>`
+            : "")
+          + `</div>`
+        : "";
+
+      const targetInChain = (row) => {
+        if (!target) return false;
+        if (row.baseId != null && target.id != null && String(row.baseId) === String(target.id)) return true;
+        if (row.baseName && target.name && row.baseName === target.name) return true;
+        if (Array.isArray(row.stages)
+          && row.stages.some((stage) => stage && target.name && stage.name === target.name)) return true;
+        if (row.targetProbability == null || row.targetProbability === "") return false;
+        const probability = parseFloat(String(row.targetProbability));
+        return !Number.isFinite(probability) || probability > 0;
+      };
+
+      const upcomingRows = upcoming.map((row) => `<li class="hunt-row"`
+        + ` data-shiny="${row.shiny ? "true" : "false"}"`
+        + (targetInChain(row) ? ` data-target="true"` : "")
+        + `>`
+        + `<span class="hunt-row-n">N ${esc(row.n)}</span>`
+        + `<span class="hunt-row-place">${esc(row.place || "—")}</span>`
+        + `<b class="hunt-row-name">${esc(row.baseName || "—")}`
+        + (row.level != null ? ` Lv.${esc(row.level)}` : "")
+        + `</b>`
+        + (stageHtml(row.stages)
+          ? `<span class="hunt-row-stages">${stageHtml(row.stages)}</span>`
+          : "")
+        + `</li>`).join("");
+
       return `<div class="hunt" data-state="ok">`
         + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
         + (data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
+        + targetCard
+        + nextShinyRow
         + (data.distanceText ? `<div class="hunt-next"><span>下一只闪</span><b>${esc(data.distanceText)}</b></div>` : "")
         + (data.nodeText ? `<p class="hunt-node">${esc(data.nodeText)}</p>` : "")
         + `<p class="hunt-rate"><span>闪光率</span><b>${esc(data.rateText || "—")}</b>`
         + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
         + `</p>`
         + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
+        + (upcomingRows ? `<ul class="hunt-upcoming">${upcomingRows}</ul>` : "")
+        + (data.paceText ? `<p class="hunt-pace">${esc(data.paceText)}</p>` : "")
+        + (data.conditionsText ? `<p class="hunt-conditions">${esc(data.conditionsText)}</p>` : "")
         + `<p class="hunt-note">${esc(data.note || "只做预测，不会点击游戏。")}</p>`
+        + (data.caveatText ? `<p class="hunt-caveat">${esc(data.caveatText)}</p>` : "")
         + `</div>`;
     }
 
