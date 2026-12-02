@@ -59,7 +59,7 @@
 - `data.js`：从本地游戏 bundle 提取的全国图鉴中文名、进化链、传说/幻兽标记。
 - `engine.js`：复刻游戏的确定性 `Qs/Gn` 随机函数与培育屋规则，预测当前亲本组合的未来蛋并计入待用果。
 - `dex-planner.js`：从普通或压缩存档读取持有个体，按本地进化规则和库存计算当前地区的图鉴缺口。
-- `dex-source-data.js`、`dex-acquisition.js`：从本地游戏客户端提取的章节、野外遭遇、固定遭遇和剧情奖励；结合存档中的进度与领取记录计算来源状态。更新数据时可用 `node --expose-internals dev/extract-dex-sources.cjs <本地游戏脚本> <本地中文语言包> > dex-source-data.js` 重新提取。
+- `dex-source-data.js`、`dex-acquisition.js`：从本地游戏客户端提取的章节、野外遭遇、固定遭遇和剧情奖励；结合存档中的进度与领取记录计算来源状态。原始客户端和语言包放在 `dev/local/`（已 gitignore，不入库），更新流程见 `dev/README.md`；常用命令：`node --expose-internals dev/extract-dex-sources.cjs dev/local/pokecatch-app.js dev/local/pokecatch-lang-zh.js > dex-source-data.js`。
 - `dex-checklist.js`：组合进化、野外/剧情/化石/固定遭遇和游走神兽来源，计算每只缺失宝可梦的分组、首选来源、天气/时段 chip 与地图跳转描述。
 - `roam.js`：游走神兽分组、解锁徽章、天气、停留时间与基础捕获率；只读 `roam.at`、`roam.caught`、`legTries` 与个体 `tries`。`content.js` 负责检测状态，并通过游戏自己的地图、地区标签和「重新开始」按钮执行前往/重开。
 - `hunt.js`：只读 `wildN`、`stats.battles`、章节节点、图鉴登记与 `buffs.shiny`，用 `Qs` 复刻普通野外闪光判定，并把闪光编号映射到本章的下一步野外节点。
