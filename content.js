@@ -26,6 +26,8 @@
     habitats: self.PokecatchHabitatData,
     pokemon: pokemonData,
     evolutions: self.PokecatchEggData.evolutions,
+    wildModel: self.PokecatchWildModel,
+    wildData: self.PokecatchWildData,
   });
   const quest = self.PokecatchQuest.create({
     data: self.PokecatchEggData,
@@ -58,6 +60,10 @@
   const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
   const HUNT_CAVEAT_WEATHER_UNKNOWN =
     "基础形态确定（天气未知时按无天气估算）；最终形态按阶段概率随机。";
+  const HUNT_CAVEAT_ESTIMATE =
+    "基础形态确定；最终形态按阶段概率随机。当前区域天气来自游戏，后续节点天气按模型推算。";
+  const HUNT_CAVEAT_MODEL =
+    "基础形态确定；最终形态按阶段概率随机。当前区域天气按模型推算，后续节点天气为估算。";
   const ROAM_DEFAULT_ATTEMPTS = 50;
   const ROAM_DEFAULT_STOP = "23:30";
   const parseLimit = (value, fallback = 0) => {
@@ -1075,7 +1081,12 @@
     recordPace(readSave());
   }
 
-  const huntName = (id) => (id != null && pokemonData[id] ? pokemonData[id].name : "—");
+  const huntName = (id) => {
+    if (id == null) return "—";
+    if (typeof hunt.nameOf === "function") return hunt.nameOf(id);
+    return pokemonData[id] ? pokemonData[id].name : "—";
+  };
+  const huntBaseOf = (id) => (typeof hunt.baseOf === "function" ? hunt.baseOf(id) : +id);
   const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
     .filter((stage) => stage && stage.id != null)
     .map((stage) => ({ name: huntName(stage.id), p: stage.p }));
@@ -1093,17 +1104,61 @@
     let probability = 0;
     let matched = false;
     for (const stage of entry.stages) {
-      if (!stage || stage.id !== targetId) continue;
+      if (!stage) continue;
+      if (stage.id !== targetId && huntBaseOf(stage.id) !== targetId) continue;
       probability += +stage.p || 0;
       matched = true;
     }
     return matched ? probability : 0;
   };
 
+  // The game's zone panel marks the current phase/weather with 现在; the
+  // current weather can also appear in the forecast line ("下雨 持续到2:00").
+  function readGameConditions() {
+    const active = new Set();
+    for (const el of document.querySelectorAll("[data-cond]")) {
+      const cond = el.getAttribute("data-cond");
+      if (!cond) continue;
+      if ((el.textContent || "").includes("现在")) active.add(cond);
+    }
+    const zone = document.querySelector("#zone-panel");
+    const zoneText = zone ? zone.textContent || "" : "";
+    const labels = {
+      storm: /雷暴|雷雨/,
+      rain: /下雨|雨天/,
+      snow: /下雪/,
+      blizzard: /暴风雪/,
+      sun: /晴天/,
+      sand: /沙暴/,
+      ash: /火山灰/,
+      fog: /起雾|雾天/,
+      wind: /起风/,
+      gale: /强风/,
+    };
+    if (!["rain", "storm", "snow", "blizzard", "sun", "sand", "ash", "fog", "wind", "gale"].some((key) => active.has(key))) {
+      for (const [key, pattern] of Object.entries(labels)) {
+        if (new RegExp(`${pattern.source}[^。；\\n]{0,24}(现在|持续)`).test(zoneText)) {
+          active.add(key);
+          break;
+        }
+      }
+    }
+    const phase = active.has("night") ? "night" : active.has("morning") ? "morning" : active.has("day") ? "day" : undefined;
+    const weather = ["rain", "storm", "snow", "blizzard", "sun", "ash", "sand", "fog", "wind", "gale"]
+      .find((key) => active.has(key));
+    const season = ["spring", "summer", "autumn", "winter"].find((key) => active.has(key));
+    const result = {};
+    if (phase) result.phase = phase;
+    if (weather) result.weather = weather;
+    if (season) result.season = season;
+    return Object.keys(result).length ? result : null;
+  }
+
   function huntModel(save) {
     let info;
+    const gameConditions = readGameConditions();
     try {
-      info = hunt.analyze(save, Date.now(), { targetId: huntTargetId, paceSamples });
+      info = hunt.analyze(save, Date.now(), { targetId: huntTargetId, paceSamples, conditions: gameConditions });
     } catch (error) {
       return { ok: false, reason: "error", message: "存档格式暂时无法解析" };
     }
@@ -1219,9 +1274,10 @@
 
     const conditions = info.conditions || {};
     const weatherKnown = conditions.weather != null;
+    const weatherSource = conditions.weatherSource;
     const conditionsText = [
       HUNT_PHASE_NAMES[conditions.phase],
-      weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按无天气估算",
+      conditions.indoor ? "室内" : (weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按推算估算"),
       HUNT_SEASON_NAMES[conditions.season],
     ].filter(Boolean).join(" · ");
 
@@ -1247,7 +1303,11 @@
       paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
       conditionsText,
       note: notes.join(" "),
-      caveatText: weatherKnown ? HUNT_CAVEAT : HUNT_CAVEAT_WEATHER_UNKNOWN,
+      caveatText: conditions.indoor
+        ? HUNT_CAVEAT
+        : !weatherKnown
+          ? HUNT_CAVEAT_WEATHER_UNKNOWN
+          : weatherSource === "game" ? HUNT_CAVEAT_ESTIMATE : HUNT_CAVEAT_MODEL,
     };
   }
 

@@ -119,8 +119,20 @@ test("wiring：content.js 接入 habitat、目标搜索与 pace", () => {
 test("wiring：content.js 有巡猎空节点与天气未知提示", () => {
   assert.match(content, /等待游戏生成节点/);
   assert.match(content, /当前无法定位节点/);
-  assert.match(content, /天气未知，按无天气估算/);
+  assert.match(content, /天气未知，按推算估算/);
   assert.match(content, /基础形态确定（天气未知时按无天气估算）/);
+});
+
+test("wiring：content.js 接入 wild-model 与游戏条件", () => {
+  assert.match(content, /PokecatchWildModel/);
+  assert.match(content, /PokecatchWildData/);
+  assert.match(content, /readGameConditions/);
+  assert.match(content, /\[data-cond\]/);
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("dex-wild-data.js") >= 0);
+  assert.ok(scripts.indexOf("dex-wild-data.js") < scripts.indexOf("hunt.js"));
+  assert.ok(scripts.indexOf("wild-model.js") >= 0);
+  assert.ok(scripts.indexOf("wild-model.js") < scripts.indexOf("hunt.js"));
 });
 
 test("wiring：道馆节点不再误停", () => {

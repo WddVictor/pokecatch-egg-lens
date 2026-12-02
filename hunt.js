@@ -84,7 +84,47 @@
     const habitatVariants = habitats.habitatVariants || {};
     const habitatsByKey = habitats.habitatsByKey || {};
     const encounters = habitats.encounters || {};
+    const wildModel = deps && deps.wildModel;
+    const wildData = deps && deps.wildData;
+    const wildForms = new Map(((wildData && wildData.forms) || []).map((form) => [+form.id, form]));
+    const wildFormBase = (wildData && wildData.formBase) || {};
     if (typeof qs !== "function") throw new Error("hunt: qs is required");
+
+    function wildFor(save, now, conditions) {
+      if (!wildModel || typeof wildModel.create !== "function" || !wildData) return null;
+      try {
+        return wildModel.create({
+          wild: wildData,
+          habitat: habitats,
+          pokemon: pokemon || {},
+          evolutions: evolutions || {},
+          save: save || {},
+          now,
+          conditions: conditions || null,
+        });
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function nameOf(id) {
+      const numeric = +id;
+      if (pokemon && pokemon[numeric] && pokemon[numeric].name) return pokemon[numeric].name;
+      const form = wildForms.get(numeric);
+      if (form) {
+        const base = pokemon && pokemon[form.base];
+        return `${base && base.name ? base.name : "#" + form.base} (${form.form || form.name || form.id})`;
+      }
+      return `#${numeric}`;
+    }
+
+    function baseOf(id) {
+      const numeric = +id;
+      return wildFormBase[numeric] != null ? +wildFormBase[numeric] : numeric;
+    }
+
+    let stageModel = null;
+    let stageModelAt = 0;
 
     function seedOf(save) {
       return `${save?.trainer?.since ?? ""}:${save?.trainer?.id ?? ""}`;
@@ -216,8 +256,22 @@
       return pool;
     }
 
-    function activePool(node, chapterIndex, now = Date.now()) {
+    function activePool(node, chapterIndex, now = Date.now(), conditions = null, save = null, model = null) {
       if (!node) return { pool: [], source: "missing" };
+      const activeModel = model || wildFor(save, now, conditions);
+      if (activeModel) {
+        const result = activeModel.poolFor(node, chapterIndex);
+        return {
+          pool: (result.pool || []).map((entry) => ({
+            id: +entry.id,
+            w: +entry.w,
+            min: entry.min == null ? null : +entry.min,
+            max: entry.max == null ? null : +entry.max,
+          })),
+          source: result.source,
+          conditions: result.conditions,
+        };
+      }
       const chapter = chapters[chapterIndex] || null;
       const areas = Array.isArray(node.areas) ? node.areas : [];
       const areasKey = areas.length ? areas.join("+") : null;
@@ -301,6 +355,13 @@
     // base form's probability.
     function stageOdds(id, level, chapterIndex) {
       const numericId = +id;
+      if (wildModel && wildData) {
+        if (!stageModel || Date.now() - stageModelAt > 60000) {
+          stageModel = wildFor({}, Date.now(), null);
+          stageModelAt = Date.now();
+        }
+        if (stageModel) return stageModel.stageOdds(numericId, level, chapterIndex);
+      }
       if (!pokemon || !evolutions) return [{ id: numericId, p: 1 }];
 
       const chapter = chapters[chapterIndex] || null;
@@ -352,7 +413,7 @@
 
     // Nodes only consume N when they are wild and not a free roamer; phenom and
     // way nodes count too, matching the adventure's own wildN accounting.
-    function upcomingWild(save, now = Date.now(), rateAtN) {
+    function upcomingWild(save, now = Date.now(), rateAtN, conditions = null) {
       const start = readWildN(save);
       const adv = save?.adv;
       const chapterIndex = Number.isInteger(adv?.chapter) ? adv.chapter : 0;
@@ -360,6 +421,7 @@
       const defaultRate = rateFor(save, chapter?.region || null, now).rate;
       const rateAt = typeof rateAtN === "function" ? rateAtN : () => defaultRate;
       const seed = seedOf(save);
+      const model = wildFor(save, now, conditions);
       const nodes = Array.isArray(adv?.nodes) ? adv.nodes : [];
       const current = Number.isInteger(adv?.node) ? adv.node : 0;
       const startIndex = Math.max(0, Math.min(nodes.length, current + (adv?.battle ? 1 : 0)));
@@ -403,7 +465,7 @@
           continue;
         }
 
-        const pool = activePool(node, chapterIndex, now);
+        const pool = activePool(node, chapterIndex, now, conditions, save, model);
         // Ordinary wild and caught-roamer nodes consume Za() first.
         const base = pickBase(pool.pool, seed, n, 1);
         list.push({
@@ -412,7 +474,9 @@
           n,
           poolSource: pool.source,
           base,
-          stages: base ? stageOdds(base.id, base.level, chapterIndex) : [],
+          stages: base
+            ? (model ? model.stageOdds(base.id, base.level, chapterIndex) : stageOdds(base.id, base.level, chapterIndex))
+            : [],
           shiny,
         });
       }
@@ -534,13 +598,14 @@
       }
       for (const entry of run.nodes) {
         if (!entry || !entry.shiny || !Array.isArray(entry.stages)) continue;
-        if (!entry.stages.some((stage) => stage.id === targetId)) continue;
         let probability = 0;
         for (const stage of entry.stages) {
-          if (stage.id === targetId) probability += stage.p;
+          if (!stage) continue;
+          if (stage.id === targetId || baseOf(stage.id) === targetId) probability += +stage.p || 0;
         }
+        if (probability <= 0) continue;
         return {
-          id: entry.base ? entry.base.id : null,
+          id: entry.base ? baseOf(entry.base.id) : null,
           probability,
           // Without a level the stage odds are unknown, not certain.
           certainty: probability >= 0.999 && !!entry.base && entry.base.level != null,
@@ -615,7 +680,9 @@
         };
       }
 
-      const run = upcomingWild(save, now, rateAtN);
+      const override = options.conditions || null;
+      const run = upcomingWild(save, now, rateAtN, override);
+      const model = wildFor(save, now, override);
       const nextShinyResult = { ...next, inRun: false, runNode: null };
       if (next.n !== null) {
         const entry = run.nodes.find((node) => node.n === next.n) || null;
@@ -628,6 +695,24 @@
       const targetId = options.targetId === null || options.targetId === undefined
         ? null
         : +options.targetId;
+      const currentNode = save.adv && Array.isArray(save.adv.nodes) ? save.adv.nodes[save.adv.node] : null;
+      let conditionsInfo;
+      if (model && currentNode) {
+        const info = model.conditions(currentNode);
+        conditionsInfo = {
+          ...info,
+          indoor: model.day.indoorNode(currentNode),
+          weatherSource: override && Object.prototype.hasOwnProperty.call(override, "weather") ? "game" : "model",
+        };
+      } else {
+        conditionsInfo = {
+          phase: phaseOf(now),
+          weather: chapterWeather(chapter, now),
+          season: seasonOf(now),
+          indoor: false,
+          weatherSource: "legacy",
+        };
+      }
 
       return {
         ok: true,
@@ -645,11 +730,7 @@
         run,
         nextShiny: nextShinyResult,
         targetShiny: findTargetShiny(run, targetId),
-        conditions: {
-          phase: phaseOf(now),
-          weather: chapterWeather(chapter, now),
-          season: seasonOf(now),
-        },
+        conditions: conditionsInfo,
       };
     }
 
@@ -669,6 +750,8 @@
       rollSpecies,
       pickBase,
       stageOdds,
+      nameOf,
+      baseOf,
       STAGE_ODDS,
       phaseOf,
       seasonOf,

@@ -3,6 +3,12 @@ const assert = require("node:assert/strict");
 const engine = require("../engine.js");
 const { chapters } = require("../dex-source-data.js");
 const huntModule = require("../hunt.js");
+const wildData = require("../dex-wild-data.js");
+const wildModel = require("../wild-model.js");
+const habitatData = require("../dex-habitat-data.js");
+globalThis.self = globalThis;
+require("../data.js");
+const dexData = globalThis.PokecatchEggData;
 
 const NOW = Date.UTC(2026, 11, 2, 12, 0);
 const NOON = Date.UTC(2026, 11, 2, 4, 0); // 上海 12:00
@@ -603,4 +609,47 @@ test("analyze：基础形态等级未知时不给确定结论", () => {
   assert.equal(result.run.nodes[0].base.level, null);
   assert.equal(result.targetShiny.probability, 1);
   assert.equal(result.targetShiny.certainty, false);
+});
+
+test("activePool：wild-model 使用天气/条件池", () => {
+  let chapter = -1;
+  let step = null;
+  wildData.chapters.forEach((entry, index) => {
+    if (chapter >= 0) return;
+    const found = (entry.steps || []).find((candidate) => candidate
+      && candidate.kind === "route"
+      && !candidate.indoor
+      && Array.isArray(candidate.areas)
+      && candidate.areas.length);
+    if (found) {
+      chapter = index;
+      step = found;
+    }
+  });
+  assert.ok(chapter >= 0 && step, "wild data should contain a route step");
+
+  const node = {
+    type: "wild",
+    name: step.name,
+    areas: step.areas,
+    lv: step.lv || [2, 5],
+    ch: chapter,
+  };
+  const save = baseSave({ adv: { chapter, node: 0, nodes: [node], battle: null } });
+  const hunt = makeHunt({
+    wildModel,
+    wildData,
+    habitats: habitatData,
+    pokemon: dexData.pokemon,
+    evolutions: dexData.evolutions,
+  });
+
+  const rain = hunt.activePool(node, chapter, NOW, { phase: "night", weather: "rain", season: "autumn" }, save);
+  assert.ok(rain.pool.length > 0);
+  assert.ok(rain.pool.every((entry) => entry.id > 0 && entry.w > 0));
+  assert.ok(["habitat", "encounters", "node"].includes(rain.source));
+  assert.equal(rain.conditions.weather, "rain");
+
+  const dry = hunt.activePool(node, chapter, NOW, { phase: "night", season: "autumn" }, save);
+  assert.ok(dry.pool.length > 0);
 });
