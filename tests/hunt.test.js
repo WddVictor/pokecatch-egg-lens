@@ -347,6 +347,32 @@ test("activePool：冲突键按全键/名字消歧，node.species 优先于 habi
   );
 });
 
+test("pickBase：已知 seed/N 的加权抽取与等级", () => {
+  const hunt = makeHunt();
+  const pool = [
+    { id: 1, w: 50, min: 2, max: 5 },
+    { id: 4, w: 50, min: 2, max: 5 },
+  ];
+  assert.deepEqual(hunt.pickBase(pool, "test-seed", 100), { id: 1, level: 5, min: 2, max: 5 });
+
+  const route101 = [
+    { id: 252, w: 5, min: 2, max: 3 },
+    { id: 261, w: 25, min: 2, max: 3 },
+    { id: 263, w: 35, min: 2, max: 3 },
+    { id: 265, w: 30, min: 2, max: 3 },
+  ];
+  assert.deepEqual(hunt.pickBase(route101, "test-seed", 73376), { id: 263, level: 3, min: 2, max: 3 });
+});
+
+test("pickBase：空池、零权重与单个候选", () => {
+  const hunt = makeHunt();
+  assert.equal(hunt.pickBase([], "test-seed", 0), null);
+  assert.deepEqual(
+    hunt.pickBase([{ id: 9, w: 0, min: 2, max: 2 }, { id: 10, w: 1, min: 2, max: 2 }], "test-seed", 0),
+    { id: 10, level: 2, min: 2, max: 2 },
+  );
+});
+
 test("activePool：habitat 优先、跨世代上限、species 无 lv 回退与 lv 偏移", () => {
   const habitats = {
     habitats: {},

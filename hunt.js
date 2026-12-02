@@ -5,6 +5,8 @@
   const SHINY_RATE = 1 / 2048;
   const SCAN_LIMIT = 50000;
   const SHINY_BUFFS = { "starf-berry": 2 };
+  const SPECIES_SALT = 0;
+  const LEVEL_SALT = 1;
   const HOUR = 3600000;
   const SEASONS = ["spring", "summer", "autumn", "winter"];
 
@@ -200,6 +202,43 @@
       return { pool: [], source: "missing" };
     }
 
+    function rollSpecies(seed, n, salt = SPECIES_SALT) {
+      return qs(`${seed}|wildsp|${n}|${salt}`);
+    }
+
+    function pickBase(pool, seed, n) {
+      const entries = Array.isArray(pool) ? pool : [];
+      let total = 0;
+      for (const entry of entries) {
+        if (+entry.w > 0) total += +entry.w;
+      }
+      if (!total) return null;
+
+      let r = rollSpecies(seed, n, SPECIES_SALT) * total;
+      let chosen = null;
+      let last = null;
+      for (const entry of entries) {
+        const weight = +entry.w;
+        if (weight <= 0) continue;
+        last = entry;
+        r -= weight;
+        if (r <= 0) {
+          chosen = entry;
+          break;
+        }
+      }
+      // Floating-point guard: a near-total roll can leave a tiny positive remainder.
+      if (!chosen) chosen = last;
+
+      const min = chosen.min;
+      const max = chosen.max;
+      const hasLevel = min !== null && min !== undefined && max !== null && max !== undefined;
+      const level = hasLevel
+        ? +min + Math.floor(rollSpecies(seed, n, LEVEL_SALT) * (+max - +min + 1))
+        : null;
+      return { id: chosen.id, level, min, max };
+    }
+
     function rateFor(save, regionKey, now = Date.now()) {
       const base = SHINY_RATE;
       const regionBonus = regionDexComplete(save, regionKey) ? 2 : 1;
@@ -372,12 +411,16 @@
       mapNode,
       analyze,
       activePool,
+      rollSpecies,
+      pickBase,
       phaseOf,
       seasonOf,
       chapterWeather,
       HOUR,
+      SPECIES_SALT,
+      LEVEL_SALT,
     };
   }
 
-  return { create, SHINY_RATE, SCAN_LIMIT, SHINY_BUFFS };
+  return { create, SHINY_RATE, SCAN_LIMIT, SHINY_BUFFS, SPECIES_SALT, LEVEL_SALT };
 });
