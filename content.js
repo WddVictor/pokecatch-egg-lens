@@ -78,6 +78,15 @@
     "lustrous-orb": "白玉宝珠",
   };
   const huntItemName = (key) => HUNT_ITEM_NAMES[key] || String(key || "");
+  const extensionVersion = (() => {
+    try {
+      return typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest
+        ? chrome.runtime.getManifest().version || ""
+        : "";
+    } catch (error) {
+      return "";
+    }
+  })();
   const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
   const HUNT_CAVEAT_WEATHER_UNKNOWN =
     "基础形态确定（天气未知时按无天气估算）；最终形态按阶段概率随机。";
@@ -2456,6 +2465,7 @@
         <div class="bar">
           <button class="ghost" data-act="back" type="button" title="返回" aria-label="返回" hidden>‹</button>
           <span class="brand">助手</span>
+          <span class="version" title="扩展版本"${extensionVersion ? "" : " hidden"}>v${esc(extensionVersion)}</span>
           <span class="push"></span>
           <span class="stock" hidden></span>
           <button class="ghost" data-act="refresh" type="button" title="刷新" aria-label="刷新" hidden>↻</button>

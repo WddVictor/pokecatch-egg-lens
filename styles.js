@@ -36,6 +36,7 @@
   border-radius:14px 14px 0 0;flex:none;touch-action:none;user-select:none;cursor:grab}
 .bar button{cursor:pointer;touch-action:auto;user-select:auto}
 .brand{font-weight:700;font-size:14px;color:#f0dfb6;letter-spacing:.02em}
+.version{font-size:9.5px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .grow{flex:1}
 .push{flex:1}
 .stock{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
