@@ -440,7 +440,10 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-next-opt span{font-size:10.5px;color:var(--muted)}
 .hunt-next-opt i{font-style:normal;font-size:9px;color:#f3d79a;border:1px solid rgba(243,215,154,.35);
   background:rgba(243,215,154,.1);border-radius:999px;padding:0 4px}
+.hunt-next-opt i.hunt-next-rec{color:#7fdca7;border-color:rgba(127,220,167,.35);
+  background:rgba(127,220,167,.1)}
 .hunt-next-opt .hunt-next-where{color:#9fb2d8}
+.hunt-next-advice{font-size:10px;color:#f3d79a;line-height:1.4;padding:0 2px}
 
 .hunt-nodes{display:flex;flex-direction:column;gap:6px}
 .hunt-nodes-head{display:flex;align-items:baseline;justify-content:space-between;font-size:10.5px;color:var(--muted)}
