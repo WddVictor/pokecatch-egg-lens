@@ -51,6 +51,8 @@
   const HUNT_PACE_KEY = "pokecatch-egg-lens-hunt-pace";
   const HUNT_PACE_MS = 10000;
   const HUNT_PACE_KEEP = 60;
+  const HUNT_REFRESH_MS = 500;
+  const HUNT_OBSERVE_DEBOUNCE_MS = 120;
   const HUNT_PHASE_NAMES = { morning: "早晨", day: "白天", night: "夜晚" };
   const HUNT_WEATHER_NAMES = {
     rain: "雨天", storm: "雷雨", snow: "下雪", blizzard: "暴风雪", sun: "晴天",
@@ -114,6 +116,8 @@
   let questStatus = "all";
   const openedQuests = new Set();
   let lastHuntKey = "";
+  let huntObserver = null;
+  let huntRefreshTimer = 0;
   let renderRows = new Map();
   let incubatingEggs = [];
   let activeKey = null;
@@ -1352,6 +1356,33 @@
     viewEl.scrollTop = top;
   }
 
+  // 战斗/节点变化时优先用游戏 DOM 的变化触发刷新；Save 文本变化也走 500ms 兜底。
+  function huntFastTick() {
+    if (screen !== "hunt" || document.visibilityState === "hidden") return;
+    const text = readSaveText();
+    if (text === lastSaveText) return;
+    renderHunt(parseSave(text));
+  }
+
+  function scheduleHuntRefresh() {
+    if (screen !== "hunt" || document.visibilityState === "hidden" || huntRefreshTimer) return;
+    huntRefreshTimer = setTimeout(() => {
+      huntRefreshTimer = 0;
+      huntFastTick();
+    }, HUNT_OBSERVE_DEBOUNCE_MS);
+  }
+
+  function watchHuntDom() {
+    if (huntObserver || typeof MutationObserver !== "function") return;
+    const target = document.querySelector("#timeline")
+      || document.querySelector("#battle-log")
+      || document.body
+      || document.documentElement;
+    if (!target) return;
+    huntObserver = new MutationObserver(scheduleHuntRefresh);
+    huntObserver.observe(target, { childList: true, subtree: true, characterData: true });
+  }
+
   function setRoamTarget(id) {
     if (roamBot.running) return;
     const save = readSave();
@@ -2513,6 +2544,8 @@
     // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
     if (screen && document.visibilityState === "visible") render();
   });
+  watchHuntDom();
   setInterval(tick, POLL_MS);
+  setInterval(huntFastTick, HUNT_REFRESH_MS);
   setInterval(paceTick, HUNT_PACE_MS);
 })();

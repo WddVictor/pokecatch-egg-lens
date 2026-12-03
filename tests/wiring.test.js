@@ -22,6 +22,8 @@ test("wiring：content.js 有巡猎入口与渲染分支", () => {
   assert.match(content, /renderHunt/);
   assert.match(content, /\.hunt-view/);
   assert.match(content, /screen === "hunt"/);
+  assert.match(content, /MutationObserver/);
+  assert.match(content, /HUNT_REFRESH_MS/);
 });
 
 test("wiring：styles.js 有巡猎样式且无动画", () => {
