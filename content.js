@@ -1353,6 +1353,7 @@
         key: option.key,
         label: option.label,
         active: option.active,
+        recommended: false,
         n,
         distanceText: distance != null ? `还差 ${distance} 场` : "5 万场内没有",
         etaText: distance != null ? huntEta(distance, pace) : "",
@@ -1362,6 +1363,24 @@
         level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
       };
     });
+    const plainNext = nextShinyOptions.find((option) => option.key === "plain") || null;
+    const berryNext = nextShinyOptions.find((option) => option.key === "berry") || null;
+    const berryGain = plainNext && berryNext && plainNext.n != null && berryNext.n != null
+      ? plainNext.n - berryNext.n
+      : null;
+    let nextShinyAdvice = "";
+    if (berryNext && berryNext.n != null && plainNext && plainNext.n == null) {
+      berryNext.recommended = true;
+      nextShinyAdvice = "不喂果 5 万场内没有，喂果才有";
+    } else if (berryGain != null) {
+      if (berryGain > 0) {
+        berryNext.recommended = true;
+        nextShinyAdvice = `喂星桃果可提前 ${berryGain} 场`;
+      } else {
+        plainNext.recommended = true;
+        nextShinyAdvice = "下一只闪相同，喂果不会提前，建议先不喂";
+      }
+    }
 
     const advNodes = adv && Array.isArray(adv.nodes) ? adv.nodes : [];
     const runEntries = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
@@ -1549,6 +1568,7 @@
       target,
       targetShiny,
       nextShinyOptions,
+      nextShinyAdvice,
       nodes,
       distanceText: "",
       nodeText,

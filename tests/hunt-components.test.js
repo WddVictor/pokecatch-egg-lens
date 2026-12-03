@@ -168,9 +168,10 @@ test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置"
     target: { id: 25, name: "皮卡丘", number: "025" },
     targetShiny: null,
     nextShinyOptions: [
-      { key: "plain", label: "不喂果", active: true, n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
-      { key: "berry", label: "喂星桃果", active: false, n: 73370, distanceText: "还差 6 场", etaText: "约 3 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+      { key: "plain", label: "不喂果", active: true, recommended: false, n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+      { key: "berry", label: "喂星桃果", active: false, recommended: true, n: 73370, distanceText: "还差 6 场", etaText: "约 3 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
     ],
+    nextShinyAdvice: "喂星桃果可提前 6 场",
     nodes: [],
   }));
   assert.match(inside, /不喂果/);
@@ -179,6 +180,9 @@ test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置"
   assert.match(inside, /N 73370/);
   assert.match(inside, /在列表中 · Route 104 · 蛇纹熊 Lv\.3/);
   assert.match(inside, /data-active="true"/);
+  assert.match(inside, /hunt-next-rec/);
+  assert.match(inside, /喂星桃果可提前 6 场/);
+  assert.match(inside, /hunt-next-advice/);
 
   const outside = comp.huntPanel(model({
     target: null,
@@ -190,6 +194,19 @@ test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置"
   }));
   assert.match(outside, /N 90000/);
   assert.match(outside, /本轮内到不了/);
+
+  const same = comp.huntPanel(model({
+    target: null,
+    targetShiny: null,
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, recommended: true, n: 82244, distanceText: "还差 850 场", etaText: "约 50 分钟", inRun: false, place: "", baseName: "", level: null },
+      { key: "berry", label: "喂星桃果", active: false, recommended: false, n: 82244, distanceText: "还差 850 场", etaText: "约 50 分钟", inRun: false, place: "", baseName: "", level: null },
+    ],
+    nextShinyAdvice: "下一只闪相同，喂果不会提前，建议先不喂",
+    nodes: [],
+  }));
+  assert.match(same, /建议先不喂/);
+  assert.match(same, /推荐/);
 });
 
 test("huntPanel：无节点时保留空状态提示", () => {

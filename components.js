@@ -578,7 +578,11 @@
             + (option.etaText ? `<em>${esc(option.etaText)}</em>` : "")
             + `<em class="hunt-next-where">${nextShinyWhere(option)}</em>`
             + (option.active ? `<i>当前</i>` : "")
+            + (option.recommended ? `<i class="hunt-next-rec">推荐</i>` : "")
             + `</div>`).join("")
+          + (data.nextShinyAdvice
+            ? `<span class="hunt-next-advice">${esc(data.nextShinyAdvice)}</span>`
+            : "")
           + `</div>`
         : "";
 
