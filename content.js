@@ -1337,18 +1337,26 @@
         return null;
       }
     };
-    const nextShinyOptions = [
-      { key: "plain", label: "不喂果", rate: plainRate, active: !berryActive },
-      { key: "berry", label: "喂星桃果", rate: berryRate, active: berryActive },
-    ].map((option) => {
-      const found = scanNextShiny(option.rate);
+    const plainFound = scanNextShiny(plainRate);
+    const plainN = plainFound && plainFound.n != null ? plainFound.n : null;
+    let berryFound = null;
+    if (pace && pace.perMinute > 0 && typeof hunt.nextShinyWithin === "function") {
+      // 果子只持续 BUFF_MIN 分钟；超出这段时间的闪不算喂果收益。
+      const windowN = pace.perMinute * (hunt.BUFF_MIN || 60);
+      const within = hunt.nextShinyWithin(save, { rate: berryRate }, windowN);
+      if (within) berryFound = { n: within.n, start: within.start };
+      else if (plainN != null) berryFound = { n: plainN, start: plainFound.start ?? 0 };
+    } else {
+      berryFound = scanNextShiny(berryRate);
+    }
+    const optionOf = (key, label, found, active) => {
       const n = found && found.n != null ? found.n : null;
       const distance = n != null ? Math.max(0, n - (found.start ?? 0)) : null;
       const runNode = n != null ? (runList.find((node) => node.n === n) || null) : null;
       return {
-        key: option.key,
-        label: option.label,
-        active: option.active,
+        key,
+        label,
+        active,
         recommended: false,
         n,
         distanceText: distance != null ? `还差 ${distance} 场` : "5 万场内没有",
@@ -1358,9 +1366,10 @@
         baseName: runNode && runNode.base ? huntName(runNode.base.id) : "",
         level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
       };
-    });
-    const plainNext = nextShinyOptions.find((option) => option.key === "plain") || null;
-    const berryNext = nextShinyOptions.find((option) => option.key === "berry") || null;
+    };
+    const plainNext = optionOf("plain", "不喂果", plainFound, !berryActive);
+    const berryNext = optionOf("berry", "喂星桃果", berryFound, berryActive);
+    const nextShinyOptions = [plainNext, berryNext];
     const berryGain = plainNext && berryNext && plainNext.n != null && berryNext.n != null
       ? plainNext.n - berryNext.n
       : null;
