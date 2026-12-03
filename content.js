@@ -1223,18 +1223,18 @@
     }
 
     const rate = info.rate;
-    const factors = [];
-    if (rate.regionBonus > 1) factors.push("图鉴集齐 ×2");
-    if (rate.buffMult > 1) {
-      const name = rate.buffKey === "starf-berry" ? "星桃果" : rate.buffKey;
-      factors.push(`${name} ×${rate.buffMult}`);
-    }
-    const rateNote = factors.length
-      ? `${factors.join(" · ")} → 1/${Math.max(1, Math.round(1 / rate.rate))}`
-      : "";
+    const plainRate = Math.min(1, rate.base * rate.regionBonus);
+    const berryMult = (hunt.SHINY_BUFFS && hunt.SHINY_BUFFS["starf-berry"]) || 2;
+    const berryRate = Math.min(1, plainRate * berryMult);
+    const berryActive = rate.buffMult > 1;
+    const rateText = `1/${Math.max(1, Math.round(1 / plainRate))}`;
+    const rateOptions = [
+      { key: "plain", label: "不喂果", text: rateText, active: !berryActive },
+      { key: "berry", label: "喂星桃果", text: `1/${Math.max(1, Math.round(1 / berryRate))}`, active: berryActive },
+    ];
+    const rateNote = rate.regionBonus > 1 ? "图鉴集齐 ×2" : "";
     const regionName = info.regionKey ? (dexRegions[info.regionKey] || info.regionKey) : "";
     const chapterLabel = [regionName, info.chapterName].filter(Boolean).join(" · ") || "当前章节";
-    const rateText = `1/${Math.max(1, Math.round(1 / rate.base))}`;
 
     const battle = save && save.adv && save.adv.battle;
     const currentEnemy = battle && battle.kind === "wild" && Array.isArray(battle.enemies)
@@ -1263,6 +1263,7 @@
         nodeText: "",
         rateText,
         rateNote,
+        rateOptions,
         sourceText: "",
         note: "当前这只就是闪；捕获或离开战斗后再看下一只。",
       };
@@ -1469,6 +1470,7 @@
       nodeText,
       rateText,
       rateNote,
+      rateOptions,
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
       paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
       conditionsText,

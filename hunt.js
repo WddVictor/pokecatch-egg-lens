@@ -846,6 +846,7 @@
       nameOf,
       baseOf,
       STAGE_ODDS,
+      SHINY_BUFFS,
       phaseOf,
       seasonOf,
       chapterWeather,

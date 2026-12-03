@@ -39,6 +39,7 @@ test("wiring：styles.js 有巡猎目标与节点网格样式", () => {
   assert.match(styles, /\.hunt-node-grid/);
   assert.match(styles, /\.hunt-node-cell\[data-shiny="true"\]/);
   assert.match(styles, /\.hunt-node-cell\[data-type="trainer"\]/);
+  assert.match(styles, /\.hunt-rate-opt\[data-active="true"\]/);
   assert.match(styles, /\.hunt-tag/);
   assert.match(styles, /\.hunt-tag\[data-kind="current"\]/);
   assert.match(styles, /\.hunt-tag\[data-kind="next"\]/);

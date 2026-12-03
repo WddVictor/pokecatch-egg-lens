@@ -482,6 +482,13 @@
       const targetShiny = data.targetShiny || null;
       const nextShiny = data.nextShiny || null;
       const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+      const rateOptions = Array.isArray(data.rateOptions) ? data.rateOptions : [];
+      const rateHtml = rateOptions.length
+        ? rateOptions.map((option) => `<span class="hunt-rate-opt"${option.active ? ` data-active="true"` : ""}>`
+          + `<em>${esc(option.label)}</em><b>${esc(option.text)}</b>`
+          + (option.active ? `<i>当前</i>` : "")
+          + `</span>`).join("")
+        : `<b>${esc(data.rateText || "—")}</b>`;
 
       const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
         .filter((stage) => stage && stage.name)
@@ -569,8 +576,8 @@
         + nextShinyRow
         + (data.distanceText ? `<div class="hunt-next"><span>下一只闪</span><b>${esc(data.distanceText)}</b></div>` : "")
         + (data.nodeText ? `<p class="hunt-node">${esc(data.nodeText)}</p>` : "")
-        + `<p class="hunt-rate"><span>闪光率</span><b>${esc(data.rateText || "—")}</b>`
-        + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
+        + `<p class="hunt-rate"><span>闪光率</span>${rateHtml}`
+        + (data.rateNote ? `<em class="hunt-rate-note">${esc(data.rateNote)}</em>` : "")
         + `</p>`
         + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
         + nodesBlock

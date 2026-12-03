@@ -39,6 +39,30 @@ test("huntPanel：章节节点进度与剩余时间", () => {
   assert.doesNotMatch(comp.huntPanel(model()), /hunt-chapter-eta/);
 });
 
+test("huntPanel：不喂果与喂果概率常显，当前项带 tag", () => {
+  const plain = comp.huntPanel(model({
+    rateOptions: [
+      { key: "plain", label: "不喂果", text: "1/2048", active: true },
+      { key: "berry", label: "喂星桃果", text: "1/1024", active: false },
+    ],
+  }));
+  assert.match(plain, /不喂果/);
+  assert.match(plain, /1\/2048/);
+  assert.match(plain, /喂星桃果/);
+  assert.match(plain, /1\/1024/);
+  assert.match(plain, /data-active="true"/);
+  assert.match(plain, />当前</);
+
+  const berry = comp.huntPanel(model({
+    rateOptions: [
+      { key: "plain", label: "不喂果", text: "1/2048", active: false },
+      { key: "berry", label: "喂星桃果", text: "1/1024", active: true },
+    ],
+  }));
+  assert.match(berry, /hunt-rate-opt" data-active="true"/);
+  assert.match(berry, />当前</);
+});
+
 test("huntPanel：当前战斗就是闪时不显示下一只", () => {
   const html = comp.huntPanel(model({ battleShiny: true, distanceText: "", nodeText: "" }));
   assert.match(html, /当前这只就是闪/);
