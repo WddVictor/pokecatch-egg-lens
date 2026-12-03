@@ -505,18 +505,35 @@
 
       const nodeCells = nodes.map((node) => `<div class="hunt-node-cell"`
         + ` data-type="${esc(node.type || "unknown")}"`
+        + ` data-key="${esc(node.key || node.index)}"`
         + (node.shiny ? ` data-shiny="true"` : "")
+        + (node.status ? ` data-status="${esc(node.status)}"` : "")
         + (node.tag === "current" ? ` data-current="true"` : node.tag === "next" ? ` data-next="true"` : "")
+        + ` role="button" tabindex="0" aria-expanded="false"`
         + `>`
-        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag)}</div>`
+        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag)}`
+        + `<span class="hunt-node-more" aria-hidden="true"></span></div>`
         + `<b class="hunt-node-main">${esc(node.main || "—")}</b>`
         + (node.sub ? `<span class="hunt-node-sub">${esc(node.sub)}</span>` : "")
+        + (Array.isArray(node.detail) && node.detail.length
+          ? `<div class="hunt-node-detail">${node.detail.map((line) => `<span>${esc(line)}</span>`).join("")}</div>`
+          : "")
         + `</div>`).join("");
+
+      const nodeLegend = nodes.some((node) => node.status)
+        ? `<div class="hunt-node-legend">`
+          + `<span><i data-status="shiny"></i>闪光</span>`
+          + `<span><i data-status="unseen"></i>未发现</span>`
+          + `<span><i data-status="seen"></i>已发现未收集</span>`
+          + `<span><i data-status="caught"></i>已收集</span>`
+          + `</div>`
+        : "";
 
       const nodesBlock = nodes.length
         ? `<div class="hunt-nodes">`
           + `<div class="hunt-nodes-head"><span>前方节点</span><b>${nodes.length}</b></div>`
           + `<div class="hunt-node-grid">${nodeCells}</div>`
+          + nodeLegend
           + `</div>`
         : "";
 
