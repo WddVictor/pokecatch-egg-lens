@@ -151,3 +151,29 @@ test("huntPanel：无节点时保留空状态提示", () => {
   assert.match(html, /class="hunt-node"/);
   assert.match(html, /等待游戏生成节点/);
 });
+
+test("huntPanel：当前战斗和下一只用不同 tag 标出", () => {
+  const html = comp.huntPanel(model({
+    current: { n: 100, place: "Route 1", name: "当前宝", level: 5, shiny: false },
+    upcoming: [
+      { n: 101, place: "Route 2", baseName: "下一只宝", baseId: 2, level: 6, shiny: false, tag: "next", stages: [] },
+    ],
+  }));
+  assert.match(html, /data-kind="current"/);
+  assert.match(html, /data-kind="next"/);
+  assert.match(html, /当前宝/);
+  assert.match(html, /下一只宝/);
+  assert.match(html, /data-current="true"/);
+  assert.match(html, /data-next="true"/);
+});
+
+test("huntPanel：无当前战斗时列表第一行当前、第二行下一只", () => {
+  const html = comp.huntPanel(model({
+    upcoming: [
+      { n: 100, place: "Route 1", baseName: "甲", baseId: 1, level: 5, shiny: false, tag: "current", stages: [] },
+      { n: 101, place: "Route 2", baseName: "乙", baseId: 2, level: 6, shiny: false, tag: "next", stages: [] },
+    ],
+  }));
+  assert.match(html, /data-kind="current"/);
+  assert.match(html, /data-kind="next"/);
+});

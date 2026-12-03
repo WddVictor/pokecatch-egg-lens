@@ -1190,11 +1190,29 @@
     const chapterLabel = [regionName, info.chapterName].filter(Boolean).join(" · ") || "当前章节";
     const rateText = `1/${Math.max(1, Math.round(1 / rate.base))}`;
 
+    const battle = save && save.adv && save.adv.battle;
+    const currentEnemy = battle && battle.kind === "wild" && Array.isArray(battle.enemies)
+      ? battle.enemies[0]
+      : null;
+    const currentNode = save && save.adv && Array.isArray(save.adv.nodes)
+      ? save.adv.nodes[save.adv.node] || null
+      : null;
+    const current = currentEnemy && currentEnemy.id != null
+      ? {
+        n: Math.max(0, hunt.readWildN(save).value - 1),
+        place: currentNode && currentNode.name ? currentNode.name : "",
+        name: huntName(currentEnemy.id),
+        level: currentEnemy.level != null ? currentEnemy.level : null,
+        shiny: !!currentEnemy.shiny,
+      }
+      : null;
+
     if (info.battleShiny) {
       return {
         ok: true,
         battleShiny: true,
         chapterLabel,
+        current,
         distanceText: "",
         nodeText: "",
         rateText,
@@ -1257,9 +1275,17 @@
       };
     }
 
-    const upcoming = (info.run && Array.isArray(info.run.nodes) ? info.run.nodes : []).map((node) => {
+    const upcoming = (info.run && Array.isArray(info.run.nodes) ? info.run.nodes : []).map((node, index) => {
       const hasBase = !!(node && node.base);
       const probability = target && hasBase ? huntChainProbability(node, target.id) : null;
+      let tag = null;
+      if (current) {
+        if (index === 0) tag = "next";
+      } else if (index === 0) {
+        tag = "current";
+      } else if (index === 1) {
+        tag = "next";
+      }
       return {
         n: node.n,
         place: node.place || "",
@@ -1269,6 +1295,7 @@
         shiny: !!node.shiny,
         targetProbability: probability != null && probability > 0 ? huntPct(probability) : "—",
         stages: hasBase ? huntStages(node.stages) : [],
+        tag,
       };
     });
 
@@ -1291,6 +1318,7 @@
       ok: true,
       battleShiny: false,
       chapterLabel,
+      current,
       target,
       targetShiny,
       nextShiny,

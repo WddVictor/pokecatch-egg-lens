@@ -482,6 +482,7 @@
       const targetShiny = data.targetShiny || null;
       const nextShiny = data.nextShiny || null;
       const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
+      const current = data.current || null;
 
       const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
         .filter((stage) => stage && stage.name)
@@ -489,6 +490,22 @@
           + (stage.p != null && Number.isFinite(+stage.p) ? ` ${esc(trimPct(stage.p))}` : "")
           + `</span>`)
         .join("");
+
+      const tagHtml = (tag) => tag === "current"
+        ? `<span class="hunt-tag" data-kind="current">当前</span>`
+        : tag === "next"
+          ? `<span class="hunt-tag" data-kind="next">下一只</span>`
+          : "";
+
+      const currentRow = current
+        ? `<li class="hunt-row" data-current="true" data-shiny="${current.shiny ? "true" : "false"}">`
+          + `<span class="hunt-row-n">${tagHtml("current")}N ${esc(current.n)}</span>`
+          + `<span class="hunt-row-place">${esc(current.place || "—")}</span>`
+          + `<b class="hunt-row-name">${esc(current.name || "—")}`
+          + (current.level != null ? ` Lv.${esc(current.level)}` : "")
+          + `</b>`
+          + `</li>`
+        : "";
 
       const targetCard = target
         ? `<div class="hunt-target-card">`
@@ -552,8 +569,9 @@
       const upcomingRows = upcoming.map((row) => `<li class="hunt-row"`
         + ` data-shiny="${row.shiny ? "true" : "false"}"`
         + (targetInChain(row) ? ` data-target="true"` : "")
+        + (row.tag === "current" ? ` data-current="true"` : row.tag === "next" ? ` data-next="true"` : "")
         + `>`
-        + `<span class="hunt-row-n">N ${esc(row.n)}</span>`
+        + `<span class="hunt-row-n">${tagHtml(row.tag)}N ${esc(row.n)}</span>`
         + `<span class="hunt-row-place">${esc(row.place || "—")}</span>`
         + `<b class="hunt-row-name">${esc(row.baseName || "—")}`
         + (row.level != null ? ` Lv.${esc(row.level)}` : "")
@@ -574,7 +592,7 @@
         + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
         + `</p>`
         + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
-        + (upcomingRows ? `<ul class="hunt-upcoming">${upcomingRows}</ul>` : "")
+        + (currentRow || upcomingRows ? `<ul class="hunt-upcoming">${currentRow}${upcomingRows}</ul>` : "")
         + (data.paceText ? `<p class="hunt-pace">${esc(data.paceText)}</p>` : "")
         + (data.conditionsText ? `<p class="hunt-conditions">${esc(data.conditionsText)}</p>` : "")
         + `<p class="hunt-note">${esc(data.note || "只做预测，不会点击游戏。")}</p>`

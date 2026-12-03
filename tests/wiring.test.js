@@ -36,6 +36,9 @@ test("wiring：styles.js 有巡猎目标与野外列表样式", () => {
   assert.match(styles, /\.hunt-target-bar/);
   assert.match(styles, /\.hunt-upcoming/);
   assert.match(styles, /\.hunt-row\[data-shiny="true"\]/);
+  assert.match(styles, /\.hunt-tag/);
+  assert.match(styles, /\.hunt-tag\[data-kind="current"\]/);
+  assert.match(styles, /\.hunt-tag\[data-kind="next"\]/);
   assert.doesNotMatch(styles, /\banimation\s*:/);
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);

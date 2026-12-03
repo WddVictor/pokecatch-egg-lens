@@ -434,6 +434,12 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-row[data-shiny="true"]{background:rgba(255,194,71,.07);box-shadow:inset 2px 0 0 var(--gold)}
 .hunt-row[data-shiny="true"] .hunt-row-n{color:var(--gold)}
 .hunt-row[data-target="true"] .hunt-row-name{color:#f3d79a}
+.hunt-tag{display:inline-block;margin-right:4px;padding:1px 5px;border-radius:999px;border:1px solid transparent;
+  font-size:9px;font-weight:700;line-height:1.3;vertical-align:1px}
+.hunt-tag[data-kind="current"]{color:#9fb2d8;background:rgba(159,178,216,.12);border-color:rgba(159,178,216,.32)}
+.hunt-tag[data-kind="next"]{color:#7fdca7;background:rgba(127,220,167,.1);border-color:rgba(127,220,167,.3)}
+.hunt-row[data-current="true"]{background:rgba(159,178,216,.055)}
+.hunt-row[data-next="true"]{background:rgba(127,220,167,.055)}
 .hunt-pace,.hunt-conditions{margin:0;color:var(--muted);font-size:10.5px}
 .hunt-caveat{margin:0;color:var(--dim);font-size:10px;line-height:1.5}
 .quest-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px;color-scheme:dark;color:var(--text)}
