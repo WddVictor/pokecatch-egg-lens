@@ -140,3 +140,26 @@ test("wild model：条件覆盖缺少 weather 时按无天气，不回退模型�
   // 7 杰尼龟 只来自 Route 1 的雨天池；天气未知时不应进入。
   assert.equal(info.pool.some((entry) => entry.id === 7 && entry.w > 0), false);
 });
+
+test("wild model：夜间时间权重在 Route 101 覆盖基础池", () => {
+  const model = makeModel(saveFor(31), { phase: "night", season: "autumn" });
+  const info = model.poolFor({ name: "Route 101", bg: "prairie", type: "wild", areas: ["rse:hoenn-route-101-area"], lv: [2, 3] }, 31);
+  assert.deepEqual(info.pool.map((entry) => [entry.id, entry.w]), [[261, 45], [263, 35]]);
+});
+
+test("wild model：rare/dex buff 按进化线期望倍率缩放池权重", () => {
+  const save = saveFor(31);
+  save.buffs = {
+    rare: { key: "nanab-berry", until: NOW + 1000 },
+    dex: { key: "enigma-berry", until: NOW + 1000 },
+  };
+  const regs = { hoenn: 1 };
+  save.dex = Object.fromEntries([261, 263, 265, 266, 267].map((id) => [id, { regs }]));
+  const model = makeModel(save, { phase: "day", season: "autumn" });
+  const info = model.poolFor({ name: "Bois Clémenti", bg: "forest", type: "wild", areas: ["rse:petalburg-woods-area"], lv: [12, 15] }, 31);
+  const weights = Object.fromEntries(info.pool.map((entry) => [entry.id, +entry.w.toFixed(4)]));
+  assert.equal(weights[261], 20);
+  assert.equal(weights[263], 20);
+  // 265 -> 266 -> 267 中 267 是 rare：0.7 + 0.25 + 0.05 * 2 = 1.05
+  assert.equal(weights[265], 26.25);
+});

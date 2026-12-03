@@ -188,15 +188,35 @@
     const formsOf = (id) => [id, ...forms.filter((form) => form.base === id).map((form) => form.id)];
     const formLabel = (id) => formMap[id]?.form || null;
     const FORMS = { LIST: forms, isForm, baseOf, seasonOf, formsOf, label: formLabel };
+    // Active berry buffs scale wild weights when no special mode is running.
+    const tierList = wild.tiers || [];
+    const tierIndexById = wild.tierIndex || {};
+    const buffBerries = wild.buffBerries || {};
+    const tierOf = (id) => tierList[tierIndexById[baseOf(+id)] ?? tierIndexById[+id] ?? 0] || { key: "common" };
+    const buffMult = (family) => {
+      const active = save.buffs?.[family];
+      if (!active || !(active.until > now)) return 1;
+      const berry = buffBerries[active.key];
+      if (!berry) return 1;
+      if (active.side === "from" && save.link?.side === "to") return 1;
+      return berry.mult;
+    };
+    const caughtHere = (id) => !!save.dex?.[id]?.regs?.[regionKey(save.adv?.chapter ?? 0)];
+    const buffsActive = () => {
+      const adv = save.adv || {};
+      return !adv.event && !adv.zone && !adv.league && (buffMult("rare") > 1 || buffMult("dex") > 1);
+    };
+    const familyMult = (id) => !buffsActive() ? 1
+      : (tierOf(id).key === "rare" ? buffMult("rare") : 1) * (caughtHere(id) ? 1 : buffMult("dex"));
     const p = {
       DEX,
       PREVO,
       isLegend,
       S: save,
       fixedRoll: () => 0,
-      buffMult: () => 1,
-      tierOf: () => ({ key: "common" }),
-      caughtHere: () => false,
+      buffMult,
+      tierOf,
+      caughtHere,
       groupOf: () => null,
     };
     const config = {
@@ -540,9 +560,19 @@
       return line.map((id, index) => ({ id, p: stages[index] / total }));
     };
     const stageOdds = (id, level, chapter) => odds(ge(id, level, chapter));
+    // The client's ia(): with a rare/dex buff active, each pool weight is
+    // multiplied by the expected tier/dex multiplier of its evolution line.
+    const scalePool = (pool, chapter) => {
+      if (!buffsActive()) return pool;
+      return pool.map((entry) => {
+        const expected = odds(ge(entry.id, entry.max, chapter))
+          .reduce((sum, stage) => sum + stage.p * familyMult(stage.id), 0);
+        return expected === 1 ? entry : { ...entry, w: entry.w * expected };
+      });
+    };
 
     const poolFor = (node, chapter, options = {}) => {
-      const pool = ba(node, chapter);
+      const pool = scalePool(ba(node, chapter), chapter);
       return { pool, source: sourceOf(node), conditions: conditions(node) };
     };
 

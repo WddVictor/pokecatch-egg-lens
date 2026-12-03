@@ -41,6 +41,35 @@ function extractAt(marker) {
   return literal(node.expressions?.[0] ?? node, client);
 }
 
+// Config values are often followed by more comma-separated properties, which
+// makes parseExpressionAt run past the literal into a sequence expression.
+// Scan the balanced bracket instead and evaluate the data-only literal.
+function balanced(marker) {
+  const start = client.indexOf(marker);
+  if (start < 0) throw new Error(`Missing ${marker}`);
+  let index = start;
+  while (index < client.length && client[index] !== "{" && client[index] !== "[") index++;
+  const open = client[index];
+  const close = open === "{" ? "}" : "]";
+  let depth = 0;
+  let quote = null;
+  let escape = false;
+  const from = index;
+  for (; index < client.length; index++) {
+    const char = client[index];
+    if (quote) {
+      if (escape) escape = false;
+      else if (char === "\\") escape = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === "`") { quote = char; continue; }
+    if (char === open) depth++;
+    else if (char === close && --depth === 0) { index++; break; }
+  }
+  return Function(`return (${client.slice(from, index)})`)();
+}
+
 bindings.vr = extract("const vr=");
 const weather = extractAt("WEATHER:{");
 const conditionalWild = extractAt("CONDITIONAL_WILD:{");
@@ -62,6 +91,46 @@ const stageOdds = optional(() => extract("STAGE_ODDS:"), [70, 25, 5]);
 const maxLevel = optional(() => extract("MAX_LEVEL:"), 100);
 const trainerItemEvoLevel = optional(() => extract("TRAINER_ITEM_EVO_LEVEL:"), 40);
 const unown = optional(() => extract("a.UNOWN="), { ids: unownIds() });
+const evolutions = optional(() => extract("a.EVOLUTIONS="), {});
+const tierMin = optional(() => balanced("TIER_MIN:{"), {});
+const tierNames = optional(() => balanced("TIERS:[{key:"), []);
+const buffBerries = optional(() => balanced("BUFF_BERRIES:{"), {});
+
+// Port of the client's tierIndex(): the static tier of each species.
+const dexById = new Map(pokemon.map((entry) => [entry.id, entry]));
+const previous = {};
+for (const [from, list] of Object.entries(evolutions)) {
+  for (const entry of list || []) if (previous[entry.to] == null) previous[entry.to] = { from: +from, ...entry };
+}
+const tierCache = new Map();
+function tierIndex(id) {
+  if (tierCache.has(id)) return tierCache.get(id);
+  const entry = dexById.get(id);
+  if (!entry) return 0;
+  let tier;
+  if (entry.unique) tier = 4;
+  else if (entry.legendary || entry.mythical) tier = 3;
+  else {
+    tier = entry.captureRate <= 45 ? 2 : entry.captureRate <= 120 ? 1 : 0;
+    if (!entry.baby) {
+      const pre = previous[id]?.from != null && dexById.get(previous[id].from) && !dexById.get(previous[id].from).baby
+        ? previous[id].from : null;
+      const evolves = (evolutions[id] || []).some((next) => dexById.get(next.to) && !dexById.get(next.to).legendary && !dexById.get(next.to).mythical);
+      let stages = 0;
+      for (let current = pre; current != null; current = previous[current]?.from != null && dexById.get(previous[current].from) && !dexById.get(previous[current].from).baby ? previous[current].from : null) stages++;
+      if (pre != null) tier = Math.max(tier, evolves ? 1 : stages >= 2 ? 2 : 1);
+      if (pre != null || !evolves) {
+        const total = Object.values(entry.stats || {}).reduce((sum, value) => sum + value, 0);
+        tier = Math.max(tier, total >= 500 ? 2 : total >= 450 ? 1 : 0);
+      }
+      tier = Math.max(tier, tierMin[id] ?? 0);
+      if (pre != null) tier = Math.max(tier, Math.min(2, tierIndex(pre)));
+    }
+  }
+  tierCache.set(id, tier);
+  return tier;
+}
+const tierIndexById = Object.fromEntries(pokemon.map((entry) => [entry.id, tierIndex(entry.id)]));
 
 const formsStart = client.indexOf("a.FORMS=function(){const h=");
 if (formsStart < 0) throw new Error("Missing a.FORMS");
@@ -117,6 +186,9 @@ const data = {
   stageOdds,
   maxLevel,
   trainerItemEvoLevel,
+  tiers: tierNames,
+  tierIndex: tierIndexById,
+  buffBerries,
 };
 
 const block = (object) => {
@@ -153,6 +225,9 @@ console.log(`// Generated from the local PokeCatch client by dev/extract-wild-da
     stageOdds: ${JSON.stringify(stageOdds)},
     maxLevel: ${JSON.stringify(maxLevel)},
     trainerItemEvoLevel: ${JSON.stringify(trainerItemEvoLevel)},
+    tiers: ${JSON.stringify(tierNames)},
+    tierIndex: ${JSON.stringify(tierIndexById)},
+    buffBerries: ${JSON.stringify(buffBerries)},
     phases: ${JSON.stringify([
       { key: "morning", from: 8, name: "Matin", icon: "🌅" },
       { key: "day", from: 10, name: "Jour", icon: "☀️" },

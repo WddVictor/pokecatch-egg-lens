@@ -1118,6 +1118,7 @@
 
   // The game's zone panel marks the current phase/weather with 现在; the
   // current weather can also appear in the forecast line ("下雨 持续到2:00").
+  let lastGameConditions = null;
   function readGameConditions() {
     const active = new Set();
     for (const el of document.querySelectorAll("[data-cond]")) {
@@ -1140,11 +1141,17 @@
       gale: /强风/,
     };
     if (!["rain", "storm", "snow", "blizzard", "sun", "sand", "ash", "fog", "wind", "gale"].some((key) => active.has(key))) {
+      const clock = new Date();
+      const nowMinute = clock.getHours() * 60 + clock.getMinutes();
       for (const [key, pattern] of Object.entries(labels)) {
-        if (new RegExp(`${pattern.source}[^。；\\n]{0,24}(现在|持续)`).test(zoneText)) {
-          active.add(key);
-          break;
-        }
+        const match = new RegExp(`${pattern.source}[^。；\\n]{0,24}(现在|持续到\\s*(\\d{1,2}):(\\d{2}))`).exec(zoneText);
+        if (!match) continue;
+        if (match[1] === "现在") { active.add(key); break; }
+        // "持续到13:00" is still the banner after that time has passed;
+        // only treat it as current while the end time is ahead.
+        const endMinute = +match[2] * 60 + +match[3];
+        const overnight = nowMinute > 18 * 60 && endMinute < 6 * 60;
+        if (endMinute > nowMinute || overnight) { active.add(key); break; }
       }
     }
     const phase = active.has("night") ? "night" : active.has("morning") ? "morning" : active.has("day") ? "day" : undefined;
@@ -1155,7 +1162,10 @@
     if (phase) result.phase = phase;
     if (weather) result.weather = weather;
     if (season) result.season = season;
-    return Object.keys(result).length ? result : null;
+    // The zone panel is hidden during battle; keep the last known snapshot so
+    // the current battle and its follow-ups do not fall back to the forecast.
+    if (Object.keys(result).length) lastGameConditions = result;
+    return Object.keys(result).length ? result : lastGameConditions;
   }
 
   function huntModel(save) {
