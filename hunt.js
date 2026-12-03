@@ -14,6 +14,22 @@
   const PACE_WINDOW = 600000;
   const PACE_GAP = 60000;
   const PACE_MIN_BATTLES = 20;
+  // 普通道具节点的抽取池（客户端 CONFIG.ITEM_TABLE），权重按徽章数解锁树果。
+  const ITEM_TABLE = [
+    ["berry-oran", 18], ["berry-pecha", 8], ["berry-sitrus", 3],
+    ["razz-berry", 6], ["golden-razz-berry", 4], ["nanab-berry", 4],
+    ["enigma-berry", 4], ["pinap-berry", 4], ["lansat-berry", 4],
+    ["starf-berry", 0.75], ["money", 29.75], ["stone", 10],
+  ];
+  const BERRY_BADGES = {
+    "berry-pecha": 3,
+    "golden-razz-berry": 3,
+    "berry-sitrus": 6,
+    "nanab-berry": 6,
+    "enigma-berry": 6,
+    "starf-berry": 8,
+    "belue-berry": 8,
+  };
 
   function phaseOf(now) {
     const hour = new Date(now).getHours();
@@ -149,6 +165,37 @@
       } catch (error) {
         return null;
       }
+    }
+
+    // 到达章节时已获得的徽章数；树果按此解锁（客户端 st() / BERRY_BADGES）。
+    function badgesBefore(chapterIndex) {
+      const list = wildData && Array.isArray(wildData.chapters) ? wildData.chapters : [];
+      const chapter = list[chapterIndex];
+      if (!chapter || !chapter.reg) return 0;
+      let badges = 0;
+      for (let index = 0; index < chapterIndex; index++) {
+        const entry = list[index];
+        if (!entry || entry.reg !== chapter.reg) continue;
+        if (Array.isArray(entry.steps)
+          && entry.steps.some((step) => step && step.kind === "gym" && step.badge)) {
+          badges += 1;
+        }
+      }
+      return badges;
+    }
+
+    // 普通道具节点（没有 find/loot）的候选概率；到达时用 Math.random 抽，
+    // 所以只能给出概率，不能确定具体道具。
+    function itemOdds(chapterIndex) {
+      const badges = badgesBefore(chapterIndex);
+      const rows = ITEM_TABLE
+        .map(([key, weight]) => ({ key, weight: badges < (BERRY_BADGES[key] || 0) ? 0 : weight }))
+        .filter((row) => row.weight > 0);
+      const total = rows.reduce((sum, row) => sum + row.weight, 0);
+      if (!total) return [];
+      return rows
+        .map((row) => ({ key: row.key, p: row.weight / total }))
+        .sort((a, b) => b.p - a.p);
     }
 
     function nameOf(id) {
@@ -788,6 +835,7 @@
       nextShinyTimed,
       paceOf,
       nodePaceOf,
+      itemOdds,
       formatEta,
       mapNode,
       analyze,

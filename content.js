@@ -59,6 +59,25 @@
     ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风", breeze: "微风",
   };
   const HUNT_SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
+  const HUNT_ITEM_NAMES = {
+    "berry-oran": "橙橙果",
+    "berry-pecha": "桃桃果",
+    "berry-sitrus": "文柚果",
+    "razz-berry": "蔓莓果",
+    "golden-razz-berry": "金色蔓莓果",
+    "nanab-berry": "蕉香果",
+    "enigma-berry": "谜芝果",
+    "pinap-berry": "凤梨果",
+    "lansat-berry": "枝荔果",
+    "starf-berry": "星桃果",
+    "belue-berry": "靛莓果",
+    "rare-candy": "神奇糖果",
+    money: "金钱",
+    stone: "进化石",
+    "adamant-orb": "金刚宝珠",
+    "lustrous-orb": "白玉宝珠",
+  };
+  const huntItemName = (key) => HUNT_ITEM_NAMES[key] || String(key || "");
   const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
   const HUNT_CAVEAT_WEATHER_UNKNOWN =
     "基础形态确定（天气未知时按无天气估算）；最终形态按阶段概率随机。";
@@ -1277,7 +1296,7 @@
       ? (remainingNodes / nodePace.perMinute) * 60000
       : null;
     const chapterText = remainingNodes != null
-      ? `本章节点 ${nodeIndex}/${nodeTotal} · 剩 ${remainingNodes}${chapterEtaMs != null ? ` · ${hunt.formatEta(chapterEtaMs)}` : " · 观测中"}`
+      ? `本章节点 ${nodeIndex + 1}/${nodeTotal} · 剩 ${remainingNodes}${chapterEtaMs != null ? ` · ${hunt.formatEta(chapterEtaMs)}` : " · 观测中"}`
       : "";
 
     let targetShiny = null;
@@ -1317,29 +1336,109 @@
       };
     }
 
-    const upcoming = (info.run && Array.isArray(info.run.nodes) ? info.run.nodes : []).map((node, index) => {
-      const hasBase = !!(node && node.base);
-      const probability = target && hasBase ? huntChainProbability(node, target.id) : null;
-      let tag = null;
-      if (current) {
-        if (index === 0) tag = "next";
-      } else if (index === 0) {
-        tag = "current";
-      } else if (index === 1) {
-        tag = "next";
+    const advNodes = adv && Array.isArray(adv.nodes) ? adv.nodes : [];
+    const runEntries = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
+    const runByIndex = new Map(runEntries.map((entry) => [entry.nodeIndex, entry]));
+    const startNode = adv && Number.isInteger(adv.node) ? adv.node : 0;
+    const firstWildIndex = runEntries.length ? runEntries[0].nodeIndex : null;
+    const itemProbabilities = typeof hunt.itemOdds === "function" ? hunt.itemOdds(info.chapterIndex) : [];
+    const itemSub = itemProbabilities.slice(0, 2)
+      .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
+      .join(" · ");
+    const levelRange = (node) => (Array.isArray(node && node.lv)
+      ? (node.lv[0] === node.lv[1] ? `Lv.${node.lv[0]}` : `Lv.${node.lv[0]}–${node.lv[1]}`)
+      : "");
+    const nodes = advNodes.map((node, index) => {
+      if (!node || index < startNode) return null;
+      const step = index + 1;
+      const type = node.type || "unknown";
+      const run = runByIndex.get(index) || null;
+      const isCurrent = index === startNode;
+      let main = "";
+      let sub = "";
+      let shiny = false;
+      let n = null;
+      let targetProbability = "";
+      if (type === "wild") {
+        if (isCurrent && current) {
+          main = current.name || "野生";
+          n = current.n;
+          shiny = !!current.shiny;
+          sub = current.level != null ? `Lv.${current.level}` : "";
+        } else if (run) {
+          const base = run.base || null;
+          main = base ? huntName(base.id) : "野生";
+          n = run.n;
+          shiny = !!run.shiny;
+          sub = base && base.level != null ? `Lv.${base.level}` : "";
+          if (target && base) {
+            const probability = huntChainProbability(run, target.id);
+            if (probability != null && probability > 0) targetProbability = huntPct(probability);
+          }
+        } else if (node.roamer) {
+          main = `游走 ${huntName(node.roamer)}`;
+        } else {
+          main = "野生";
+        }
+        if (n != null) sub = [sub, `N ${n}`].filter(Boolean).join(" · ");
+        if (targetProbability) sub = [sub, `目标 ${targetProbability}`].filter(Boolean).join(" · ");
+      } else if (type === "trainer") {
+        main = node.gymTrainer ? "道馆训练家" : "训练家";
+        sub = levelRange(node);
+      } else if (type === "gym") {
+        main = "道馆";
+        sub = node.gym && node.gym.leader ? node.gym.leader : "";
+      } else if (type === "item") {
+        const find = node.find || null;
+        if (find && find.item) {
+          main = huntItemName(find.item);
+          sub = +find.n > 1 ? `×${find.n}` : "确定";
+        } else if (find && find.money != null) {
+          main = "金钱";
+          sub = Array.isArray(find.money) ? `${find.money[0]}–${find.money[1]} ₽` : `${find.money} ₽`;
+        } else if (node.loot) {
+          main = "道具";
+          sub = Object.entries(node.loot)
+            .filter(([key]) => !(adv && adv.gifts && adv.gifts[key]))
+            .slice(0, 2)
+            .map(([key, value]) => {
+              const probability = typeof value === "number" ? value : value && value.p;
+              return `${huntItemName(key)} ${probability != null ? huntPct(probability) : ""}`.trim();
+            })
+            .join(" · ");
+        } else {
+          main = "道具";
+          sub = itemSub;
+        }
+      } else if (type === "heal") {
+        main = "回复";
+      } else if (type === "npcTrade") {
+        main = "交换";
+      } else if (type === "gift") {
+        main = "礼物";
+      } else if (type === "riddle") {
+        main = "谜题";
+      } else if (type === "static") {
+        main = "定点";
+      } else if (type === "event") {
+        main = "活动";
+      } else if (type === "way") {
+        main = "秘道";
+      } else {
+        main = type === "unknown" ? "节点" : type;
       }
       return {
-        n: node.n,
-        place: node.place || "",
-        baseName: hasBase ? huntName(node.base.id) : "—",
-        baseId: hasBase ? node.base.id : null,
-        level: hasBase && node.base.level != null ? node.base.level : null,
-        shiny: !!node.shiny,
-        targetProbability: probability != null && probability > 0 ? huntPct(probability) : "—",
-        stages: hasBase ? huntStages(node.stages) : [],
-        tag,
+        index,
+        step,
+        type,
+        main,
+        sub,
+        shiny,
+        n,
+        targetProbability,
+        tag: isCurrent ? "current" : (index === firstWildIndex ? "next" : null),
       };
-    });
+    }).filter(Boolean);
 
     const conditions = info.conditions || {};
     const weatherKnown = conditions.weather != null;
@@ -1365,7 +1464,7 @@
       target,
       targetShiny,
       nextShiny,
-      upcoming,
+      nodes,
       distanceText: "",
       nodeText,
       rateText,

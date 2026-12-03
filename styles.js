@@ -412,7 +412,7 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-target-shiny em{font-style:normal;color:#9fb2d8;font-size:10.5px}
 .hunt-target-where{margin:0;color:#c8ccd8;font-size:11.5px}
 .hunt-target-prob{margin:0;color:#ecd6a2;font-size:10.5px}
-.hunt-target-stages,.hunt-row-stages{display:flex;flex-wrap:wrap;gap:4px;margin:0}
+.hunt-target-stages{display:flex;flex-wrap:wrap;gap:4px;margin:0}
 .hunt-stage{padding:1px 6px;border:1px solid var(--line);border-radius:999px;background:#1a1e27;
   color:var(--muted);font-size:9.5px;white-space:nowrap}
 .hunt-target-empty{margin:0;color:var(--dim);font-size:11px}
@@ -423,24 +423,32 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-next-any b{font-size:16px;color:#f0dfb6;font-variant-numeric:tabular-nums}
 .hunt-next-any em{font-style:normal;color:#9fb2d8;font-size:10.5px}
 
-.hunt-upcoming{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:9px;
-  overflow:hidden;background:#15171d}
-.hunt-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;
-  gap:2px 8px;padding:6px 9px;font-size:11px}
-.hunt-row+.hunt-row{border-top:1px solid var(--line)}
-.hunt-row-n{color:var(--dim);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.hunt-row-place{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hunt-row-name{color:#cfd2db;font-size:11.5px;font-weight:600;white-space:nowrap}
-.hunt-row-stages{grid-column:2 / span 2}
-.hunt-row[data-shiny="true"]{background:rgba(255,194,71,.07);box-shadow:inset 2px 0 0 var(--gold)}
-.hunt-row[data-shiny="true"] .hunt-row-n{color:var(--gold)}
-.hunt-row[data-target="true"] .hunt-row-name{color:#f3d79a}
+.hunt-nodes{display:flex;flex-direction:column;gap:6px}
+.hunt-nodes-head{display:flex;align-items:baseline;justify-content:space-between;font-size:10.5px;color:var(--muted)}
+.hunt-nodes-head b{color:#b9bfcc;font-variant-numeric:tabular-nums}
+.hunt-node-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:5px}
+.hunt-node-cell{display:flex;flex-direction:column;gap:1px;min-width:0;padding:4px 7px 5px;
+  border:1px solid var(--line);border-left:2px solid var(--line);border-radius:8px;background:#15171d}
+.hunt-node-top{display:flex;align-items:baseline;gap:4px;min-height:12px;font-size:9px;color:var(--dim);
+  font-variant-numeric:tabular-nums}
+.hunt-node-step{font-variant-numeric:tabular-nums}
+.hunt-node-main{font-size:11.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.hunt-node-sub{font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hunt-node-cell[data-type="wild"]{border-left-color:rgba(127,220,167,.55)}
+.hunt-node-cell[data-type="trainer"]{border-left-color:rgba(159,178,216,.55)}
+.hunt-node-cell[data-type="item"]{border-left-color:rgba(243,215,154,.55)}
+.hunt-node-cell[data-type="heal"]{border-left-color:rgba(127,217,192,.55)}
+.hunt-node-cell[data-type="gym"]{border-left-color:rgba(201,160,255,.55)}
+.hunt-node-cell[data-shiny="true"]{border-color:rgba(255,194,71,.5);background:rgba(255,194,71,.07)}
+.hunt-node-cell[data-shiny="true"] .hunt-node-step{color:var(--gold)}
+.hunt-node-cell[data-current="true"]{background:rgba(159,178,216,.07);
+  border-top-color:rgba(159,178,216,.4);border-right-color:rgba(159,178,216,.4);border-bottom-color:rgba(159,178,216,.4)}
+.hunt-node-cell[data-next="true"]{background:rgba(127,220,167,.055)}
 .hunt-tag{display:inline-block;margin-right:4px;padding:1px 5px;border-radius:999px;border:1px solid transparent;
   font-size:9px;font-weight:700;line-height:1.3;vertical-align:1px}
 .hunt-tag[data-kind="current"]{color:#9fb2d8;background:rgba(159,178,216,.12);border-color:rgba(159,178,216,.32)}
 .hunt-tag[data-kind="next"]{color:#7fdca7;background:rgba(127,220,167,.1);border-color:rgba(127,220,167,.3)}
-.hunt-row[data-current="true"]{background:rgba(159,178,216,.055)}
-.hunt-row[data-next="true"]{background:rgba(127,220,167,.055)}
 .hunt-pace,.hunt-conditions{margin:0;color:var(--muted);font-size:10.5px}
 .hunt-caveat{margin:0;color:var(--dim);font-size:10px;line-height:1.5}
 .quest-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px;color-scheme:dark;color:var(--text)}

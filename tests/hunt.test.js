@@ -566,6 +566,22 @@ test("nodePaceOf：本章节点速度与剩余时间", () => {
   assert.equal(pace.count, 6);
 });
 
+test("itemOdds：按徽章解锁树果，概率总和为 1", () => {
+  const hunt = makeHunt({ wildData });
+  const early = hunt.itemOdds(50); // 神奥第 3 章：2 枚徽章
+  const keys = early.map((entry) => entry.key);
+  assert.ok(keys.includes("berry-oran"));
+  assert.equal(keys.includes("berry-pecha"), false);
+  assert.equal(keys.includes("golden-razz-berry"), false);
+  const money = early.find((entry) => entry.key === "money");
+  assert.ok(Math.abs(money.p - 29.75 / 71.75) < 1e-9);
+  assert.ok(Math.abs(early.reduce((sum, entry) => sum + entry.p, 0) - 1) < 1e-9);
+
+  const later = hunt.itemOdds(51); // 3 枚徽章后解锁桃桃果与金色蔓莓果
+  assert.ok(later.some((entry) => entry.key === "berry-pecha"));
+  assert.ok(later.some((entry) => entry.key === "golden-razz-berry"));
+});
+
 test("nodePaceOf：节点回退/换章断开，间隔过长或样本不足为空", () => {
   const hunt = makeHunt();
   const rebuilt = [

@@ -34,10 +34,11 @@ test("wiring：styles.js 有巡猎样式且无动画", () => {
   assert.doesNotMatch(styles, /@keyframes/);
 });
 
-test("wiring：styles.js 有巡猎目标与野外列表样式", () => {
+test("wiring：styles.js 有巡猎目标与节点网格样式", () => {
   assert.match(styles, /\.hunt-target-bar/);
-  assert.match(styles, /\.hunt-upcoming/);
-  assert.match(styles, /\.hunt-row\[data-shiny="true"\]/);
+  assert.match(styles, /\.hunt-node-grid/);
+  assert.match(styles, /\.hunt-node-cell\[data-shiny="true"\]/);
+  assert.match(styles, /\.hunt-node-cell\[data-type="trainer"\]/);
   assert.match(styles, /\.hunt-tag/);
   assert.match(styles, /\.hunt-tag\[data-kind="current"\]/);
   assert.match(styles, /\.hunt-tag\[data-kind="next"\]/);

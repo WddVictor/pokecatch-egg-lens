@@ -92,25 +92,35 @@ test("huntPanel：目标闪主卡显示概率与 ETA", () => {
       probabilityText: "74%", certainty: false, stages: [{ name: "直冲熊", p: 0.26 }],
     },
     nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "74%", inRun: true },
-    upcoming: [{ n: 73376, place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, shiny: true, targetProbability: "74%", stages: [{ name: "直冲熊", p: 0.26 }] }],
+    nodes: [{ step: 5, type: "wild", main: "蛇纹熊", sub: "Lv.3 · N 73376 · 目标 74%", shiny: true, tag: null }],
   }));
   assert.match(html, /目标闪/);
   assert.match(html, /蛇纹熊/);
   assert.match(html, /目标概率 74%/);
   assert.match(html, /约 6 分钟/);
+  assert.match(html, /class="hunt-node-cell"/);
   assert.match(html, /data-shiny="true"/);
-  assert.match(html, /data-target="true"/);
+  assert.match(html, /目标 74%/);
 });
 
-test("huntPanel：非数值目标概率不标记目标行", () => {
+test("huntPanel：节点网格显示野生/训练家/道具/回复", () => {
   const html = comp.huntPanel(model({
-    target: { id: 25, name: "皮卡丘", number: "025" },
-    targetShiny: null,
-    nextShiny: null,
-    upcoming: [{ n: 73376, place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, shiny: true, targetProbability: "—", stages: [{ name: "直冲熊", p: 0.26 }] }],
+    nodes: [
+      { step: 5, type: "wild", main: "蛇纹熊", sub: "Lv.3 · N 73376", shiny: false, tag: null },
+      { step: 6, type: "trainer", main: "训练家", sub: "Lv.22–23", shiny: false, tag: null },
+      { step: 7, type: "item", main: "道具", sub: "金钱 41% · 橙橙果 25%", shiny: false, tag: null },
+      { step: 8, type: "heal", main: "回复", sub: "", shiny: false, tag: null },
+    ],
   }));
-  assert.match(html, /data-shiny="true"/);
-  assert.doesNotMatch(html, /data-target="true"/);
+  assert.match(html, /前方节点/);
+  assert.match(html, /训练家/);
+  assert.match(html, /Lv\.22–23/);
+  assert.match(html, /金钱 41% · 橙橙果 25%/);
+  assert.match(html, />回复</);
+  assert.match(html, /data-type="wild"/);
+  assert.match(html, /data-type="trainer"/);
+  assert.match(html, /data-type="item"/);
+  assert.match(html, /data-type="heal"/);
 });
 
 test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来", () => {
@@ -118,7 +128,7 @@ test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来",
     target: { id: 25, name: "皮卡丘", number: "025" },
     targetShiny: null,
     nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "0%", inRun: true },
-    upcoming: [],
+    nodes: [],
   }));
   assert.match(html, /本轮内没有已知目标闪/);
   assert.match(html, /不是目标/);
@@ -134,7 +144,7 @@ test("huntPanel：下一只闪显示精确 N、列表内位置或本轮内到不
       place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3,
       probabilityText: "0%", inRun: true,
     },
-    upcoming: [],
+    nodes: [],
   }));
   assert.match(inside, /N 73376/);
   assert.match(inside, /在列表中 · Route 104 · 蛇纹熊 Lv\.3/);
@@ -147,7 +157,7 @@ test("huntPanel：下一只闪显示精确 N、列表内位置或本轮内到不
       place: "", baseName: "", baseId: null, level: null,
       probabilityText: null, inRun: false,
     },
-    upcoming: [],
+    nodes: [],
   }));
   assert.match(outside, /N 90000/);
   assert.match(outside, /本轮内到不了/);
@@ -159,28 +169,16 @@ test("huntPanel：无节点时保留空状态提示", () => {
   assert.match(html, /等待游戏生成节点/);
 });
 
-test("huntPanel：当前战斗和下一只用不同 tag 标出", () => {
+test("huntPanel：当前节点和下一只野生用不同 tag 标出", () => {
   const html = comp.huntPanel(model({
-    current: { n: 100, place: "Route 1", name: "当前宝", level: 5, shiny: false },
-    upcoming: [
-      { n: 101, place: "Route 2", baseName: "下一只宝", baseId: 2, level: 6, shiny: false, tag: "next", stages: [] },
+    nodes: [
+      { step: 12, type: "trainer", main: "训练家", sub: "Lv.22–23", shiny: false, tag: "current" },
+      { step: 13, type: "wild", main: "甲", sub: "Lv.5 · N 100", shiny: false, tag: "next" },
     ],
   }));
   assert.match(html, /data-kind="current"/);
   assert.match(html, /data-kind="next"/);
-  assert.match(html, /当前宝/);
-  assert.match(html, /下一只宝/);
+  assert.match(html, />甲</);
   assert.match(html, /data-current="true"/);
   assert.match(html, /data-next="true"/);
-});
-
-test("huntPanel：无当前战斗时列表第一行当前、第二行下一只", () => {
-  const html = comp.huntPanel(model({
-    upcoming: [
-      { n: 100, place: "Route 1", baseName: "甲", baseId: 1, level: 5, shiny: false, tag: "current", stages: [] },
-      { n: 101, place: "Route 2", baseName: "乙", baseId: 2, level: 6, shiny: false, tag: "next", stages: [] },
-    ],
-  }));
-  assert.match(html, /data-kind="current"/);
-  assert.match(html, /data-kind="next"/);
 });

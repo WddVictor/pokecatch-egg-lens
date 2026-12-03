@@ -481,8 +481,7 @@
       const target = data.target || null;
       const targetShiny = data.targetShiny || null;
       const nextShiny = data.nextShiny || null;
-      const upcoming = Array.isArray(data.upcoming) ? data.upcoming : [];
-      const current = data.current || null;
+      const nodes = Array.isArray(data.nodes) ? data.nodes : [];
 
       const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
         .filter((stage) => stage && stage.name)
@@ -497,14 +496,21 @@
           ? `<span class="hunt-tag" data-kind="next">下一只</span>`
           : "";
 
-      const currentRow = current
-        ? `<li class="hunt-row" data-current="true" data-shiny="${current.shiny ? "true" : "false"}">`
-          + `<span class="hunt-row-n">${tagHtml("current")}N ${esc(current.n)}</span>`
-          + `<span class="hunt-row-place">${esc(current.place || "—")}</span>`
-          + `<b class="hunt-row-name">${esc(current.name || "—")}`
-          + (current.level != null ? ` Lv.${esc(current.level)}` : "")
-          + `</b>`
-          + `</li>`
+      const nodeCells = nodes.map((node) => `<div class="hunt-node-cell"`
+        + ` data-type="${esc(node.type || "unknown")}"`
+        + (node.shiny ? ` data-shiny="true"` : "")
+        + (node.tag === "current" ? ` data-current="true"` : node.tag === "next" ? ` data-next="true"` : "")
+        + `>`
+        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag)}</div>`
+        + `<b class="hunt-node-main">${esc(node.main || "—")}</b>`
+        + (node.sub ? `<span class="hunt-node-sub">${esc(node.sub)}</span>` : "")
+        + `</div>`).join("");
+
+      const nodesBlock = nodes.length
+        ? `<div class="hunt-nodes">`
+          + `<div class="hunt-nodes-head"><span>前方节点</span><b>${nodes.length}</b></div>`
+          + `<div class="hunt-node-grid">${nodeCells}</div>`
+          + `</div>`
         : "";
 
       const targetCard = target
@@ -555,32 +561,6 @@
           + `</div>`
         : "";
 
-      const targetInChain = (row) => {
-        if (!target) return false;
-        if (row.baseId != null && target.id != null && String(row.baseId) === String(target.id)) return true;
-        if (row.baseName && target.name && row.baseName === target.name) return true;
-        if (Array.isArray(row.stages)
-          && row.stages.some((stage) => stage && target.name && stage.name === target.name)) return true;
-        if (row.targetProbability == null || row.targetProbability === "") return false;
-        const probability = parseFloat(String(row.targetProbability));
-        return Number.isFinite(probability) && probability > 0;
-      };
-
-      const upcomingRows = upcoming.map((row) => `<li class="hunt-row"`
-        + ` data-shiny="${row.shiny ? "true" : "false"}"`
-        + (targetInChain(row) ? ` data-target="true"` : "")
-        + (row.tag === "current" ? ` data-current="true"` : row.tag === "next" ? ` data-next="true"` : "")
-        + `>`
-        + `<span class="hunt-row-n">${tagHtml(row.tag)}N ${esc(row.n)}</span>`
-        + `<span class="hunt-row-place">${esc(row.place || "—")}</span>`
-        + `<b class="hunt-row-name">${esc(row.baseName || "—")}`
-        + (row.level != null ? ` Lv.${esc(row.level)}` : "")
-        + `</b>`
-        + (stageHtml(row.stages)
-          ? `<span class="hunt-row-stages">${stageHtml(row.stages)}</span>`
-          : "")
-        + `</li>`).join("");
-
       return `<div class="hunt" data-state="ok">`
         + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
         + (data.chapterText ? `<p class="hunt-chapter-eta">${esc(data.chapterText)}</p>` : "")
@@ -593,7 +573,7 @@
         + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
         + `</p>`
         + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
-        + (currentRow || upcomingRows ? `<ul class="hunt-upcoming">${currentRow}${upcomingRows}</ul>` : "")
+        + nodesBlock
         + (data.paceText ? `<p class="hunt-pace">${esc(data.paceText)}</p>` : "")
         + (data.conditionsText ? `<p class="hunt-conditions">${esc(data.conditionsText)}</p>` : "")
         + `<p class="hunt-note">${esc(data.note || "只做预测，不会点击游戏。")}</p>`
