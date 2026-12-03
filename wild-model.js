@@ -19,9 +19,11 @@
     const chapters = wild.chapters || [];
     const forms = wild.forms || [];
     const formMap = Object.fromEntries(forms.map((form) => [form.id, form]));
-    const DEX = {};
-    for (const [id, entry] of Object.entries(pokemon)) DEX[id] = { ...entry, types: wild.types?.[id] || [] };
     const baby = new Set(wild.baby || []);
+    const DEX = {};
+    for (const [id, entry] of Object.entries(pokemon)) {
+      DEX[id] = { ...entry, types: wild.types?.[id] || [], baby: baby.has(+id) };
+    }
     const legendary = new Set(wild.legendary || []);
     const mythical = new Set(wild.mythical || []);
     for (const form of forms) {
@@ -392,8 +394,6 @@
       set.add(current === "morning" ? "day" : current);
       const weather = weatherCurrent(node);
       if (weather) set.add(weather);
-      const seasonKey = season();
-      if (seasonKey) set.add(seasonKey);
       return set;
     };
     const ce = (node) => node.pool || (node.species && node.lv ? node.species.filter((id) => !DEX[id]?.baby).map((id) => ({ id, min: node.lv[0], max: node.lv[1], w: 1 })) : null);
@@ -407,8 +407,8 @@
       if (!node?.bg) return pool;
       const indoor = indoorNode(node);
       const ruleSet = s.CONDITIONAL_WILD || { OFF: 0, DROP: 0.2, RULES: [] };
-      const activeSet = new Set([phase(), weatherCurrent(node), season()].filter(Boolean));
-      const maxId = regionOf(chapter)?.dex?.[1] ?? 151;
+      const activeSet = new Set([phase(), weatherCurrent(node)].filter(Boolean));
+      const maxId = node?.dex?.[1] ?? regionOf(chapter)?.dex?.[1] ?? 151;
       const allowedSet = ie(chapter);
       const total = pool.reduce((sum, entry) => sum + entry.w, 0);
       const min = Math.min(...pool.map((entry) => entry.min));
@@ -490,12 +490,37 @@
       }
       return out;
     }
+    // The wild battle uses Ra/ba, not the guide's Ce: the raw pool in game
+    // order, with no dedup/sort. Ce stays for the dex guide tables.
+    function Ra(node, chapter) {
+      const habitat = H(node);
+      if (habitat) {
+        const pool = Je(habitat, node, chapter).filter((entry) => entry.w > 0);
+        if (pool.length) return pool;
+      }
+      if (node && node.special && Array.isArray(node.pool)) {
+        const cond = ra(node);
+        const pool = node.pool.filter((entry) => !entry.when || entry.when.some((key) => cond.has(key)));
+        if (pool.length) return pool;
+      }
+      const own = ce(node);
+      if (own) return G(own, node, chapter);
+      const areas = node && node.areas ? Re(node.areas, chapter, node.lv) : [];
+      return areas.length ? G(areas, node, chapter) : Pa(chapter);
+    }
+    function ba(node, chapter) {
+      const pool = Ra(node, chapter);
+      const range = node && Array.isArray(node.dex) ? node.dex : null;
+      return range
+        ? pool.filter((entry) => +entry.id >= +range[0] && +entry.id <= +range[1])
+        : pool;
+    }
     const sourceOf = (node) => {
       if (H(node)) return "habitat";
       if (node?.special && node.pool) return "node";
       if (ce(node)) return "node";
       if (node?.areas?.length) return "encounters";
-      return "missing";
+      return "chapter";
     };
     const conditions = (node) => ({ phase: phase(), weather: weatherCurrent(node), season: season() });
     const ge = (id, level, chapter) => {
@@ -511,7 +536,7 @@
     const stageOdds = (id, level, chapter) => odds(ge(id, level, chapter));
 
     const poolFor = (node, chapter, options = {}) => {
-      const pool = Ce(node, chapter, false);
+      const pool = ba(node, chapter);
       return { pool, source: sourceOf(node), conditions: conditions(node) };
     };
 

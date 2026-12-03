@@ -76,3 +76,57 @@ test("wild model：季节形态与基础映射", () => {
   assert.equal(model.seasonOf(58502), "autumn");
   assert.equal(model.isForm(58502), true);
 });
+
+test("wild model：Ra 保留 habitat 池顺序，不按比例排序", () => {
+  const model = makeModel(saveFor(15), { phase: "day", weather: null, season: "autumn" });
+  const node = { name: "Route 43", bg: "forest", type: "wild", areas: ["gsc:johto-route-43-area"], lv: [20, 25] };
+  const habitatEntry = habitat.habitatsByKey["Route 43|gsc:johto-route-43-area"];
+  const firstBase = Object.keys((habitatEntry && habitatEntry.base) || {})[0];
+  const info = model.poolFor(node, 15);
+  assert.equal(info.source, "habitat");
+  assert.equal(info.pool[0].id, +firstBase);
+});
+
+test("wild model：G 条件规则只按 phase/weather，不按 season", () => {
+  const customHabitat = {
+    habitats: {}, habitatVariants: {}, habitatsByKey: {},
+    encounters: { "test-area": [[25, 2, 5, 1, "walk"]] },
+  };
+  const customWild = {
+    ...wild,
+    conditionalWild: { OFF: 0, DROP: 0.2, RULES: [{ bg: "forest", when: ["autumn"], only: true, add: [[133, 0.5]] }] },
+  };
+  const model = wildModel.create({
+    wild: customWild, habitat: customHabitat, pokemon: dex.pokemon, evolutions: dex.evolutions,
+    save: saveFor(0), now: NOW, conditions: { phase: "day", weather: null, season: "autumn" },
+  });
+  const info = model.poolFor({ type: "wild", name: "Test", bg: "forest", areas: ["test-area"], lv: [2, 5] }, 0);
+  assert.equal(info.source, "encounters");
+  assert.equal(info.pool.some((entry) => entry.id === 133 && entry.w > 0), false);
+});
+
+test("wild model：node.dex 上限过滤 G 新增物种", () => {
+  const customHabitat = {
+    habitats: {}, habitatVariants: {}, habitatsByKey: {},
+    encounters: { "test-area": [[25, 2, 5, 1, "walk"]] },
+  };
+  const customWild = {
+    ...wild,
+    conditionalWild: { OFF: 0, DROP: 0.2, RULES: [{ bg: "forest", when: ["day"], only: true, add: [[133, 0.5]] }] },
+  };
+  const model = wildModel.create({
+    wild: customWild, habitat: customHabitat, pokemon: dex.pokemon, evolutions: dex.evolutions,
+    save: saveFor(0), now: NOW, conditions: { phase: "day", weather: null, season: "autumn" },
+  });
+  const info = model.poolFor({
+    type: "wild", name: "Test", bg: "forest", areas: ["test-area"], lv: [2, 5], dex: [1, 20],
+  }, 0);
+  assert.equal(info.pool.some((entry) => entry.id === 133), false);
+  assert.equal(info.pool.some((entry) => entry.id === 25), false);
+});
+
+test("wild model：baby 物种默认不进池", () => {
+  const model = makeModel(saveFor(0), { phase: "day", weather: null, season: "autumn" });
+  const info = model.poolFor({ type: "wild", name: "Nowhere", lv: [2, 5] }, 0);
+  assert.equal(info.pool.some((entry) => entry.id === 172), false);
+});
