@@ -480,7 +480,7 @@
       }
       const target = data.target || null;
       const targetShiny = data.targetShiny || null;
-      const nextShiny = data.nextShiny || null;
+      const nextShinyOptions = Array.isArray(data.nextShinyOptions) ? data.nextShinyOptions : [];
       const nodes = Array.isArray(data.nodes) ? data.nodes : [];
       const rateOptions = Array.isArray(data.rateOptions) ? data.rateOptions : [];
       const rateHtml = rateOptions.length
@@ -564,24 +564,21 @@
         if (row.inRun !== true) return "本轮内到不了";
         const where = [row.place, row.baseName].filter(Boolean).join(" · ");
         if (!where) return "本轮内到不了";
-        const level = row.level != null ? ` Lv.${row.level}` : "";
-        const at = row.place && row.baseName
-          ? `${esc(row.place)} · ${esc(row.baseName)}${esc(level)}`
-          : `${esc(where)}${esc(level)}`;
-        return `在列表中 · ${at}`;
+        const level = row.level != null ? ` Lv.${esc(row.level)}` : "";
+        return `在列表中 · ${esc(row.place)} · ${esc(row.baseName)}${level}`;
       };
 
-      const nextShinyRow = nextShiny
-        ? `<div class="hunt-next-any"><span>下一只闪（任意）</span>`
-          + (nextShiny.n != null ? `<b>N ${esc(nextShiny.n)}</b>` : "")
-          + (nextShiny.distanceText ? `<b>${esc(nextShiny.distanceText)}</b>` : "")
-          + (nextShiny.etaText ? `<em>${esc(nextShiny.etaText)}</em>` : "")
-          + `<em class="hunt-next-where">${nextShinyWhere(nextShiny)}</em>`
-          + (nextShiny.probabilityText != null
-            ? `<em>${nextShiny.probabilityText === "0%"
-              ? "不是目标"
-              : `目标概率 ${esc(nextShiny.probabilityText)}`}</em>`
-            : "")
+      const nextShinyRow = nextShinyOptions.length
+        ? `<div class="hunt-next-any">`
+          + `<span class="hunt-next-head">下一只闪（任意）</span>`
+          + nextShinyOptions.map((option) => `<div class="hunt-next-opt"${option.active ? ` data-active="true"` : ""}>`
+            + `<em>${esc(option.label)}</em>`
+            + (option.n != null ? `<b>N ${esc(option.n)}</b>` : "")
+            + (option.distanceText ? `<span>${esc(option.distanceText)}</span>` : "")
+            + (option.etaText ? `<em>${esc(option.etaText)}</em>` : "")
+            + `<em class="hunt-next-where">${nextShinyWhere(option)}</em>`
+            + (option.active ? `<i>当前</i>` : "")
+            + `</div>`).join("")
           + `</div>`
         : "";
 

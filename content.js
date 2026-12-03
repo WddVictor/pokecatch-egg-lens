@@ -1333,24 +1333,35 @@
       };
     }
 
-    let nextShiny = null;
-    const nextEntry = info.nextShiny;
-    if (nextEntry && nextEntry.n != null) {
-      const runNode = nextEntry.inRun ? nextEntry.runNode : null;
-      const probability = runNode && target ? huntChainProbability(runNode, target.id) : null;
-      const probabilityText = probability == null ? null : huntPct(probability);
-      nextShiny = {
-        n: nextEntry.n,
-        distanceText: `还差 ${nextEntry.distance} 场`,
-        etaText: huntEta(nextEntry.distance, pace),
+    const runList = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
+    const scanNextShiny = (rate) => {
+      try {
+        return typeof hunt.nextShiny === "function" ? hunt.nextShiny(save, Date.now(), { rate }) : null;
+      } catch (error) {
+        return null;
+      }
+    };
+    const nextShinyOptions = [
+      { key: "plain", label: "不喂果", rate: plainRate, active: !berryActive },
+      { key: "berry", label: "喂星桃果", rate: berryRate, active: berryActive },
+    ].map((option) => {
+      const found = scanNextShiny(option.rate);
+      const n = found && found.n != null ? found.n : null;
+      const distance = n != null ? Math.max(0, n - (found.start ?? 0)) : null;
+      const runNode = n != null ? (runList.find((node) => node.n === n) || null) : null;
+      return {
+        key: option.key,
+        label: option.label,
+        active: option.active,
+        n,
+        distanceText: distance != null ? `还差 ${distance} 场` : "5 万场内没有",
+        etaText: distance != null ? huntEta(distance, pace) : "",
+        inRun: !!runNode,
         place: runNode ? (runNode.place || "") : "",
         baseName: runNode && runNode.base ? huntName(runNode.base.id) : "",
-        baseId: runNode && runNode.base ? runNode.base.id : null,
         level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
-        probabilityText,
-        inRun: !!nextEntry.inRun,
       };
-    }
+    });
 
     const advNodes = adv && Array.isArray(adv.nodes) ? adv.nodes : [];
     const runEntries = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
@@ -1537,7 +1548,7 @@
       current,
       target,
       targetShiny,
-      nextShiny,
+      nextShinyOptions,
       nodes,
       distanceText: "",
       nodeText,

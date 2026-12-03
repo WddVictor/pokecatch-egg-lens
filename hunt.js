@@ -575,9 +575,9 @@
       return { start: start.value, source: start.source, nodes: list };
     }
 
-    function nextShiny(save, now = Date.now()) {
+    function nextShiny(save, now = Date.now(), rateOverride = null) {
       const start = readWildN(save);
-      const rate = rateFor(save, chapterOf(save)?.region || null, now);
+      const rate = rateOverride || rateFor(save, chapterOf(save)?.region || null, now);
       const seed = seedOf(save);
       const end = start.value + SCAN_LIMIT;
       for (let n = start.value; n < end; n++) {
