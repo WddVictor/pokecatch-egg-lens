@@ -164,6 +164,15 @@ test("nextShiny：可传入固定概率扫描（喂果/不喂果）", () => {
   assert.equal(hunt.nextShiny(buffed, NOW, { rate: 1 / 2048 }).n, plain.n);
 });
 
+test("nextShinyWithin：只扫描指定的 N 窗口", () => {
+  const hunt = makeHunt();
+  const save = baseSave({ wildN: 30 });
+  assert.equal(hunt.nextShinyWithin(save, { rate: 1 / 2048 }, 6), null);
+  const hit = hunt.nextShinyWithin(save, { rate: 1 / 2048 }, 7);
+  assert.equal(hit.n, 36);
+  assert.equal(hit.distance, 6);
+});
+
 test("mapNode：本章游走神兽节点不计入普通野外", () => {
   const hunt = makeHunt();
   const save = baseSave({ roam: freeRoamer() });

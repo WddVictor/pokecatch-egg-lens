@@ -14,6 +14,8 @@
   const PACE_WINDOW = 600000;
   const PACE_GAP = 60000;
   const PACE_MIN_BATTLES = 20;
+  // 星桃果等闪光 buff 的持续时间（客户端 CONFIG.BUFF_MIN，分钟）。
+  const BUFF_MIN = 60;
   // 普通道具节点的抽取池（客户端 CONFIG.ITEM_TABLE），权重按徽章数解锁树果。
   const ITEM_TABLE = [
     ["berry-oran", 18], ["berry-pecha", 8], ["berry-sitrus", 3],
@@ -604,6 +606,17 @@
 
     // With a pace, estimate the wall-clock time of each future battle so a
     // shiny buff expiring mid-scan lowers the rate from that N onward.
+    // 只扫描前 windowN 场：喂果 buff 在这么久之后已经到期，之后再闪就不算喂果的收益。
+    function nextShinyWithin(save, rate, windowN) {
+      const start = readWildN(save);
+      const seed = seedOf(save);
+      const limit = start.value + Math.max(0, Math.min(SCAN_LIMIT, Math.floor(+windowN || 0)));
+      for (let n = start.value; n < limit; n++) {
+        if (roll(seed, n) < rate.rate) return { n, distance: n - start.value, start: start.value };
+      }
+      return null;
+    }
+
     function nextShinyTimed(save, now = Date.now(), pace) {
       if (!pace) return nextShiny(save, now);
       const start = readWildN(save);
@@ -833,6 +846,7 @@
       upcomingWild,
       nextShiny,
       nextShinyTimed,
+      nextShinyWithin,
       paceOf,
       nodePaceOf,
       itemOdds,
@@ -847,6 +861,7 @@
       baseOf,
       STAGE_ODDS,
       SHINY_BUFFS,
+      BUFF_MIN,
       phaseOf,
       seasonOf,
       chapterWeather,
