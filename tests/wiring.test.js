@@ -188,3 +188,10 @@ test("wiring：styles.js 有任务样式且无动画", () => {
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);
 });
+
+test("wiring：面板显示扩展版本号", () => {
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  assert.match(content, /chrome\.runtime\.getManifest\(\)\.version/);
+  assert.match(content, /class="version"/);
+  assert.match(styles, /\.version\{/);
+});
