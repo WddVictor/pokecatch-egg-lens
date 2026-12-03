@@ -183,6 +183,10 @@
 
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
+  const positioner = self.PokecatchEggPositioner.create({ storage: localStorage });
+  let positionDrag = null;
+  let suppressLaunchClick = false;
+  let suppressClickTimer = 0;
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -2292,6 +2296,99 @@
     else if (screen === "quest") renderQuest(save);
   }
 
+  function applyAssistantPosition() {
+    if (!shadow) return;
+    const element = shadow.querySelector(screen ? ".panel" : ".launch");
+    if (!element) return;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const position = positioner.getPosition(element.getBoundingClientRect(), viewport);
+    element.style.left = `${position.left}px`;
+    element.style.top = `${position.top}px`;
+    element.style.right = "auto";
+    element.style.bottom = "auto";
+  }
+
+  function setPositionDragging(active) {
+    if (!shadow) return;
+    for (const handle of shadow.querySelectorAll(".launch,.bar")) {
+      handle.dataset.dragging = String(active);
+    }
+  }
+
+  function cancelPositionDrag(event) {
+    if (!positionDrag || (event && event.pointerId !== positionDrag.pointerId)) return;
+    positioner.cancel();
+    positionDrag = null;
+    setPositionDragging(false);
+  }
+
+  function setupPositionDragging() {
+    function move(event) {
+      if (!positionDrag || event.pointerId !== positionDrag.pointerId) return;
+      const next = positioner.move(event, positionDrag.element.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      if (!next || !next.dragging) return;
+      positionDrag.position = next;
+      positionDrag.element.style.left = `${next.left}px`;
+      positionDrag.element.style.top = `${next.top}px`;
+      positionDrag.element.style.right = "auto";
+      positionDrag.element.style.bottom = "auto";
+      setPositionDragging(true);
+      event.preventDefault();
+    }
+
+    function finish(event) {
+      if (!positionDrag || event.pointerId !== positionDrag.pointerId) return;
+      const active = positionDrag;
+      const position = active.position;
+      positionDrag = null;
+      setPositionDragging(false);
+      if (active.captured) active.handle.releasePointerCapture(event.pointerId);
+      if (!position) return;
+      positioner.end(position, active.element.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      if (active.element.classList.contains("launch")) {
+        suppressLaunchClick = true;
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = setTimeout(() => { suppressLaunchClick = false; }, 350);
+      }
+    }
+
+    for (const handle of shadow.querySelectorAll(".launch,.bar")) {
+      handle.addEventListener("dragstart", (event) => event.preventDefault());
+      handle.addEventListener("pointerdown", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const actionButton = target && target.closest("button");
+        if (!event.isPrimary || event.button !== 0 || (actionButton && actionButton !== handle)) return;
+        if (positionDrag) cancelPositionDrag();
+        const element = handle.classList.contains("launch") ? handle : shadow.querySelector(".panel");
+        if (!positioner.begin(event, element.getBoundingClientRect())) return;
+        positionDrag = { handle, element, pointerId: event.pointerId, position: null, captured: false };
+        try {
+          handle.setPointerCapture(event.pointerId);
+          positionDrag.captured = handle.hasPointerCapture(event.pointerId);
+        } catch (error) {
+          // 活动指针不可用时由 window 级监听完成拖动。
+        }
+      });
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("pointercancel", cancelPositionDrag);
+      handle.addEventListener("lostpointercapture", cancelPositionDrag);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancelPositionDrag);
+    window.addEventListener("resize", () => {
+      if (positionDrag) cancelPositionDrag();
+      applyAssistantPosition();
+    });
+  }
+
   function showScreen(next) {
     unpinAndHide();
     screen = next;
@@ -2302,6 +2399,7 @@
     launch.setAttribute("aria-expanded", String(!!screen));
     if (!screen) {
       launch.focus({ preventScroll: true });
+      applyAssistantPosition();
       return;
     }
 
@@ -2343,6 +2441,7 @@
         ? (roamStart || back)
         : back;
     focus.focus({ preventScroll: true });
+    applyAssistantPosition();
   }
 
   function mount() {
@@ -2410,7 +2509,17 @@
       <div class="dex-toast" id="dex-toast" hidden></div>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
-    shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
+    shadow.querySelector(".launch").addEventListener("click", (event) => {
+      if (suppressLaunchClick) {
+        suppressLaunchClick = false;
+        clearTimeout(suppressClickTimer);
+        event.preventDefault();
+        return;
+      }
+      showScreen("menu");
+    });
+    setupPositionDragging();
+    applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
     shadow.addEventListener("input", (event) => {

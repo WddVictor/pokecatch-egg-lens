@@ -17,6 +17,8 @@
   font:600 13px/1.2 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
   padding:10px 15px;cursor:pointer;box-shadow:0 8px 28px rgba(0,0,0,.45)}
 .launch:hover{filter:brightness(1.12)}
+.launch{touch-action:none;user-select:none;cursor:grab}
+.launch[data-dragging="true"],.bar[data-dragging="true"]{cursor:grabbing}
 .launch.open{display:none}
 
 .panel{position:fixed;right:18px;bottom:86px;z-index:2147483647;
@@ -31,7 +33,8 @@
 .panel [hidden]{display:none}
 
 .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);
-  border-radius:14px 14px 0 0;flex:none}
+  border-radius:14px 14px 0 0;flex:none;touch-action:none;user-select:none;cursor:grab}
+.bar button{cursor:pointer;touch-action:auto;user-select:auto}
 .brand{font-weight:700;font-size:14px;color:#f0dfb6;letter-spacing:.02em}
 .grow{flex:1}
 .push{flex:1}

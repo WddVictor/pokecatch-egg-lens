@@ -8,6 +8,22 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "u
 const content = fs.readFileSync(path.join(root, "content.js"), "utf8");
 const styles = fs.readFileSync(path.join(root, "styles.js"), "utf8");
 
+test("wiring：助手拖柄接入位置模型且保留按钮点击", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("positioner.js") >= 0);
+  assert.ok(scripts.indexOf("positioner.js") < scripts.indexOf("content.js"));
+  assert.match(content, /PokecatchEggPositioner\.create/);
+  assert.match(content, /try \{\s*handle\.setPointerCapture/);
+  assert.match(content, /lostpointercapture/);
+  assert.match(content, /window\.addEventListener\("pointermove"/);
+  assert.match(content, /window\.addEventListener\("pointerup"/);
+  assert.match(content, /hasPointerCapture/);
+  assert.match(content, /suppressLaunchClick/);
+  assert.match(content, /actionButton && actionButton !== handle/);
+  assert.match(styles, /\.bar\{[^}]*cursor:grab/);
+  assert.match(styles, /\[data-dragging="true"\][^}]*cursor:grabbing/);
+});
+
 test("wiring：hunt.js 在 content.js 之前加载", () => {
   const scripts = manifest.content_scripts[0].js;
   const huntIndex = scripts.indexOf("hunt.js");
