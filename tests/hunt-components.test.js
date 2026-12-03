@@ -115,7 +115,10 @@ test("huntPanel：目标闪主卡显示概率与 ETA", () => {
       place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3,
       probabilityText: "74%", certainty: false, stages: [{ name: "直冲熊", p: 0.26 }],
     },
-    nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "74%", inRun: true },
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+      { key: "berry", label: "喂星桃果", active: false, n: 73370, distanceText: "还差 6 场", etaText: "约 3 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+    ],
     nodes: [{ step: 5, type: "wild", main: "蛇纹熊", sub: "Lv.3 · N 73376 · 目标 74%", shiny: true, tag: null }],
   }));
   assert.match(html, /目标闪/);
@@ -151,36 +154,38 @@ test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来",
   const html = comp.huntPanel(model({
     target: { id: 25, name: "皮卡丘", number: "025" },
     targetShiny: null,
-    nextShiny: { n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3, probabilityText: "0%", inRun: true },
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+    ],
     nodes: [],
   }));
   assert.match(html, /本轮内没有已知目标闪/);
-  assert.match(html, /不是目标/);
   assert.doesNotMatch(html, /即将到来/);
 });
 
-test("huntPanel：下一只闪显示精确 N、列表内位置或本轮内到不了", () => {
+test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置", () => {
   const inside = comp.huntPanel(model({
     target: { id: 25, name: "皮卡丘", number: "025" },
     targetShiny: null,
-    nextShiny: {
-      n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟",
-      place: "Route 104", baseName: "蛇纹熊", baseId: 263, level: 3,
-      probabilityText: "0%", inRun: true,
-    },
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, n: 73376, distanceText: "还差 12 场", etaText: "约 6 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+      { key: "berry", label: "喂星桃果", active: false, n: 73370, distanceText: "还差 6 场", etaText: "约 3 分钟", inRun: true, place: "Route 104", baseName: "蛇纹熊", level: 3 },
+    ],
     nodes: [],
   }));
+  assert.match(inside, /不喂果/);
+  assert.match(inside, /喂星桃果/);
   assert.match(inside, /N 73376/);
+  assert.match(inside, /N 73370/);
   assert.match(inside, /在列表中 · Route 104 · 蛇纹熊 Lv\.3/);
+  assert.match(inside, /data-active="true"/);
 
   const outside = comp.huntPanel(model({
     target: null,
     targetShiny: null,
-    nextShiny: {
-      n: 90000, distanceText: "还差 2000 场", etaText: "约 2 小时",
-      place: "", baseName: "", baseId: null, level: null,
-      probabilityText: null, inRun: false,
-    },
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, n: 90000, distanceText: "还差 2000 场", etaText: "约 2 小时", inRun: false, place: "", baseName: "", level: null },
+    ],
     nodes: [],
   }));
   assert.match(outside, /N 90000/);

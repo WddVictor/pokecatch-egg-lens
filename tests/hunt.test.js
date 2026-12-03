@@ -149,6 +149,21 @@ test("nextShiny：扫描上限返回 capped", () => {
   assert.equal(result.distance, null);
 });
 
+test("nextShiny：可传入固定概率扫描（喂果/不喂果）", () => {
+  const hunt = makeHunt();
+  const plain = hunt.nextShiny(baseSave({ wildN: 0 }), NOW, { rate: 1 / 2048 });
+  const berry = hunt.nextShiny(baseSave({ wildN: 0 }), NOW, { rate: 1 / 1024 });
+  assert.ok(plain.n != null && berry.n != null);
+  assert.ok(berry.n <= plain.n);
+
+  const buffed = baseSave({
+    wildN: 0,
+    buffs: { shiny: { key: "starf-berry", until: NOW + 1000 } },
+  });
+  assert.equal(hunt.nextShiny(buffed, NOW).n, berry.n);
+  assert.equal(hunt.nextShiny(buffed, NOW, { rate: 1 / 2048 }).n, plain.n);
+});
+
 test("mapNode：本章游走神兽节点不计入普通野外", () => {
   const hunt = makeHunt();
   const save = baseSave({ roam: freeRoamer() });
