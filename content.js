@@ -144,6 +144,7 @@
   let questStatus = "all";
   const openedQuests = new Set();
   let lastHuntKey = "";
+  let huntExpandedKey = null;
   let huntObserver = null;
   let huntRefreshTimer = 0;
   let renderRows = new Map();
@@ -1257,6 +1258,7 @@
         n: Math.max(0, hunt.readWildN(save).value - 1),
         place: currentNode && currentNode.name ? currentNode.name : "",
         name: huntName(currentEnemy.id),
+        baseId: huntBaseOf(currentEnemy.id),
         level: currentEnemy.level != null ? currentEnemy.level : null,
         shiny: !!currentEnemy.shiny,
       }
@@ -1355,94 +1357,152 @@
     const itemSub = itemProbabilities.slice(0, 2)
       .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
       .join(" · ");
+    const itemDetail = itemProbabilities
+      .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
+      .join(" · ");
     const levelRange = (node) => (Array.isArray(node && node.lv)
       ? (node.lv[0] === node.lv[1] ? `Lv.${node.lv[0]}` : `Lv.${node.lv[0]}–${node.lv[1]}`)
       : "");
+    const hasKey = (map, id) => !!(map && id != null && Object.prototype.hasOwnProperty.call(map, id));
+    const statusOf = (baseId, shiny) => {
+      if (shiny) return "shiny";
+      if (baseId == null) return null;
+      if (hasKey(save && save.dex, baseId)) return "caught";
+      if (hasKey(save && save.seen, baseId)) return "seen";
+      return "unseen";
+    };
+    const STATUS_NAMES = { shiny: "闪光", unseen: "未发现", seen: "已发现未收集", caught: "已收集" };
     const nodes = advNodes.map((node, index) => {
       if (!node || index < startNode) return null;
       const step = index + 1;
       const type = node.type || "unknown";
       const run = runByIndex.get(index) || null;
       const isCurrent = index === startNode;
+      const place = node.name || "";
+      const detail = [];
       let main = "";
       let sub = "";
       let shiny = false;
       let n = null;
       let targetProbability = "";
+      let status = null;
       if (type === "wild") {
+        let baseId = null;
         if (isCurrent && current) {
           main = current.name || "野生";
           n = current.n;
           shiny = !!current.shiny;
+          baseId = current.baseId != null ? current.baseId : null;
           sub = current.level != null ? `Lv.${current.level}` : "";
+          if (place) detail.push(`地点：${place}`);
+          detail.push(`当前战斗${current.level != null ? ` · Lv.${current.level}` : ""}`);
         } else if (run) {
           const base = run.base || null;
           main = base ? huntName(base.id) : "野生";
           n = run.n;
           shiny = !!run.shiny;
+          baseId = base ? huntBaseOf(base.id) : null;
           sub = base && base.level != null ? `Lv.${base.level}` : "";
           if (target && base) {
             const probability = huntChainProbability(run, target.id);
             if (probability != null && probability > 0) targetProbability = huntPct(probability);
           }
+          if (place) detail.push(`地点：${place}`);
+          if (Array.isArray(run.stages) && run.stages.length) {
+            detail.push(`可能形态：${run.stages
+              .map((stage) => `${huntName(stage.id)} ${huntPct(stage.p)}`)
+              .join(" · ")}`);
+          }
         } else if (node.roamer) {
           main = `游走 ${huntName(node.roamer)}`;
+          baseId = huntBaseOf(node.roamer);
+          if (place) detail.push(`地点：${place}`);
+          detail.push("游走战不消耗 N");
         } else {
           main = "野生";
+          if (place) detail.push(`地点：${place}`);
         }
+        status = statusOf(baseId, shiny);
+        if (status) detail.unshift(`状态：${STATUS_NAMES[status]}`);
         if (n != null) sub = [sub, `N ${n}`].filter(Boolean).join(" · ");
         if (targetProbability) sub = [sub, `目标 ${targetProbability}`].filter(Boolean).join(" · ");
+        if (n != null) detail.push(`N ${n}`);
+        if (targetProbability) detail.push(`目标概率：${targetProbability}`);
       } else if (type === "trainer") {
         main = node.gymTrainer ? "道馆训练家" : "训练家";
         sub = levelRange(node);
+        if (place) detail.push(`地点：${place}`);
+        if (sub) detail.push(sub);
+        detail.push("队伍到达时随机生成");
       } else if (type === "gym") {
         main = "道馆";
         sub = node.gym && node.gym.leader ? node.gym.leader : "";
+        if (place) detail.push(`地点：${place}`);
+        if (node.gym && node.gym.leader) detail.push(`馆主：${node.gym.leader}`);
       } else if (type === "item") {
         const find = node.find || null;
         if (find && find.item) {
           main = huntItemName(find.item);
           sub = +find.n > 1 ? `×${find.n}` : "确定";
+          detail.push("已确定");
         } else if (find && find.money != null) {
           main = "金钱";
           sub = Array.isArray(find.money) ? `${find.money[0]}–${find.money[1]} ₽` : `${find.money} ₽`;
+          detail.push("已确定");
         } else if (node.loot) {
-          main = "道具";
-          sub = Object.entries(node.loot)
+          const lootList = Object.entries(node.loot)
             .filter(([key]) => !(adv && adv.gifts && adv.gifts[key]))
-            .slice(0, 2)
             .map(([key, value]) => {
               const probability = typeof value === "number" ? value : value && value.p;
               return `${huntItemName(key)} ${probability != null ? huntPct(probability) : ""}`.trim();
-            })
-            .join(" · ");
+            });
+          main = "道具";
+          sub = lootList.slice(0, 2).join(" · ");
+          detail.push(`普通道具：${itemDetail}`);
+          detail.push(`特殊掉落：${lootList.join(" · ") || "已获得"}`);
         } else {
           main = "道具";
           sub = itemSub;
+          detail.push(`候选：${itemDetail}`);
+          detail.push("到达时随机抽取");
         }
+        if (place) detail.unshift(`地点：${place}`);
       } else if (type === "heal") {
         main = "回复";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "npcTrade") {
         main = "交换";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "gift") {
         main = "礼物";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "riddle") {
         main = "谜题";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "static") {
         main = "定点";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "event") {
         main = "活动";
+        if (place) detail.push(`地点：${place}`);
       } else if (type === "way") {
         main = "秘道";
+        if (place) detail.push(`地点：${place}`);
       } else {
         main = type === "unknown" ? "节点" : type;
+        if (place) detail.push(`地点：${place}`);
       }
       return {
+        key: `${info.chapterIndex}:${index}`,
         index,
         step,
         type,
+        place,
         main,
         sub,
+        detail,
+        status,
+        statusText: status ? STATUS_NAMES[status] : "",
         shiny,
         n,
         targetProbability,
@@ -1502,6 +1562,15 @@
     if (!viewEl || !results) return;
     const top = viewEl.scrollTop;
     results.innerHTML = components.huntPanel(model);
+    if (huntExpandedKey != null) {
+      const open = results.querySelector(`.hunt-node-cell[data-key="${huntExpandedKey}"]`);
+      if (open) {
+        open.setAttribute("data-open", "true");
+        open.setAttribute("aria-expanded", "true");
+      } else {
+        huntExpandedKey = null;
+      }
+    }
     viewEl.scrollTop = top;
   }
 
@@ -2482,9 +2551,34 @@
         return;
       }
     });
+    shadow.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const target = event.target instanceof Element ? event.target : null;
+      const nodeCell = target && target.closest(".hunt-node-cell");
+      if (!nodeCell) return;
+      event.preventDefault();
+      nodeCell.click();
+    });
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      const nodeCell = target.closest(".hunt-node-cell");
+      if (nodeCell) {
+        const key = nodeCell.getAttribute("data-key");
+        const isOpen = nodeCell.getAttribute("data-open") === "true";
+        shadow.querySelectorAll('.hunt-node-cell[data-open="true"]').forEach((cell) => {
+          cell.removeAttribute("data-open");
+          cell.setAttribute("aria-expanded", "false");
+        });
+        if (isOpen) {
+          huntExpandedKey = null;
+        } else {
+          nodeCell.setAttribute("data-open", "true");
+          nodeCell.setAttribute("aria-expanded", "true");
+          huntExpandedKey = key;
+        }
+        return;
+      }
       const action = target.closest("[data-act]");
       if (action) {
         switch (action.dataset.act) {

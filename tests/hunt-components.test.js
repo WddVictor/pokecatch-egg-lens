@@ -193,6 +193,32 @@ test("huntPanel：无节点时保留空状态提示", () => {
   assert.match(html, /等待游戏生成节点/);
 });
 
+test("huntPanel：节点可展开显示详情，野生状态有边框与图例", () => {
+  const html = comp.huntPanel(model({
+    nodes: [
+      {
+        key: "50:4", index: 4, step: 5, type: "wild", status: "unseen", statusText: "未发现",
+        main: "可达鸭", sub: "Lv.25 · N 81062", tag: "current", shiny: false,
+        detail: ["状态：未发现", "地点：Route 208", "N 81062"],
+      },
+      {
+        key: "50:5", index: 5, step: 6, type: "trainer", status: null,
+        main: "训练家", sub: "Lv.25–26", tag: null, shiny: false,
+        detail: ["地点：Route 208", "队伍到达时随机生成"],
+      },
+    ],
+  }));
+  assert.match(html, /data-key="50:4"/);
+  assert.match(html, /data-status="unseen"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /class="hunt-node-detail"/);
+  assert.match(html, /状态：未发现/);
+  assert.match(html, /地点：Route 208/);
+  assert.match(html, /class="hunt-node-legend"/);
+  assert.match(html, /已发现未收集/);
+  assert.match(html, /data-status="caught"/);
+});
+
 test("huntPanel：当前节点和下一只野生用不同 tag 标出", () => {
   const html = comp.huntPanel(model({
     nodes: [

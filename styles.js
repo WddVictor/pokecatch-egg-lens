@@ -439,13 +439,31 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-nodes-head b{color:#b9bfcc;font-variant-numeric:tabular-nums}
 .hunt-node-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:5px}
 .hunt-node-cell{display:flex;flex-direction:column;gap:1px;min-width:0;padding:4px 7px 5px;
-  border:1px solid var(--line);border-left:2px solid var(--line);border-radius:8px;background:#15171d}
+  border:1px solid var(--line);border-left:2px solid var(--line);border-radius:8px;background:#15171d;
+  cursor:pointer}
+.hunt-node-cell:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .hunt-node-top{display:flex;align-items:baseline;gap:4px;min-height:12px;font-size:9px;color:var(--dim);
   font-variant-numeric:tabular-nums}
 .hunt-node-step{font-variant-numeric:tabular-nums}
+.hunt-node-more{margin-left:auto;color:var(--dim);font-size:10px;line-height:1}
+.hunt-node-more::after{content:"+"}
+.hunt-node-cell[data-open="true"] .hunt-node-more::after{content:"−"}
 .hunt-node-main{font-size:11.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 .hunt-node-sub{font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hunt-node-detail{display:none}
+.hunt-node-cell[data-open="true"]{grid-column:1/-1;padding:6px 9px 7px}
+.hunt-node-cell[data-open="true"] .hunt-node-main,
+.hunt-node-cell[data-open="true"] .hunt-node-sub{white-space:normal;overflow:visible;text-overflow:clip}
+.hunt-node-cell[data-open="true"] .hunt-node-detail{display:flex;flex-direction:column;gap:2px;
+  margin-top:3px;padding-top:4px;border-top:1px solid var(--line);font-size:10px;color:var(--muted);line-height:1.45}
+.hunt-node-legend{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:9.5px;color:var(--dim)}
+.hunt-node-legend span{display:inline-flex;align-items:center;gap:4px}
+.hunt-node-legend i{display:inline-block;width:7px;height:7px;border-radius:2px}
+.hunt-node-legend i[data-status="shiny"]{background:#ffc24a}
+.hunt-node-legend i[data-status="unseen"]{background:#8fb3ff}
+.hunt-node-legend i[data-status="seen"]{background:#ffb37a}
+.hunt-node-legend i[data-status="caught"]{background:#6f9a7a}
 .hunt-node-cell[data-type="wild"]{border-left-color:rgba(127,220,167,.55)}
 .hunt-node-cell[data-type="trainer"]{border-left-color:rgba(159,178,216,.55)}
 .hunt-node-cell[data-type="item"]{border-left-color:rgba(243,215,154,.55)}
@@ -456,6 +474,11 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-node-cell[data-current="true"]{background:rgba(159,178,216,.07);
   border-top-color:rgba(159,178,216,.4);border-right-color:rgba(159,178,216,.4);border-bottom-color:rgba(159,178,216,.4)}
 .hunt-node-cell[data-next="true"]{background:rgba(127,220,167,.055)}
+.hunt-node-cell[data-status="unseen"]{border-left-color:#8fb3ff}
+.hunt-node-cell[data-status="seen"]{border-left-color:#ffb37a}
+.hunt-node-cell[data-status="caught"]{border-left-color:#6f9a7a}
+.hunt-node-cell[data-status="shiny"]{border-color:rgba(255,194,71,.55);background:rgba(255,194,71,.08)}
+.hunt-node-cell[data-status="shiny"] .hunt-node-step{color:var(--gold)}
 .hunt-tag{display:inline-block;margin-right:4px;padding:1px 5px;border-radius:999px;border:1px solid transparent;
   font-size:9px;font-weight:700;line-height:1.3;vertical-align:1px}
 .hunt-tag[data-kind="current"]{color:#9fb2d8;background:rgba(159,178,216,.12);border-color:rgba(159,178,216,.32)}
