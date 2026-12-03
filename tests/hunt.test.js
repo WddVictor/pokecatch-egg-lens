@@ -549,6 +549,48 @@ test("paceOf：忽略未来样本，wildN 回退时丢弃尾段", () => {
   assert.equal(hunt.paceOf(rolledBack, NOW + 100000), null);
 });
 
+test("nodePaceOf：本章节点速度与剩余时间", () => {
+  const hunt = makeHunt();
+  const samples = Array.from({ length: 6 }, (_, i) => ({
+    at: NOW + i * 60000,
+    node: 10 + i * 2,
+    chapter: 50,
+    nodeCount: 34,
+  }));
+  const pace = hunt.nodePaceOf(samples, NOW + 300000);
+  assert.equal(Math.round(pace.perMinute), 2);
+  assert.equal(pace.node, 20);
+  assert.equal(pace.nodeCount, 34);
+  assert.equal(pace.remaining, 14);
+  assert.equal(pace.etaMs, 7 * 60000);
+  assert.equal(pace.count, 6);
+});
+
+test("nodePaceOf：节点回退/换章断开，间隔过长或样本不足为空", () => {
+  const hunt = makeHunt();
+  const rebuilt = [
+    { at: NOW, node: 5, chapter: 50, nodeCount: 34 },
+    { at: NOW + 60000, node: 7, chapter: 50, nodeCount: 34 },
+    { at: NOW + 120000, node: 9, chapter: 50, nodeCount: 34 },
+    { at: NOW + 180000, node: 2, chapter: 50, nodeCount: 34 },
+    { at: NOW + 240000, node: 4, chapter: 50, nodeCount: 34 },
+    { at: NOW + 300000, node: 6, chapter: 50, nodeCount: 34 },
+  ];
+  const pace = hunt.nodePaceOf(rebuilt, NOW + 300000);
+  assert.equal(Math.round(pace.perMinute), 2);
+  assert.equal(pace.node, 6);
+  assert.equal(pace.count, 3);
+
+  const switched = [...rebuilt, { at: NOW + 360000, node: 1, chapter: 51, nodeCount: 30 }];
+  assert.equal(hunt.nodePaceOf(switched, NOW + 360000), null);
+
+  const idle = [{ at: NOW, node: 5, chapter: 50, nodeCount: 34 }, { at: NOW + 60000, node: 5, chapter: 50, nodeCount: 34 }];
+  assert.equal(hunt.nodePaceOf(idle, NOW + 60000), null);
+
+  const gapped = [{ at: NOW, node: 5, chapter: 50, nodeCount: 34 }, { at: NOW + 200000, node: 9, chapter: 50, nodeCount: 34 }];
+  assert.equal(hunt.nodePaceOf(gapped, NOW + 200000), null);
+});
+
 test("nextShinyTimed：buff 到期后使用较低率，N 晚于当前率", () => {
   const hunt = makeHunt();
   const save = baseSave({

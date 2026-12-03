@@ -32,6 +32,13 @@ test("huntPanel：章节、距离、节点、闪光率与只读提示", () => {
   assert.match(html, /只做预测，不会点击游戏。/);
 });
 
+test("huntPanel：章节节点进度与剩余时间", () => {
+  const html = comp.huntPanel(model({ chapterText: "本章节点 21/34 · 剩 13 · 约 6 分钟" }));
+  assert.match(html, /class="hunt-chapter-eta"/);
+  assert.match(html, /本章节点 21\/34 · 剩 13 · 约 6 分钟/);
+  assert.doesNotMatch(comp.huntPanel(model()), /hunt-chapter-eta/);
+});
+
 test("huntPanel：当前战斗就是闪时不显示下一只", () => {
   const html = comp.huntPanel(model({ battleShiny: true, distanceText: "", nodeText: "" }));
   assert.match(html, /当前这只就是闪/);

@@ -368,6 +368,7 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .hunt-empty{margin:0;color:var(--muted);font-size:12px}
 .hunt-chapter{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted)}
 .hunt-chapter b{color:var(--text);font-size:13px}
+.hunt-chapter-eta{margin:-4px 0 0;color:var(--muted);font-size:10.5px}
 .hunt-current{margin:0;padding:8px 10px;border:1px solid rgba(255,194,71,.45);border-radius:8px;
   background:rgba(255,194,71,.08);color:#f5d98f;font-size:12px}
 .hunt-next{display:flex;align-items:baseline;gap:8px;padding:12px;border:1px solid var(--line);

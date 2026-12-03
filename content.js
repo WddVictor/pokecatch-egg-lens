@@ -1058,7 +1058,13 @@
       if (!Array.isArray(stored)) return [];
       return stored
         .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.wildN))
-        .map((sample) => ({ at: +sample.at, wildN: Math.max(0, Math.floor(+sample.wildN)) }))
+        .map((sample) => ({
+          at: +sample.at,
+          wildN: Math.max(0, Math.floor(+sample.wildN)),
+          chapter: sample.chapter == null ? null : +sample.chapter,
+          node: sample.node == null ? null : Math.max(0, Math.floor(+sample.node)),
+          nodeCount: sample.nodeCount == null ? null : Math.max(0, Math.floor(+sample.nodeCount)),
+        }))
         .slice(-HUNT_PACE_KEEP);
     } catch (error) {
       return [];
@@ -1075,7 +1081,14 @@
 
   function recordPace(save) {
     if (!save) return;
-    paceSamples.push({ at: Date.now(), wildN: hunt.readWildN(save).value });
+    const adv = save.adv || {};
+    paceSamples.push({
+      at: Date.now(),
+      wildN: hunt.readWildN(save).value,
+      chapter: Number.isInteger(adv.chapter) ? adv.chapter : null,
+      node: Number.isInteger(adv.node) ? adv.node : null,
+      nodeCount: Array.isArray(adv.nodes) ? adv.nodes.length : null,
+    });
     if (paceSamples.length > HUNT_PACE_KEEP) paceSamples = paceSamples.slice(-HUNT_PACE_KEEP);
     savePaceSamples();
   }
@@ -1251,6 +1264,21 @@
       }
       : null;
     const pace = info.pace || null;
+    const adv = save && save.adv ? save.adv : null;
+    const currentChapter = adv && Number.isInteger(adv.chapter) ? adv.chapter : null;
+    let nodePace = typeof hunt.nodePaceOf === "function" ? hunt.nodePaceOf(paceSamples, Date.now()) : null;
+    if (nodePace && nodePace.chapter != null && currentChapter != null && nodePace.chapter !== currentChapter) {
+      nodePace = null;
+    }
+    const nodeIndex = adv && Number.isInteger(adv.node) ? adv.node : nodePace ? nodePace.node : null;
+    const nodeTotal = adv && Array.isArray(adv.nodes) ? adv.nodes.length : nodePace ? nodePace.nodeCount : null;
+    const remainingNodes = nodeIndex != null && nodeTotal != null ? Math.max(0, nodeTotal - nodeIndex) : null;
+    const chapterEtaMs = nodePace && remainingNodes != null && nodePace.perMinute > 0
+      ? (remainingNodes / nodePace.perMinute) * 60000
+      : null;
+    const chapterText = remainingNodes != null
+      ? `本章节点 ${nodeIndex}/${nodeTotal} · 剩 ${remainingNodes}${chapterEtaMs != null ? ` · ${hunt.formatEta(chapterEtaMs)}` : " · 观测中"}`
+      : "";
 
     let targetShiny = null;
     const targetEntry = info.targetShiny;
@@ -1332,6 +1360,7 @@
       ok: true,
       battleShiny: false,
       chapterLabel,
+      chapterText,
       current,
       target,
       targetShiny,

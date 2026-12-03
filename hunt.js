@@ -64,6 +64,50 @@
     return { perMinute: battles / (spanMs / MINUTE), spanMs, count: segment.length };
   }
 
+  // 章节节点速度：同一个 chapter 内节点非递减的尾段；换章/节点表重建会断开。
+  function nodePaceOf(samples, now = Date.now()) {
+    if (!Array.isArray(samples)) return null;
+    const recent = samples
+      .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.node))
+      .filter((sample) => +sample.at <= now && now - +sample.at <= PACE_WINDOW)
+      .map((sample) => ({
+        at: +sample.at,
+        node: Math.max(0, Math.floor(+sample.node)),
+        chapter: sample.chapter == null ? null : +sample.chapter,
+        nodeCount: Number.isFinite(+sample.nodeCount) ? Math.max(0, Math.floor(+sample.nodeCount)) : null,
+      }))
+      .sort((a, b) => a.at - b.at);
+    if (recent.length < 2) return null;
+
+    let startIndex = recent.length - 1;
+    while (startIndex > 0) {
+      const previous = recent[startIndex - 1];
+      const current = recent[startIndex];
+      if (current.chapter !== previous.chapter) break;
+      if (current.at - previous.at > PACE_GAP) break;
+      if (current.node < previous.node) break;
+      startIndex -= 1;
+    }
+    const segment = recent.slice(startIndex);
+    const first = segment[0];
+    const last = segment[segment.length - 1];
+    const spanMs = last.at - first.at;
+    const nodes = last.node - first.node;
+    if (spanMs < PACE_GAP || nodes < 2) return null;
+    const perMinute = nodes / (spanMs / MINUTE);
+    const remaining = last.nodeCount != null ? Math.max(0, last.nodeCount - last.node) : null;
+    return {
+      perMinute,
+      spanMs,
+      count: segment.length,
+      chapter: last.chapter,
+      node: last.node,
+      nodeCount: last.nodeCount,
+      remaining,
+      etaMs: remaining != null ? (remaining / perMinute) * MINUTE : null,
+    };
+  }
+
   function formatEta(ms) {
     if (!Number.isFinite(ms) || ms < 0) return "—";
     const totalMinutes = Math.round(ms / MINUTE);
@@ -743,6 +787,7 @@
       nextShiny,
       nextShinyTimed,
       paceOf,
+      nodePaceOf,
       formatEta,
       mapNode,
       analyze,

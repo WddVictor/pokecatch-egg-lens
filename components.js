@@ -583,6 +583,7 @@
 
       return `<div class="hunt" data-state="ok">`
         + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
+        + (data.chapterText ? `<p class="hunt-chapter-eta">${esc(data.chapterText)}</p>` : "")
         + (data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
         + targetCard
         + nextShinyRow
