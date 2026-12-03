@@ -1308,7 +1308,7 @@
     const weatherSource = conditions.weatherSource;
     const conditionsText = [
       HUNT_PHASE_NAMES[conditions.phase],
-      conditions.indoor ? "室内" : (weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按推算估算"),
+      conditions.indoor ? "室内" : (weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按无天气估算"),
       HUNT_SEASON_NAMES[conditions.season],
     ].filter(Boolean).join(" · ");
 

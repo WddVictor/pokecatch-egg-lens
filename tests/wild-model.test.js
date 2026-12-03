@@ -130,3 +130,13 @@ test("wild model：baby 物种默认不进池", () => {
   const info = model.poolFor({ type: "wild", name: "Nowhere", lv: [2, 5] }, 0);
   assert.equal(info.pool.some((entry) => entry.id === 172), false);
 });
+
+test("wild model：条件覆盖缺少 weather 时按无天气，不回退模型预报", () => {
+  const model = makeModel(saveFor(0), { phase: "day", season: "autumn" });
+  const info = model.poolFor({
+    type: "wild", name: "Route 1", bg: "grass", areas: ["kanto-route-1-area"], lv: [2, 5],
+  }, 0);
+  assert.equal(info.conditions.weather, null);
+  // 7 杰尼龟 只来自 Route 1 的雨天池；天气未知时不应进入。
+  assert.equal(info.pool.some((entry) => entry.id === 7 && entry.w > 0), false);
+});

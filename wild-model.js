@@ -163,7 +163,13 @@
       return Array.isArray(weather) ? weather[slot % weather.length] : weather;
     };
     const weatherCurrent = (node) => {
-      if (override && Object.prototype.hasOwnProperty.call(override, "weather") && !indoorNode(node)) return override.weather;
+      // Game conditions override: when the game DOM knows the phase/season but
+      // has no current weather, treat weather as unknown (no weather subset)
+      // instead of falling back to the model's own forecast.
+      if (override) {
+        if (!Object.prototype.hasOwnProperty.call(override, "weather")) return null;
+        return indoorNode(node) ? null : override.weather;
+      }
       if (node && node.weather !== undefined) return node.weather;
       if (!node || indoorNode(node)) return null;
       const slot = slotOf(now);

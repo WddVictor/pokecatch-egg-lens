@@ -702,7 +702,7 @@
         conditionsInfo = {
           ...info,
           indoor: model.day.indoorNode(currentNode),
-          weatherSource: override && Object.prototype.hasOwnProperty.call(override, "weather") ? "game" : "model",
+          weatherSource: override ? "game" : "model",
         };
       } else {
         conditionsInfo = {
