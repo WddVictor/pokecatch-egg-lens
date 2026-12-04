@@ -398,3 +398,46 @@ test("行动清单：已登记基础物种 + 缺失形态生成 family 条目", 
   assert.deepEqual(model.formProgress, { owned: 0, total: 1 });
   assert.match(family.search, /妙蛙种子 · 形态/);
 });
+
+test("行动清单：信息形态不计入统计，family-only 不取基础来源", () => {
+  const formsFixture = {
+    families: new Map([[1, []]]),
+    list: [
+      { id: 101, base: 1, collectible: false, candidate: false },
+      { id: 102, base: 1, collectible: true, candidate: false },
+      { id: 103, base: 1, collectible: false, candidate: true },
+    ],
+    owned: () => false,
+    familyOf: () => [],
+  };
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [], paths: [],
+      forms: id === 1 ? [
+        { id: 101, label: "信息形态", owned: false, status: "direct-ready", group: "direct", next: { label: "去草动" }, paths: [] },
+        { id: 102, label: "可收集形态", owned: false, status: "blocked", group: "blocked", next: { label: "等雨天" }, paths: [] },
+        { id: 103, label: "候选形态", owned: false, status: "conditional", group: "conditional", next: { label: "等季节" }, paths: [] },
+      ] : [],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => prepared.forms.length
+      ? { status: "direct-ready", group: "direct", next: { label: "去草动" }, paths: [], forms: prepared.forms }
+      : { status: "unknown", group: "unknown", next: null, paths: [], forms: [] },
+  };
+  const model = make({ paths: fakePaths, forms: formsFixture })
+    .build(makeSave({ dex: { 1: true } }), NOW, "kanto");
+  const family = model.entries.find((entry) => entry.key === "family:1");
+  assert.equal(family.action.forms.length, 3);
+  const info = family.action.forms.find((form) => form.id === 101);
+  assert.equal(info.collectible, false);
+  assert.equal(info.candidate, false);
+  // 家族分组只取 countable 形态，基础来源（direct）和信息形态（direct）都不参与。
+  assert.equal(family.action.group, "conditional");
+  assert.equal(family.action.next.label, "等季节");
+  // 信息形态不计入 actionCounts：direct 只剩缺失物种本身。
+  assert.equal(model.actionCounts.direct, 1);
+  assert.equal(model.actionCounts.blocked, 1);
+  assert.equal(model.actionCounts.conditional, 1);
+  // 分母只算 collectible 或 candidate 形态。
+  assert.deepEqual(model.formProgress, { owned: 0, total: 2 });
+});

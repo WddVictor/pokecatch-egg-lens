@@ -87,15 +87,15 @@
       return map;
     }
 
-    // 家族入口取基础动作和形态动作里最好的一组：direct → chain → conditional → blocked → unknown → used。
-    function bestActionOf(action) {
-      if (!action) return null;
-      let best = action;
-      let bestOrder = GROUP_ORDER[action.group] ?? 9;
-      for (const form of action.forms || []) {
-        const order = GROUP_ORDER[form && form.group] ?? 9;
+    // 候选里最好的一组：direct → chain → conditional → blocked → unknown → used。
+    function bestOf(candidates) {
+      let best = null;
+      let bestOrder = 9;
+      for (const candidate of candidates || []) {
+        if (!candidate) continue;
+        const order = GROUP_ORDER[candidate.group] ?? 9;
         if (order < bestOrder) {
-          best = form;
+          best = candidate;
           bestOrder = order;
         }
       }
@@ -436,6 +436,36 @@
         && typeof forms.familyOf === "function"
         && typeof forms.owned === "function";
 
+      // 形态的收集标记只影响统计和家族分组；collectible/candidate 都为 false 的只作信息展示。
+      const formFlags = new Map();
+      if (withForms) {
+        const addFlags = (form) => {
+          if (!form || !Number.isInteger(form.id) || formFlags.has(form.id)) return;
+          if (typeof form.collectible !== "boolean" && typeof form.candidate !== "boolean") return;
+          formFlags.set(form.id, {
+            collectible: form.collectible === true,
+            candidate: form.candidate === true,
+          });
+        };
+        for (const form of Array.isArray(forms.list) ? forms.list : []) addFlags(form);
+        for (const baseId of familyBases) {
+          for (const form of forms.familyOf(baseId) || []) addFlags(form);
+        }
+      }
+      const flagsOf = (form) => formFlags.get(form && form.id) || null;
+      const isCountableForm = (form) => {
+        const flags = flagsOf(form);
+        return !flags || flags.collectible || flags.candidate;
+      };
+      const decorateForms = (formList) => {
+        for (const form of formList || []) {
+          const flags = flagsOf(form);
+          if (!flags) continue;
+          form.collectible = flags.collectible;
+          form.candidate = flags.candidate;
+        }
+      };
+
       let questByForm = new Map();
       if (withForms && quest && typeof quest.build === "function") {
         try {
@@ -554,11 +584,12 @@
         actionCounts[GROUP_ORDER[group] == null ? "unknown" : group] += 1;
       };
       const countForm = (form) => {
-        if (form && Number.isInteger(form.id)) {
+        if (!form || !isCountableForm(form)) return;
+        if (Number.isInteger(form.id)) {
           if (countedForms.has(form.id)) return;
           countedForms.add(form.id);
         }
-        countGroup(form && form.group);
+        countGroup(form.group);
       };
 
       // 第二遍：每个 prepared 只 finalize 一次，再写回条目与家族行。
@@ -566,7 +597,9 @@
         const finalized = new Map();
         if (withActions) {
           for (const [id, prepared] of state.preparedById) {
-            finalized.set(id, paths.finalize(prepared, blocked));
+            const action = paths.finalize(prepared, blocked);
+            decorateForms(action.forms);
+            finalized.set(id, action);
           }
         }
 
@@ -580,8 +613,9 @@
           if (!action) continue;
 
           countGroup(action.group);
-          const best = bestActionOf(action);
-          if (best && (action.forms || []).length > 0) {
+          const countable = (action.forms || []).filter(isCountableForm);
+          const best = bestOf([action, ...countable]);
+          if (best && countable.length > 0) {
             action.status = best.status;
             action.group = best.group;
             action.next = best.next ?? null;
@@ -602,17 +636,17 @@
 
           const action = finalized.get(baseId);
           if (!action || !(action.forms || []).length) continue;
-          const best = bestActionOf(action);
-          if (!best) continue;
+          // 基础物种已登记：家族行只看 countable 形态，不拿基础物种的来源当下一步。
+          const best = bestOf((action.forms || []).filter(isCountableForm));
 
           const formAction = {
-            status: best.status,
-            group: best.group,
-            next: best.next ?? null,
+            status: best ? best.status : "unknown",
+            group: best ? best.group : "unknown",
+            next: best ? (best.next ?? null) : null,
             paths: [],
             forms: action.forms,
           };
-          if (best.unknownReason) formAction.unknownReason = best.unknownReason;
+          if (best && best.unknownReason) formAction.unknownReason = best.unknownReason;
           if (!formAction.unknownReason && action.unknownReason) {
             formAction.unknownReason = action.unknownReason;
           }
@@ -625,10 +659,10 @@
             key: `family:${baseId}`,
             name,
             number,
-            status: legacyStatusOf(best.group),
-            usedOnly: best.group === "used",
-            unknownReason: best.group === "used" ? "used"
-              : best.group === "unknown" ? (formAction.unknownReason || "no-source") : null,
+            status: legacyStatusOf(formAction.group),
+            usedOnly: formAction.group === "used",
+            unknownReason: formAction.group === "used" ? "used"
+              : formAction.group === "unknown" ? (formAction.unknownReason || "no-source") : null,
             primary: null,
             ways: [],
             extra: 0,
@@ -652,7 +686,8 @@
         let owned = 0;
         let formTotal = 0;
         for (const form of forms.list) {
-          if (!form || form.collectible !== true || !Number.isInteger(form.base)) continue;
+          if (!form || !Number.isInteger(form.base)) continue;
+          if (form.collectible !== true && form.candidate !== true) continue;
           if (!buildRegions.some((region) => regionHasId(region, form.base))) continue;
           formTotal += 1;
           if (forms.owned(form.id, save) === true) owned += 1;
