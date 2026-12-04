@@ -16,6 +16,14 @@
   const SOURCE_ORDER = { gift: 0, egg: 1, fossil: 2, wild: 3, static: 4 };
   const HOUR = 3600000;
 
+  // 一次性来源的资源键：同一份礼物/蛋/道具/固定遭遇只能服务一个目标。
+  function resourceOf(route) {
+    if ((route.kind === "gift" || route.kind === "egg") && route.key) return `${route.kind}:${route.key}`;
+    if (route.item) return `item:${route.item}`;
+    if (route.kind === "static") return `static:${route.chapter}:${route.place}:${(route.ids || []).join(",")}`;
+    return null;
+  }
+
   function create(pokemon) {
     const byId = new Map();
     const nameOf = (id) => pokemon[id]?.name || `#${id}`;
@@ -38,7 +46,7 @@
       const phase = phaseOf(now, chapter.day && unlocked <= route.chapter);
       const weather = localWeather(chapter, now);
       const region = REGION_NAMES[chapter.region];
-      const location = { type: TYPES[route.kind], place: route.place, chapter: chapter.name, region, regionKey: chapter.region, regionOpen: open.has(chapter.region), kind: route.kind, index: route.chapter };
+      const location = { type: TYPES[route.kind], place: route.place, chapter: chapter.name, region, regionKey: chapter.region, regionOpen: open.has(chapter.region), kind: route.kind, index: route.chapter, resource: resourceOf(route) };
       const reasons = [];
       const notes = [];
       const chips = [];

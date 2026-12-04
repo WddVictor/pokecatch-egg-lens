@@ -277,34 +277,58 @@
 
       const directSources = dedupeSources(sourcesFor(id));
       const paths = [];
-      for (const source of directSources) paths.push(makePath([sourceStep(source, nameOf(id), ctx)]));
+      const resourcesByPath = new Map();
+      for (const source of directSources) {
+        const path = makePath([sourceStep(source, nameOf(id), ctx)]);
+        resourcesByPath.set(path, source.resource ? [source.resource] : []);
+        paths.push(path);
+      }
 
       const roamer = ctx.roamById && typeof ctx.roamById.get === "function" ? ctx.roamById.get(id) : null;
-      if (roamer) paths.push(makePath([roamerStep(roamer, ctx)]));
+      if (roamer) {
+        const path = makePath([roamerStep(roamer, ctx)]);
+        resourcesByPath.set(path, []);
+        paths.push(path);
+      }
 
       for (const root of ancestorsOf(id)) {
         const chain = chainFrom(root, id);
         if (!chain || !chain.length) continue;
         const steps = [];
         const owned = !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(root));
+        let resources = [];
         if (!owned) {
           const best = sortSources(dedupeSources(sourcesFor(root)))[0];
           if (!best) continue;
           steps.push(sourceStep(best, nameOf(root), ctx));
+          resources = best.resource ? [best.resource] : [];
+        } else {
+          const row = ctx.planRows && typeof ctx.planRows.get === "function" ? ctx.planRows.get(chain[0].to) : null;
+          if (row && row.source != null) {
+            resources = [`mon:${ctx.region}:${row.source}`, ...(row.item ? [`item:${row.item}`] : [])];
+          }
         }
         for (const edge of chain) steps.push(evolveStep(edge, edge.to, ctx));
-        paths.push(makePath(steps));
+        const path = makePath(steps);
+        resourcesByPath.set(path, resources);
+        paths.push(path);
       }
 
       paths.sort(comparePaths);
-      return { id, directSources, paths, claims: [], forms: [] };
+      const claims = [];
+      paths.forEach((path, index) => {
+        if (path.status !== "ready") return;
+        const token = `species:${id}:${index}`;
+        path.claim = token;
+        claims.push({ token, resources: resourcesByPath.get(path) || [], priority: -path.score });
+      });
+      return { id, directSources, paths, claims, forms: [] };
     }
 
     function finalize(prepared, blockedTokens) {
       const blocked = blockedTokens instanceof Set ? blockedTokens : new Set();
       const paths = ((prepared && prepared.paths) || []).slice().sort(comparePaths);
 
-      // Task 4 会在这里用 claim 标记被抢占的路径；本任务 claims 为空。
       for (const path of paths) {
         if (path.claim && blocked.has(path.claim)) path.alternative = true;
       }
@@ -335,7 +359,13 @@
       const first = chosen.steps[0] || null;
       let status = first ? first.status : "blocked";
       if (status === "ready") status = chosen.steps.length === 1 ? "direct-ready" : "chain-ready";
-      if (forced) status = "blocked";
+      if (forced) {
+        status = "blocked";
+        // 没有分到资源的路径仍保留最佳动作，但入口必须说明它只是备选。
+        if (first && !String(first.detail || "").includes("与其他目标共用")) {
+          first.detail = [first.detail, "（与其他目标共用，暂为备选）"].filter(Boolean).join(" · ");
+        }
+      }
 
       return {
         status,
@@ -345,9 +375,28 @@
       };
     }
 
-    // Task 4 实现跨条目资源分配；本任务没有 claim，返回空集合。
+    // 跨条目分配：分数高（priority 小）且资源多的声明先占资源，冲突的 token 退为备选。
     function allocate(preparedList) {
-      return new Set();
+      const claims = [];
+      for (const prepared of preparedList || []) {
+        for (const claim of (prepared && prepared.claims) || []) {
+          if (claim && claim.token) claims.push(claim);
+        }
+      }
+      claims.sort((a, b) => (a.priority - b.priority)
+        || ((b.resources || []).length - (a.resources || []).length));
+
+      const used = new Set();
+      const blocked = new Set();
+      for (const claim of claims) {
+        const resources = claim.resources || [];
+        if (resources.some((resource) => used.has(resource))) {
+          blocked.add(claim.token);
+          continue;
+        }
+        for (const resource of resources) used.add(resource);
+      }
+      return blocked;
     }
 
     return { prepare, finalize, allocate };

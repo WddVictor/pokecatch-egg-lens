@@ -105,3 +105,11 @@ test("sourcesFor：返回单只宝可梦的全部已判定来源", () => {
   assert.ok(sources.some((s) => s.kind === "gift" && s.status === "ready" && /3 选 1/.test(s.detail)));
   assert.deepEqual(acquisition.sourcesFor(151, save, DAY), []);
 });
+
+test("来源带资源键：三选一礼物共享同一个 gift 资源", () => {
+  const save = { dex: {}, adv: { chapter: 0, unlocked: 0, gifts: {} } };
+  const bulba = acquisition.sourcesFor(4, save, DAY).find((s) => s.kind === "gift");
+  const char = acquisition.sourcesFor(1, save, DAY).find((s) => s.kind === "gift");
+  assert.equal(bulba.resource, "gift:starter");
+  assert.equal(char.resource, "gift:starter");
+});

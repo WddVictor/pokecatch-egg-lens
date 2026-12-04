@@ -86,3 +86,31 @@ test("时间进化：只有时段阻挡时，下一步写等白天而不是已�
   assert.doesNotMatch(action.next.label, /安抚之铃/);
   assert.equal(action.next.detail, "需要白天");
 });
+
+test("资源分配：同一只个体只能服务一个 ready 目标", () => {
+  const prepared = [
+    { id: 2, claims: [{ token: "2:0", resources: ["mon:kanto:0"], priority: 1 }] },
+    { id: 3, claims: [{ token: "3:0", resources: ["mon:kanto:0"], priority: 2 }] },
+  ];
+  const blocked = paths.allocate(prepared);
+  assert.ok(blocked.has("3:0"));
+  assert.ok(!blocked.has("2:0"));
+});
+
+test("资源分配：被抢占的路径标备选，入口不能显示 ready", () => {
+  const noSourcePaths = create({
+    data, regions, wildData: {},
+    acquisition: { sourcesFor: () => [] },
+    noEgg: [], lays: {},
+  });
+  const prepared = noSourcePaths.prepare(3, ctx({
+    ownedIds: new Set([1]),
+    planRows: new Map([[2, { targetId: 2, source: 0, detail: "已达到 Lv.16", chips: [] }]]),
+    readyTargets: new Set([2]),
+  }));
+  const blocked = new Set([prepared.paths[0].claim]);
+  const action = noSourcePaths.finalize(prepared, blocked);
+  assert.equal(action.status, "blocked");
+  assert.ok(action.paths[0].alternative);
+  assert.match(`${action.next.label} ${action.next.detail}`, /备选|共用|只能/);
+});
