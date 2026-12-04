@@ -35,12 +35,13 @@
     regions: self.PokecatchEggEngine.REGIONS,
     questData: self.PokecatchQuestData,
   });
+  const nodeHistory = self.PokecatchHuntNodeHistory.create();
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
-  const SAVE_KEY = "gachamon-save-v1";
+  const SAVE_KEY = window.POKECATCH_EGG_LENS_TEST_SAVE_KEY || "gachamon-save-v1";
   const POLL_MS = 2000;
   const ROAM_TARGET_KEY = "pokecatch-egg-lens-roam-target";
   const ROAM_POLL_MS = 5000;
@@ -194,7 +195,9 @@
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
   const positioner = self.PokecatchEggPositioner.create({ storage: localStorage });
+  const resizer = self.PokecatchEggPanelResizer.create({ storage: localStorage });
   let positionDrag = null;
+  let panelResize = null;
   let suppressLaunchClick = false;
   let suppressClickTimer = 0;
 
@@ -1220,9 +1223,11 @@
     try {
       info = hunt.analyze(save, Date.now(), { targetId: huntTargetId, paceSamples, conditions: gameConditions });
     } catch (error) {
+      nodeHistory.reset();
       return { ok: false, reason: "error", message: "存档格式暂时无法解析" };
     }
     if (!info.ok) {
+      nodeHistory.reset();
       const messages = {
         "no-save": "没有找到存档",
         "no-adventure": "还没有冒险进度",
@@ -1268,21 +1273,7 @@
       }
       : null;
 
-    if (info.battleShiny) {
-      return {
-        ok: true,
-        battleShiny: true,
-        chapterLabel,
-        current,
-        distanceText: "",
-        nodeText: "",
-        rateText,
-        rateNote,
-        rateOptions,
-        sourceText: "",
-        note: "当前这只就是闪；捕获或离开战斗后再看下一只。",
-      };
-    }
+    const battleShinyNote = info.battleShiny ? "当前这只就是闪；捕获或离开战斗后再看下一只。" : "";
 
     // Legacy empty state: only unavailable node reasons render; the normal
     // in-chapter/next-shiny text is not duplicated here.
@@ -1300,6 +1291,10 @@
       : null;
     const pace = info.pace || null;
     const adv = save && save.adv ? save.adv : null;
+    if (!adv || !Array.isArray(adv.nodes) || !Number.isInteger(adv.chapter)) {
+      nodeHistory.reset();
+      return { ok: false, reason: "no-adventure", message: "还没有冒险进度" };
+    }
     const currentChapter = adv && Number.isInteger(adv.chapter) ? adv.chapter : null;
     let nodePace = typeof hunt.nodePaceOf === "function" ? hunt.nodePaceOf(paceSamples, Date.now()) : null;
     if (nodePace && nodePace.chapter != null && currentChapter != null && nodePace.chapter !== currentChapter) {
@@ -1416,7 +1411,25 @@
     };
     const STATUS_NAMES = { shiny: "闪光", unseen: "未发现", seen: "已发现未收集", caught: "已收集" };
     const nodes = advNodes.map((node, index) => {
-      if (!node || index < startNode) return null;
+      if (!node) return null;
+      if (index < startNode) {
+        return {
+          key: `${info.chapterIndex}:${index}`,
+          index,
+          step: index + 1,
+          type: node.type || "unknown",
+          place: node.name || "",
+          main: "",
+          sub: "",
+          detail: [],
+          status: null,
+          statusText: "",
+          shiny: false,
+          n: null,
+          targetProbability: "",
+          tag: null,
+        };
+      }
       const step = index + 1;
       const type = node.type || "unknown";
       const run = runByIndex.get(index) || null;
@@ -1570,15 +1583,20 @@
 
     return {
       ok: true,
-      battleShiny: false,
+      battleShiny: !!info.battleShiny,
       chapterLabel,
       chapterText,
+      nodes: nodeHistory.merge({
+        chapterIndex: info.chapterIndex,
+        currentIndex: startNode,
+        rawNodes: advNodes,
+        nodes,
+      }),
       current,
       target,
       targetShiny,
       nextShinyOptions,
       nextShinyAdvice,
-      nodes,
       distanceText: "",
       nodeText,
       rateText,
@@ -1587,7 +1605,7 @@
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
       paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
       conditionsText,
-      note: notes.join(" "),
+      note: [battleShinyNote, ...notes].filter(Boolean).join(" "),
       caveatText: conditions.indoor
         ? HUNT_CAVEAT
         : !weatherKnown
@@ -2414,12 +2432,41 @@
     else if (screen === "quest") renderQuest(save);
   }
 
+  function viewportSize() {
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+
+  function applyPanelRect(rect) {
+    const panel = shadow.querySelector(".panel");
+    panel.style.left = `${rect.left}px`;
+    panel.style.top = `${rect.top}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panel.style.width = `${rect.width}px`;
+    panel.style.height = `${rect.height}px`;
+    panel.style.maxHeight = "none";
+  }
+
+  function applyPanelSize() {
+    if (!shadow || !screen) return;
+    const panel = shadow.querySelector(".panel");
+    panel.dataset.resizable = String(screen !== "menu");
+    if (!resizer.hasSavedSize(screen)) {
+      panel.style.width = "";
+      panel.style.height = "";
+      panel.style.maxHeight = "";
+      return;
+    }
+    const next = resizer.applySavedSize(screen, panel.getBoundingClientRect(), viewportSize());
+    if (next) applyPanelRect(next);
+  }
+
   function applyAssistantPosition() {
+    if (panelResize) return;
     if (!shadow) return;
     const element = shadow.querySelector(screen ? ".panel" : ".launch");
     if (!element) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const position = positioner.getPosition(element.getBoundingClientRect(), viewport);
+    const position = positioner.getPosition(element.getBoundingClientRect(), viewportSize());
     element.style.left = `${position.left}px`;
     element.style.top = `${position.top}px`;
     element.style.right = "auto";
@@ -2438,6 +2485,77 @@
     positioner.cancel();
     positionDrag = null;
     setPositionDragging(false);
+  }
+
+  function setupPanelResizing() {
+    const handle = shadow.querySelector(".panel-resize");
+    const panel = shadow.querySelector(".panel");
+
+    function finish(event) {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const active = panelResize;
+      panelResize = null;
+      const next = resizer.finishResize(screen, active.rect, viewportSize());
+      if (active.captured) handle.releasePointerCapture(event.pointerId);
+      if (!next) return;
+      const bounded = positioner.setPosition(next, next, viewportSize());
+      applyPanelRect({ ...next, ...bounded });
+      event.preventDefault();
+    }
+
+    function cancel(event) {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      resizer.cancelResize(event.pointerId);
+      panelResize = null;
+      applyPanelSize();
+      applyAssistantPosition();
+    }
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (!screen || screen === "menu" || !event.isPrimary || event.button !== 0) return;
+      cancelPositionDrag();
+      resizer.cancelResize();
+      if (!resizer.startResize(event, panel.getBoundingClientRect(), viewportSize())) return;
+      panelResize = { pointerId: event.pointerId, rect: panel.getBoundingClientRect(), captured: false };
+      try {
+        handle.setPointerCapture(event.pointerId);
+        panelResize.captured = handle.hasPointerCapture(event.pointerId);
+      } catch (error) {
+        // window 监听作为捕获不可用时的兜底。
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const next = resizer.resize(event, viewportSize());
+      if (!next) return;
+      panelResize.rect = next;
+      applyPanelRect(next);
+      event.preventDefault();
+    });
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", cancel);
+    handle.addEventListener("lostpointercapture", cancel);
+    handle.addEventListener("keydown", (event) => {
+      if (!screen || screen === "menu") return;
+      const next = resizer.keyboardResize(screen, panel.getBoundingClientRect(), event.key, event.shiftKey, viewportSize());
+      if (!next) return;
+      const bounded = positioner.setPosition(next, next, viewportSize());
+      applyPanelRect({ ...next, ...bounded });
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const next = resizer.resize(event, viewportSize());
+      if (!next) return;
+      panelResize.rect = next;
+      applyPanelRect(next);
+      event.preventDefault();
+    });
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
   }
 
   function setupPositionDragging() {
@@ -2503,6 +2621,11 @@
     window.addEventListener("pointercancel", cancelPositionDrag);
     window.addEventListener("resize", () => {
       if (positionDrag) cancelPositionDrag();
+      if (panelResize) {
+        resizer.cancelResize();
+        panelResize = null;
+      }
+      applyPanelSize();
       applyAssistantPosition();
     });
   }
@@ -2559,6 +2682,7 @@
         ? (roamStart || back)
         : back;
     focus.focus({ preventScroll: true });
+    applyPanelSize();
     applyAssistantPosition();
   }
 
@@ -2623,6 +2747,7 @@
           </div>
           <div class="hunt-results"></div>
         </div>
+        <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
@@ -2638,6 +2763,7 @@
       showScreen("menu");
     });
     setupPositionDragging();
+    setupPanelResizing();
     applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());

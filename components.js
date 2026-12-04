@@ -497,21 +497,24 @@
           + `</span>`)
         .join("");
 
-      const tagHtml = (tag) => tag === "current"
-        ? `<span class="hunt-tag" data-kind="current">当前</span>`
-        : tag === "next"
-          ? `<span class="hunt-tag" data-kind="next">下一只</span>`
-          : "";
+      const tagHtml = (tag, past) => past
+        ? `<span class="hunt-tag" data-kind="past">已过</span>`
+        : tag === "current"
+          ? `<span class="hunt-tag" data-kind="current">当前</span>`
+          : tag === "next"
+            ? `<span class="hunt-tag" data-kind="next">下一只</span>`
+            : "";
 
       const nodeCells = nodes.map((node) => `<div class="hunt-node-cell"`
         + ` data-type="${esc(node.type || "unknown")}"`
         + ` data-key="${esc(node.key || node.index)}"`
         + (node.shiny ? ` data-shiny="true"` : "")
         + (node.status ? ` data-status="${esc(node.status)}"` : "")
-        + (node.tag === "current" ? ` data-current="true"` : node.tag === "next" ? ` data-next="true"` : "")
+        + (node.past ? ` data-past="true"` : "")
+        + (!node.past && node.tag === "current" ? ` data-current="true"` : !node.past && node.tag === "next" ? ` data-next="true"` : "")
         + ` role="button" tabindex="0" aria-expanded="false"`
         + `>`
-        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag)}`
+        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag, node.past)}`
         + `<span class="hunt-node-more" aria-hidden="true"></span></div>`
         + `<b class="hunt-node-main">${esc(node.main || "—")}</b>`
         + (node.sub ? `<span class="hunt-node-sub">${esc(node.sub)}</span>` : "")
@@ -531,7 +534,7 @@
 
       const nodesBlock = nodes.length
         ? `<div class="hunt-nodes">`
-          + `<div class="hunt-nodes-head"><span>前方节点</span><b>${nodes.length}</b></div>`
+          + `<div class="hunt-nodes-head"><span>本章节点</span><b>${nodes.length}</b></div>`
           + `<div class="hunt-node-grid">${nodeCells}</div>`
           + nodeLegend
           + `</div>`

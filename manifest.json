@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴补全和游走神兽挂机。",
   "permissions": [
     "debugger"
@@ -28,10 +28,12 @@
         "dex-checklist.js",
         "wild-model.js",
         "hunt.js",
+        "hunt-node-history.js",
         "quest.js",
         "view-model.js",
         "components.js",
         "positioner.js",
+        "panel-resizer.js",
         "styles.js",
         "content.js"
       ],

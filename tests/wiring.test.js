@@ -24,12 +24,40 @@ test("wiring：助手拖柄接入位置模型且保留按钮点击", () => {
   assert.match(styles, /\[data-dragging="true"\][^}]*cursor:grabbing/);
 });
 
+test("wiring：面板调整大小独立接线，不与标题栏拖动冲突", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("panel-resizer.js") > scripts.indexOf("positioner.js"));
+  assert.ok(scripts.indexOf("panel-resizer.js") < scripts.indexOf("content.js"));
+  assert.match(content, /PokecatchEggPanelResizer\.create/);
+  assert.match(content, /class="panel-resize"/);
+  assert.match(content, /aria-label="调整面板大小"/);
+  assert.match(content, /tabindex="0"/);
+  assert.match(content, /setupPanelResizing/);
+  assert.match(content, /resizer\.cancelResize/);
+  assert.match(content, /resizer\.keyboardResize/);
+  assert.match(content, /if \(panelResize\) return/);
+  assert.match(styles, /\.panel-resize/);
+  assert.match(styles, /nwse-resize/);
+});
+
 test("wiring：hunt.js 在 content.js 之前加载", () => {
   const scripts = manifest.content_scripts[0].js;
   const huntIndex = scripts.indexOf("hunt.js");
   const contentIndex = scripts.indexOf("content.js");
   assert.ok(huntIndex >= 0, "manifest 应包含 hunt.js");
   assert.ok(contentIndex > huntIndex, "hunt.js 应在 content.js 之前");
+});
+
+test("wiring：节点历史在巡猎模型后加载并接入所有有效出口", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("hunt-node-history.js") > scripts.indexOf("hunt.js"));
+  assert.ok(scripts.indexOf("hunt-node-history.js") < scripts.indexOf("content.js"));
+  assert.match(content, /PokecatchHuntNodeHistory\.create/);
+  assert.match(content, /nodeHistory\.merge/);
+  assert.match(content, /nodeHistory\.reset/);
+  const earlyReturn = content.indexOf("if (info.battleShiny)");
+  const merge = content.indexOf("nodeHistory.merge");
+  assert.ok(earlyReturn < 0 || earlyReturn > merge, "闪战不得提前跳过节点合并");
 });
 
 test("wiring：content.js 有巡猎入口与渲染分支", () => {
@@ -67,6 +95,31 @@ test("wiring：styles.js 有巡猎目标与节点网格样式", () => {
   assert.match(styles, /\.hunt-tag/);
   assert.match(styles, /\.hunt-tag\[data-kind="current"\]/);
   assert.match(styles, /\.hunt-tag\[data-kind="next"\]/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.doesNotMatch(styles, /\btransition\s*:/);
+  assert.doesNotMatch(styles, /@keyframes/);
+});
+
+test("wiring：巡猎卡片用整圈状态边框，进度轮廓不覆盖闪光", () => {
+  for (const [status, color] of Object.entries({
+    unseen: "#8fb3ff",
+    seen: "#ffb37a",
+    caught: "#6f9a7a",
+    shiny: "#ffc24a",
+  })) {
+    const selector = new RegExp(`\\.hunt-node-cell\\[data-status="${status}"\\]\\{([^}]*)\\}`);
+    const rule = styles.match(selector);
+    assert.ok(rule, `缺少 ${status} 状态边框`);
+    assert.match(rule[1], new RegExp(`border-color:${color}(?:;|$)`));
+    assert.doesNotMatch(rule[1], /border-(?:top|right|bottom|left)-color/);
+  }
+  assert.match(styles, /\.hunt-node-cell\[data-shiny="true"\]\{[^}]*border-color:#ffc24a/);
+  assert.match(styles, /\.hunt-node-cell\[data-past="true"\]\{[^}]*background:/);
+  assert.match(styles, /\.hunt-node-cell\[data-current="true"\]\{[^}]*outline:/);
+  assert.match(styles, /\.hunt-node-cell\[data-next="true"\]\{[^}]*outline:/);
+  assert.doesNotMatch(styles, /\.hunt-node-cell\[data-current="true"\][^{]*\{[^}]*border-(?:top|right|bottom|left|)-?color/);
+  assert.doesNotMatch(styles, /\.hunt-node-cell\[data-next="true"\][^{]*\{[^}]*border-(?:top|right|bottom|left|)-?color/);
+  assert.match(styles, /\.hunt-tag\[data-kind="past"\]/);
   assert.doesNotMatch(styles, /\banimation\s*:/);
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);

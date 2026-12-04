@@ -139,7 +139,7 @@ test("huntPanel：节点网格显示野生/训练家/道具/回复", () => {
       { step: 8, type: "heal", main: "回复", sub: "", shiny: false, tag: null },
     ],
   }));
-  assert.match(html, /前方节点/);
+  assert.match(html, /本章节点/);
   assert.match(html, /训练家/);
   assert.match(html, /Lv\.22–23/);
   assert.match(html, /金钱 41% · 橙橙果 25%/);
@@ -239,6 +239,36 @@ test("huntPanel：节点可展开显示详情，野生状态有边框与图例",
   assert.match(html, /class="hunt-node-legend"/);
   assert.match(html, /已发现未收集/);
   assert.match(html, /data-status="caught"/);
+});
+
+test("huntPanel：已过节点保留原卡片并单独标记，当前和下一只不继承", () => {
+  const html = comp.huntPanel(model({
+    nodes: [
+      {
+        key: "50:3", index: 3, step: 4, type: "wild", status: "seen", statusText: "已发现未收集",
+        main: "金色可达鸭", sub: "Lv.25 · N 81061", past: true, tag: null, shiny: true,
+      },
+      {
+        key: "50:4", index: 4, step: 5, type: "wild", status: "unseen", statusText: "未发现",
+        main: "可达鸭", sub: "Lv.25 · N 81062", past: false, tag: "current", shiny: false,
+      },
+      {
+        key: "50:5", index: 5, step: 6, type: "wild", status: "caught", statusText: "已收集",
+        main: "哥达鸭", sub: "Lv.26 · N 81063", past: false, tag: "next", shiny: false,
+      },
+    ],
+  }));
+  const cells = html.split('<div class="hunt-node-cell"').slice(1);
+  assert.equal(cells.length, 3);
+  assert.match(cells[0], /data-past="true"/);
+  assert.match(cells[0], /data-kind="past">已过</);
+  assert.doesNotMatch(cells[0], /data-current=|data-next=/);
+  assert.doesNotMatch(cells[1], /data-past=|data-kind="past"/);
+  assert.match(cells[1], /data-current="true"/);
+  assert.doesNotMatch(cells[2], /data-past=|data-kind="past"/);
+  assert.match(cells[2], /data-next="true"/);
+  assert.match(html, /本章节点/);
+  assert.match(html, /金色可达鸭/);
 });
 
 test("huntPanel：当前节点和下一只野生用不同 tag 标出", () => {

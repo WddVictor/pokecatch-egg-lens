@@ -16,7 +16,8 @@
 
     try {
       const value = JSON.parse(storage && storage.getItem(key) || "null");
-      if (value && Number.isFinite(value.x) && Number.isFinite(value.y)
+      if (value && typeof value.x === "number" && typeof value.y === "number"
+        && Number.isFinite(value.x) && Number.isFinite(value.y)
         && value.x >= 0 && value.x <= 1 && value.y >= 0 && value.y <= 1) {
         saved = { x: value.x, y: value.y };
       }
@@ -75,19 +76,22 @@
       };
     }
 
+    function setPosition(position, rect, viewport) {
+      const bounded = clamp(position, rect, viewport);
+      saved = { x: bounded.left / viewport.width, y: bounded.top / viewport.height };
+      try {
+        if (storage) storage.setItem(key, JSON.stringify(saved));
+      } catch (error) {
+        // 仅当前页面保留位置。
+      }
+      return bounded;
+    }
+
     function end(position, rect, viewport) {
       if (!drag) return false;
       const dragging = drag.dragging;
       drag = null;
-      if (dragging && position && rect && viewport) {
-        const bounded = clamp(position, rect, viewport);
-        saved = { x: bounded.left / viewport.width, y: bounded.top / viewport.height };
-        try {
-          if (storage) storage.setItem(key, JSON.stringify(saved));
-        } catch (error) {
-          // 仅当前页面保留位置。
-        }
-      }
+      if (dragging && position && rect && viewport) setPosition(position, rect, viewport);
       return dragging;
     }
 
@@ -104,6 +108,7 @@
       begin,
       move,
       end,
+      setPosition,
       cancel,
       isDragging: () => !!(drag && drag.dragging),
     };

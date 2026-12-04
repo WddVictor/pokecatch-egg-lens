@@ -75,6 +75,14 @@ test("位置：其他指针取消不会中断当前拖动", () => {
   });
 });
 
+test("位置：调整大小后直接保存经过约束的新位置", () => {
+  const storage = memoryStorage();
+  const model = positionerModule.create({ storage, key: "assistant-position" });
+  assert.deepEqual(model.setPosition({ left: 1100, top: 700 }, { width: 500, height: 400 }, VIEWPORT),
+    { left: 692, top: 392 });
+  assert.deepEqual(JSON.parse(storage.getItem("assistant-position")), { x: 692 / 1200, y: 392 / 800 });
+});
+
 test("位置：非法或不可用存储回退默认位置", () => {
   const broken = {
     getItem() { throw new Error("blocked"); },
@@ -88,4 +96,9 @@ test("位置：非法或不可用存储回退默认位置", () => {
     key: "assistant-position",
   });
   assert.deepEqual(malformed.getPosition(LAUNCH, VIEWPORT), { left: 1107, top: 670 });
+  const nullCoordinates = positionerModule.create({
+    storage: memoryStorage({ "assistant-position": '{"x":null,"y":null}' }),
+    key: "assistant-position",
+  });
+  assert.deepEqual(nullCoordinates.getPosition(LAUNCH, VIEWPORT), { left: 1107, top: 670 });
 });
