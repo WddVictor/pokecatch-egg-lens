@@ -366,6 +366,92 @@ test("行动清单：entry.action 与 actionCounts", () => {
   assert.equal(model.formProgress, null);
 });
 
+test("行动清单：actionCounts 按家族最佳形态改写后的分组统计", () => {
+  const formsFixture = {
+    families: new Map([[1, [{ id: 101, label: "妙蛙种子 · 形态" }]]]),
+    list: [{ id: 101, base: 1, collectible: true, candidate: false }],
+    owned: () => false,
+    familyOf: (base) => base === 1 ? [{ id: 101, label: "妙蛙种子 · 形态" }] : [],
+  };
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [], paths: [],
+      forms: id === 1
+        ? [{ id: 101, label: "妙蛙种子 · 形态", owned: false, status: "direct-ready",
+          group: "direct", next: { label: "去常青森林" }, paths: [] }]
+        : [],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => prepared.forms.length
+      // 基础物种本身没有路径（unknown），但形态是 direct-ready。
+      ? { status: "unknown", group: "unknown", next: null, paths: [], forms: prepared.forms }
+      : { status: "unknown", group: "unknown", next: null, paths: [], forms: [] },
+  };
+  const model = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [] }] },
+    paths: fakePaths,
+    forms: formsFixture,
+  }).build(makeSave(), NOW, "kanto");
+  // 物种行按最佳形态记到 direct，而不是停留在改写前的 unknown。
+  assert.equal(model.actionCounts.direct, 2);
+  assert.equal(model.actionCounts.unknown, 0);
+});
+
+test("行动清单：allocate 收到存档背包与 link 仓库里的道具容量", () => {
+  let capacities = null;
+  const fakePaths = {
+    prepare: (id) => ({ id, directSources: [], claims: [], paths: [], forms: [] }),
+    allocate: (list, caps) => {
+      capacities = caps;
+      return new Set();
+    },
+    finalize: () => ({ status: "unknown", group: "unknown", next: null, paths: [], forms: [] }),
+  };
+  const model = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: { missing: () => [{ id: 1, name: "妙蛙种子", sources: [] }] },
+    paths: fakePaths,
+  }).build(makeSave({
+    items: { "fire-stone": 2 },
+    link: { stash: { items: { "fire-stone": 1, "water-stone": 1 } } },
+  }), NOW, "kanto");
+  assert.ok(model);
+  assert.deepEqual(capacities, { "item:fire-stone": 3, "item:water-stone": 1 });
+});
+
+test("行动清单：组内按下一步的地区、章节、地点排序", () => {
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [], forms: [],
+      paths: [{ status: "conditional", steps: [{ kind: "source", status: "conditional", label: "x" }] }],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => ({
+      status: "conditional",
+      group: "conditional",
+      next: {
+        kind: "source", status: "conditional", label: `x${prepared.id}`,
+        regionKey: "kanto", chapter: prepared.id === 1 ? 5 : 2,
+        place: prepared.id === 1 ? "B地点" : "A地点", sourceKind: "wild",
+      },
+      paths: prepared.paths,
+      forms: [],
+    }),
+  };
+  const model = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: {
+      missing: () => [
+        { id: 1, name: "妙蛙种子", sources: [] },
+        { id: 2, name: "妙蛙草", sources: [] },
+      ],
+    },
+    paths: fakePaths,
+  }).build(makeSave(), NOW, "kanto");
+  assert.deepEqual(model.entries.map((entry) => entry.id), [2, 1]);
+});
+
 test("行动清单：已登记基础物种 + 缺失形态生成 family 条目", () => {
   const formsFixture = {
     families: new Map([[1, [{ id: 101, label: "妙蛙种子 · 形态" }]]]),

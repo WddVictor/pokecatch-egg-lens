@@ -52,6 +52,31 @@ test("拥有基础形态且等级不足：下一步是进化，状态 blocked", 
   assert.match(action.next.label, /练到 Lv\.16/);
 });
 
+test("等级阻挡：下一步是练级动作，完整等级差留在 detail", () => {
+  const prepared = paths.prepare(3, ctx({
+    ownedIds: new Set([1]),
+    planRows: new Map([[2, {
+      targetId: 2, detail: "还差 11 级（需 Lv.16）",
+      chips: [{ kind: "level", label: "还差 11 级（需 Lv.16）", state: "waiting" }],
+    }]]),
+  }));
+  const action = paths.finalize(prepared);
+  assert.equal(action.next.label, "练到 Lv.16");
+  assert.equal(action.next.detail, "还差 11 级（需 Lv.16）");
+
+  const multi = paths.finalize(paths.prepare(3, ctx({
+    ownedIds: new Set([1]),
+    planRows: new Map([[2, {
+      targetId: 2, detail: "还差 11 级（需 Lv.16） · 缺 1 个火之石",
+      chips: [
+        { kind: "item", label: "缺 1 个火之石", state: "waiting" },
+        { kind: "level", label: "还差 11 级（需 Lv.16）", state: "waiting" },
+      ],
+    }]]),
+  })));
+  assert.equal(multi.next.label, "缺 1 个火之石 · 练到 Lv.16");
+});
+
 const timeData = {
   pokemon: { 133: { name: "伊布" }, 196: { name: "太阳伊布" } },
   evolutions: { 133: [{ to: 196, item: "soothe-bell" }] },
@@ -197,6 +222,41 @@ test("资源分配：同一只个体只能服务一个 ready 目标", () => {
   assert.ok(!blocked.has("2:0"));
 });
 
+test("资源分配：道具容量决定多目标是否都能 ready", () => {
+  // 真实数据：风速狗和九尾共用火之石，但各自持有不同的六尾/卡蒂狗。
+  const realScope = { self: {} };
+  runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), realScope);
+  const realData = realScope.self.PokecatchEggData;
+  const firePaths = create({
+    data: realData,
+    acquisition: require("../dex-acquisition.js").create(realData.pokemon),
+    regions: { kanto: [1, 151] },
+    wildData: {}, forms: null, noEgg: [], lays: {},
+  });
+  const prepare = (target, root, source) => firePaths.prepare(target, {
+    save: { dex: {}, adv: { chapter: 0, unlocked: 0 }, travel: { to: [] } },
+    now: Date.now(), region: "kanto", ownedIds: new Set([root]),
+    readyTargets: new Set([target]),
+    planRows: new Map([[target, {
+      targetId: target, source, item: "fire-stone",
+      detail: "使用 1 个火之石",
+      chips: [{ kind: "item", label: "使用 1 个火之石", state: "met" }],
+    }]]),
+    roamById: new Map(), questByForm: new Map(),
+  });
+  const arcanine = prepare(59, 58, 1);
+  const ninetales = prepare(38, 37, 2);
+  assert.ok(arcanine.claims.some((claim) => claim.resources.includes("item:fire-stone")));
+  assert.ok(ninetales.claims.some((claim) => claim.resources.includes("item:fire-stone")));
+
+  // 两颗火之石：两个目标都能 ready。
+  assert.deepEqual([...firePaths.allocate([arcanine, ninetales], { "item:fire-stone": 2 })], []);
+  // 一颗火之石或默认容量：只能留下一个目标，另一个退回备选。
+  assert.deepEqual([...firePaths.allocate([arcanine, ninetales], { "item:fire-stone": 1 })],
+    ["species:38:0"]);
+  assert.deepEqual([...firePaths.allocate([arcanine, ninetales])], ["species:38:0"]);
+});
+
 test("资源分配：被抢占的路径标备选，入口不能显示 ready", () => {
   const noSourcePaths = create({
     data, regions, wildData: {},
@@ -261,7 +321,8 @@ test("形态：任务形态用任务状态，未知归属标待确认", () => {
   })));
   const letter = unownAction.forms.find((form) => form.id === 20101);
   assert.equal(letter.owned, "unknown");
-  assert.equal(letter.status, "unknown");
+  assert.equal(letter.status, "pending");
+  assert.equal(letter.group, "pending");
   assert.equal(letter.detail, "存档未记录该形态");
   assert.match(letter.next?.detail || "存档未记录该形态", /未记录/);
 });
@@ -293,5 +354,37 @@ test("形态：存档个体（电脑/培育屋/地下）已拥有的形态不再
     })));
     assert.ok(!action.forms.some((form) => form.id === 47901));
     assert.ok(action.forms.some((form) => form.id === 47902));
+  }
+});
+
+test("特殊野外作为进化链根：丑丑鱼/结草儿的目标不再落到未收录", () => {
+  const realAcquisition = require("../dex-acquisition.js").create(realData.pokemon);
+  const realPaths = create({
+    data: realData,
+    regions: require("../engine.js").REGIONS,
+    acquisition: realAcquisition,
+    forms: formsModule,
+    wildData: formData,
+    noEgg: [], lays: {},
+  });
+  const emptySave = { dex: {}, adv: { chapter: 0, unlocked: 0 }, travel: { to: ["hoenn", "sinnoh"] } };
+  const realCtx = (region) => ctx({ save: emptySave, region });
+
+  // 美纳斯：丑丑鱼（每日特殊点）→ 美丽鳞片。
+  const milotic = realPaths.finalize(realPaths.prepare(350, realCtx("hoenn")));
+  assert.equal(milotic.status, "conditional");
+  assert.equal(milotic.group, "conditional");
+  assert.match(milotic.next.label, /每日特殊点/);
+  assert.match(milotic.next.detail, /Route 119/);
+  assert.match(milotic.paths[0].steps[1].label, /美丽鳞片/);
+
+  // 结草贵妇 / 绅士蛾：结草儿（蜜树特殊野外）→ Lv.20。
+  for (const id of [413, 414]) {
+    const action = realPaths.finalize(realPaths.prepare(id, realCtx("sinnoh")));
+    assert.equal(action.status, "conditional");
+    assert.equal(action.group, "conditional");
+    assert.match(action.next.label, /每日特殊点/);
+    assert.equal(action.unknownReason, undefined);
+    assert.equal(action.paths[0].steps.length, 2);
   }
 });

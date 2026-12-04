@@ -216,13 +216,14 @@
         + `</div>`;
     }
 
-    const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "used"];
+    const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "pending", "used"];
     const ACTION_GROUP_LABELS = {
       direct: "现在就能拿",
       chain: "先抓再进化",
       conditional: "等条件",
       blocked: "等条件",
       unknown: "未收录",
+      pending: "待确认",
       used: "机会已用",
     };
     const ACTION_STATUS_LABELS = {
@@ -231,6 +232,7 @@
       conditional: "等条件",
       blocked: "等条件",
       unknown: "未收录",
+      pending: "待确认",
       used: "机会已用",
     };
     const ACTION_GROUP_TITLES = {
@@ -239,8 +241,18 @@
       conditional: "等条件",
       blocked: "等条件",
       unknown: "未收录",
+      pending: "待确认",
       used: "机会已用",
     };
+    // 条件与阻塞合并成一个「等条件」章节，行内仍保留各自的 data-status。
+    const ACTION_SECTIONS = [
+      { key: "direct", groups: ["direct"] },
+      { key: "chain", groups: ["chain"] },
+      { key: "waiting", groups: ["conditional", "blocked"] },
+      { key: "unknown", groups: ["unknown"] },
+      { key: "pending", groups: ["pending"] },
+      { key: "used", groups: ["used"] },
+    ];
 
     const actionLabelOf = (action) =>
       ACTION_STATUS_LABELS[action && action.status]
@@ -269,12 +281,39 @@
       return parts.join(" → ");
     };
 
+    // 条件 chip：等待/未知/已满足都用 data-state 区分，文案全部转义。
+    const actionChips = (chips) => {
+      const list = Array.isArray(chips) ? chips : [];
+      if (!list.length) return "";
+      return `<span class="dex-chips">`
+        + list.map((chip) =>
+          `<span class="dex-chip-tag" data-kind="${esc(chip && chip.kind)}"`
+          + ` data-state="${esc(chip && chip.state)}">${esc(chip && chip.label)}</span>`).join("")
+        + `</span>`;
+    };
+
+    // 展开后的每条路径逐步列出条件和说明，避免只显示动作标签。
+    const actionStepNotes = (steps) => {
+      const notes = (Array.isArray(steps) ? steps : []).map((step) => {
+        const chips = actionChips(step && step.chips);
+        const detail = step && step.detail
+          ? `<span class="dex-step-detail">${esc(step.detail)}</span>` : "";
+        if (!chips && !detail) return "";
+        return `<li class="dex-step-note">`
+          + `<span class="dex-step-label">${esc(step && step.label)}</span>`
+          + chips + detail + `</li>`;
+      }).filter(Boolean);
+      if (!notes.length) return "";
+      return `<ul class="dex-step-notes">${notes.join("")}</ul>`;
+    };
+
     const actionWayItem = (way) => {
       const path = way && way.path;
       return `<li class="dex-way" data-status="${esc(path && path.status)}">`
         + (way && way.prefix ? `<span class="dex-way-form">${esc(way.prefix)}</span>` : "")
         + (path
           ? `<span class="dex-way-path">${actionPathSteps(path.steps)}</span>`
+            + actionStepNotes(path.steps)
           : `<span class="dex-way-detail">${esc(way && way.detail)}</span>`)
         + (path && path.alternative ? `<span class="dex-alternative">备选</span>` : "")
         + `</li>`;
@@ -293,6 +332,9 @@
       const modeTab = (key, label, pressed) =>
         `<button class="dex-mode" type="button" data-dex-view="${key}"`
         + ` aria-pressed="${pressed ? "true" : "false"}">${label}</button>`;
+      const formEntryCount = entries.filter((entry) =>
+        entry.kind === "family" || (Array.isArray(entry.action && entry.action.forms)
+          && entry.action.forms.length > 0)).length;
       const summary = `<div class="dex-summary">`
         + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
         + `<span class="dex-progress-num"><b>${esc(count(model.registered))}</b>`
@@ -310,7 +352,9 @@
         + filterChip("chain", "先抓再进化", actionCounts.chain, false)
         + filterChip("waiting", "等条件", count(actionCounts.conditional) + count(actionCounts.blocked), false)
         + filterChip("unknown", "未收录", actionCounts.unknown, false)
+        + filterChip("pending", "待确认", actionCounts.pending, false)
         + filterChip("used", "机会已用", actionCounts.used, false)
+        + filterChip("forms", "只看形态", formEntryCount, false)
         + `</div>`
         + `<div class="dex-modes" role="group" aria-label="图鉴视图">`
         + modeTab("action", "行动清单", true)
@@ -321,17 +365,21 @@
         .map((path) =>
           `<li class="dex-way" data-status="${esc(path.status)}">`
           + `<span class="dex-way-path">${actionPathSteps(path.steps)}</span>`
+          + actionStepNotes(path.steps)
           + (path.alternative ? `<span class="dex-alternative">备选</span>` : "")
           + `</li>`).join("");
 
       const formChip = (form) => {
         const infoOnly = form.collectible === false && form.candidate === false;
+        const pending = form.group === "pending" || form.owned === "unknown";
+        const status = pending ? "pending" : (form.group || "unknown");
         const label = form.label || `#${form.id}`;
         return `<button class="dex-form-chip${infoOnly ? " dex-muted" : ""}" type="button"`
-          + ` data-dex-form="${esc(form.id)}" data-status="${esc(form.group || "unknown")}"`
+          + ` data-dex-form="${esc(form.id)}" data-status="${esc(status)}"`
           + ` aria-expanded="false">`
           + `<span class="dex-form-label">${esc(label)}</span>`
-          + `<span class="dex-form-status">${esc(actionLabelOf(form))}</span></button>`
+          + `<span class="dex-form-status">${esc(actionLabelOf(pending ? { status: "pending" } : form))}</span>`
+          + `</button>`
           + `<ul class="dex-form-ways" data-dex-form-ways="${esc(form.id)}" hidden>`
           + (form.detail ? `<li class="dex-form-detail">${esc(form.detail)}</li>` : "")
           + formWays(form)
@@ -346,12 +394,13 @@
               const label = form.label || "";
               const letter = form.letter || String(label).split(" ").pop() || "";
               const unknown = form.owned === "unknown";
-              return `<button class="dex-letter${unknown ? " dex-muted" : ""}" type="button"`
+              // 字母格只展示状态，没有点击行为，用非交互元素避免看起来可点。
+              return `<span class="dex-letter${unknown ? " dex-muted" : ""}"`
                 + ` data-dex-letter="${esc(form.id)}"`
-                + ` data-status="${esc(form.group || "unknown")}" aria-pressed="false"`
-                + ` aria-label="${esc(label)}"`
-                + ` title="${unknown ? "存档未记录该字母" : esc(label)}">`
-                + `${esc(unknown ? "?" : letter)}</button>`;
+                + ` data-status="${esc(form.group || "unknown")}"`
+                + ` role="img" aria-label="${esc(unknown ? `${label} 待确认` : label)}"`
+                + ` title="${esc(unknown ? "存档未记录该字母" : label)}">`
+                + `${esc(unknown ? "?" : letter)}</span>`;
             }).join("")
             + `</div>`;
         }
@@ -367,9 +416,17 @@
         const isUnown = forms.length > 0 && forms.every((form) =>
           Number.isInteger(form.id) && form.id >= 20101 && form.id <= 20128);
         const next = action.next || null;
-        const noNext = action.unknownReason === "legendary"
-          ? "传说/幻兽 · 本地资料未收录获取方式"
-          : "本地资料暂无获取方式";
+        const formsUnknown = forms.length > 0 && forms.every((form) => form && form.owned === "unknown");
+        const pending = group === "pending" || action.pending === true
+          || (group === "unknown" && formsUnknown);
+        const noNext = group === "used"
+          ? "机会已用 · 展开查看已用来源"
+          : pending
+            ? "存档未记录形态归属，需在游戏中确认"
+            : action.unknownReason === "legendary"
+              ? "传说/幻兽 · 本地资料未收录获取方式"
+              : "本地资料暂无获取方式";
+        const hasForms = entry.kind === "family" || forms.length > 0;
         const best = paths[0] || null;
         const pathLine = best && Array.isArray(best.steps) && best.steps.length
           ? `<div class="dex-path">${actionPathSteps(best.steps)}`
@@ -399,18 +456,25 @@
             + `${ways.map(actionWayItem).join("")}</ul>`
           : "";
 
+        const nextExtra = next && ((Array.isArray(next.chips) && next.chips.length) || next.detail)
+          ? `<div class="dex-next-extra">${actionChips(next.chips)}`
+            + (next.detail ? `<span class="dex-next-detail">${esc(next.detail)}</span>` : "")
+            + `</div>`
+          : "";
         return `<div class="dex-action" data-dex-action="${esc(key)}"`
-          + ` data-status="${esc(group)}" data-search="${esc(entry.search || "")}">`
+          + ` data-status="${esc(group)}" data-forms="${hasForms ? "1" : "0"}"`
+          + ` data-search="${esc(entry.search || "")}">`
           + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}"`
           + ` loading="lazy" decoding="async">`
           + `<div class="dex-action-main">`
           + `<div class="dex-action-head"><span class="dex-no">#${esc(entry.number)}</span>`
           + `<b class="dex-name">${esc(entry.name)}</b>${badge}`
-          + `<span class="dex-pill" data-status="${esc(group)}">${esc(actionLabelOf(action))}</span>`
+          + `<span class="dex-pill" data-status="${esc(pending ? "pending" : group)}">`
+          + `${esc(actionLabelOf(pending ? { status: "pending" } : action))}</span>`
           + `</div>`
           + (next
             ? `<div class="dex-next"><span class="dex-next-label">${esc(next.label || "")}</span>`
-              + `${dexJumpButton(next)}</div>`
+              + `${dexJumpButton(next)}${nextExtra}</div>`
             : `<div class="dex-next dex-muted">${esc(noNext)}</div>`)
           + pathLine
           + formsBlock(forms, isUnown)
@@ -418,16 +482,17 @@
           + `</div></div>`;
       };
 
-      const groups = ACTION_GROUPS.map((group) => {
+      const groups = ACTION_SECTIONS.map((section) => {
         const rows = entries.filter((entry) => {
           const value = entry.action && ACTION_GROUPS.includes(entry.action.group)
             ? entry.action.group
             : "unknown";
-          return value === group;
+          return section.groups.includes(value);
         });
         if (!rows.length) return "";
-        return `<section class="dex-group" data-dex-group="${group}">`
-          + `<h3 class="dex-group-title">${ACTION_GROUP_TITLES[group]} <span>${rows.length}</span></h3>`
+        return `<section class="dex-group" data-dex-group="${section.key}">`
+          + `<h3 class="dex-group-title">${ACTION_GROUP_TITLES[section.groups[0]]}`
+          + ` <span>${rows.length}</span></h3>`
           + `${rows.map(actionRow).join("")}</section>`;
       }).join("");
 

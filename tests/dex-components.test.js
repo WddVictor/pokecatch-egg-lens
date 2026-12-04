@@ -71,9 +71,18 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
       action: {
         status: "chain-ready", group: "chain",
         next: { label: "1号道路 抓妙蛙种子", place: "1号道路", regionKey: "kanto",
-                chapter: 0, chapterName: "灰色徽章", jump: { regionKey: "kanto", chapter: 0 } },
-        paths: [{ steps: [{ kind: "source", status: "ready", label: "1号道路 抓妙蛙种子" },
-                          { kind: "evolve", status: "blocked", label: "练到 Lv.16" }] }],
+                chapter: 0, chapterName: "灰色徽章", jump: { regionKey: "kanto", chapter: 0 },
+                detail: "需要雨天，请看游戏天气",
+                chips: [{ kind: "weather", label: "需要雨天，请看游戏天气", state: "unknown" }] },
+        paths: [{
+          steps: [
+            { kind: "source", status: "ready", label: "1号道路 抓妙蛙种子", chips: [], detail: "" },
+            { kind: "evolve", status: "blocked", label: "练到 Lv.16",
+              chips: [{ kind: "level", label: "练到 Lv.16", state: "waiting" }],
+              detail: "还差 11 级（需 Lv.16）" }],
+        }, {
+          steps: [{ kind: "source", status: "ready", label: "常青森林 抓妙蛙种子", chips: [], detail: "" }],
+        }],
         forms: [],
       },
       search: "003 3 妙蛙花 1号道路",
@@ -82,7 +91,8 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
       familyProgress: { owned: 3, total: 5, unknown: 0 },
       action: {
         status: "conditional", group: "conditional",
-        next: { label: "227号道路 等晴天", place: "227号道路" },
+        next: { label: "227号道路 等晴天", place: "227号道路",
+                chips: [{ kind: "weather", label: "需要晴天", state: "waiting" }] },
         paths: [], forms: [{ id: 47901, label: "加热洛托姆", status: "conditional", group: "conditional" }],
       },
       search: "479 洛托姆 加热洛托姆",
@@ -90,15 +100,28 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
   });
   assert.match(html, /data-dex-filter="chain"/);
   assert.match(html, /data-dex-filter="waiting"[^>]*>等条件 5/);
+  assert.match(html, /data-dex-filter="forms"/);
   assert.doesNotMatch(html, /data-dex-filter="conditional"/);
   assert.doesNotMatch(html, /data-dex-filter="blocked"/);
   assert.match(html, /data-dex-filter="all"[^>]*>全部 16/);
   assert.match(html, /形态 1\/5/);
   assert.match(html, /形态 3\/5/);
   assert.match(html, /data-dex-group="chain"/);
-  assert.match(html, /data-dex-action="species:3"/);
+  // 条件与阻塞合并成「等条件」章节，行仍保留自己的 data-status。
+  assert.match(html, /data-dex-group="waiting"/);
+  assert.match(html, /data-dex-action="family:479" data-status="conditional"/);
+  assert.match(html, /data-dex-action="species:3"[^>]*data-forms="0"/);
+  assert.match(html, /data-dex-action="family:479"[^>]*data-forms="1"/);
   assert.match(html, /class="dex-next"/);
   assert.match(html, /1号道路 抓妙蛙种子/);
+  // 下一步条件与说明不再被隐藏。
+  assert.match(html, /class="dex-next-extra"/);
+  assert.match(html, /需要雨天，请看游戏天气/);
+  assert.match(html, /需要晴天/);
+  // 展开的每条路径逐步显示条件与说明。
+  assert.match(html, /class="dex-step-notes"/);
+  assert.match(html, /class="dex-step-note"/);
+  assert.match(html, /还差 11 级（需 Lv.16）/);
   assert.match(html, /data-dex-form="47901"/);
   assert.match(html, /data-dex-form-ways="47901" hidden/);
   assert.match(html, /data-dex-toggle="family:479"/);
@@ -123,11 +146,15 @@ test("dexActions：未知图腾字母格转义并标状态", () => {
   assert.match(html, /data-dex-letter="20101"/);
   assert.match(html, /未知图腾 A/);
   assert.match(html, /字母 \?\/28/);
-  assert.match(html, /class="dex-letter dex-muted"[^>]*data-dex-letter="20101"[^>]*>\?<\/button>/);
-  assert.match(html, /data-status="unknown"/);
+  // 字母格不可点击，用 span 而不是 button。
+  assert.match(html, /class="dex-letter dex-muted"[^>]*data-dex-letter="20101"[^>]*>\?<\/span>/);
+  assert.doesNotMatch(html, /class="dex-letter[^"]*"[^>]*><\/button>/);
+  assert.match(html, /data-status="pending"/);
   assert.match(html, /title="存档未记录该字母"/);
   assert.match(html, /未知图腾 &lt;B&gt;/);
   assert.doesNotMatch(html, /未知图腾 <B>/);
+  // 归属未知家族显示待确认，不显示未收录或暂无获取方式。
+  assert.match(html, /存档未记录形态归属，需在游戏中确认/);
 });
 
 test("dexActions：无下一步说明与形态详情", () => {
@@ -148,7 +175,94 @@ test("dexActions：无下一步说明与形态详情", () => {
     }],
   });
   assert.match(html, /传说\/幻兽 · 本地资料未收录获取方式/);
-  assert.match(html, /本地资料暂无获取方式/);
+  assert.match(html, /存档未记录形态归属，需在游戏中确认/);
   assert.match(html, /存档未记录该形态/);
-  assert.match(html, /data-dex-form="41201" data-status="unknown"/);
+  assert.match(html, /data-dex-form="41201" data-status="pending"/);
+  // 归属未知的形态家族不能说「本地资料暂无获取方式」。
+  assert.doesNotMatch(html, /本地资料暂无获取方式/);
+});
+
+test("dexActions：机会已用的行显示已用并暴露已用路径", () => {
+  const html = comp.dexActions({
+    regionName: "关都", total: 151, registered: 87,
+    actionCounts: { used: 1 }, now: { label: "" },
+    entries: [{
+      key: "species:7", kind: "species", id: 7, number: "007", name: "杰尼龟",
+      action: {
+        status: "used", group: "used", next: null,
+        paths: [{ status: "used", steps: [{
+          kind: "source", status: "used", label: "大木博士的研究所 领取杰尼龟",
+          chips: [{ kind: "gift", label: "已领取", state: "met" }], detail: "这份奖励已领取",
+        }] }],
+        forms: [],
+      },
+      search: "007 杰尼龟",
+    }],
+  });
+  assert.match(html, /机会已用/);
+  assert.match(html, /大木博士的研究所 领取杰尼龟/);
+  assert.doesNotMatch(html, /本地资料暂无获取方式/);
+});
+
+// 用真实数据构建一次完整模型，防止 UI 层再出现「有数据但渲染不出来」。
+function realActionModel(save) {
+  const { readFileSync } = require("node:fs");
+  const { runInNewContext } = require("node:vm");
+  const scope = { self: {} };
+  runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
+  const data = scope.self.PokecatchEggData;
+  const engine = require("../engine.js");
+  const sourceData = require("../dex-source-data.js");
+  const wildData = require("../dex-wild-data.js");
+  const questData = require("../quest-data.js");
+  const acquisition = require("../dex-acquisition.js").create(data.pokemon);
+  const planner = require("../dex-planner.js").create(data);
+  const roam = require("../roam.js").create({ pokemon: data.pokemon, chapters: sourceData.chapters });
+  const forms = require("../dex-forms.js").create({ data, wildData, questData });
+  const paths = require("../dex-paths.js").create({
+    data, regions: engine.REGIONS, acquisition, forms, wildData,
+    noEgg: engine.NO_EGG, lays: engine.LAYS,
+  });
+  const quest = require("../quest.js").create({
+    data, chapters: sourceData.chapters, regions: engine.REGIONS, questData,
+  });
+  const checklist = require("../dex-checklist.js").create({
+    data, regions: engine.REGIONS, planner, acquisition, roam, paths, forms, quest,
+  });
+  return checklist.build(save, new Date(2026, 11, 1, 13).getTime(), "all", { weather: null });
+}
+
+function actionRowOf(html, key) {
+  const marker = `data-dex-action="${key}"`;
+  const start = html.indexOf(marker);
+  if (start < 0) return "";
+  const next = html.indexOf('data-dex-action="', start + marker.length);
+  return next < 0 ? html.slice(start) : html.slice(start, next);
+}
+
+test("dexActions 集成：真实模型渲染条件、特殊野外候选区域与待确认形态", () => {
+  const save = {
+    dex: { 412: true },
+    adv: { chapter: 0, unlocked: 0, badges: [], gifts: {} },
+    items: {}, pension: { mons: [], eggs: [] }, travel: { to: [] },
+  };
+  const model = realActionModel(save);
+  const html = comp.dexActions(model);
+
+  // 杰尼龟的雨天条件必须出现在行动行（下一步 chip/detail 或路径步骤里）。
+  const squirtle = actionRowOf(html, "species:7");
+  assert.match(squirtle, /需要雨天/);
+  assert.match(squirtle, /class="dex-next-extra"/);
+
+  // 丑丑鱼的每日特殊点必须带候选区域，而不是「暂无获取方式」。
+  const feebas = actionRowOf(html, "species:349");
+  assert.match(feebas, /每日特殊点/);
+  assert.match(feebas, /Route 119/);
+  assert.doesNotMatch(feebas, /本地资料暂无获取方式/);
+
+  // 已登记的结草儿家族：形态归属未知，必须显示待确认。
+  const burmy = actionRowOf(html, "family:412");
+  assert.match(burmy, /待确认/);
+  assert.match(burmy, /存档未记录形态归属，需在游戏中确认/);
+  assert.doesNotMatch(burmy, /未收录|本地资料暂无获取方式/);
 });

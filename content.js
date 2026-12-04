@@ -653,15 +653,16 @@
       return;
     }
 
-    const statusMatches = (status) => {
+    const statusMatches = (status, hasForms) => {
       if (dexStatus === "all") return true;
+      if (dexStatus === "forms") return hasForms === "1";
       if (dexStatus === "waiting") return status === "conditional" || status === "blocked";
       return status === dexStatus;
     };
     const items = shadow.querySelectorAll(".dex-action");
     let matches = 0;
     for (const item of items) {
-      const visible = statusMatches(item.dataset.status)
+      const visible = statusMatches(item.dataset.status, item.dataset.forms)
         && (!query || String(item.dataset.search || "").includes(query));
       item.hidden = !visible;
       if (visible) matches++;

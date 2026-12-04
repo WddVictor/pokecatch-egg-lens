@@ -9,17 +9,36 @@
   const ENTRY_STATUS_ORDER = { ready: 0, blocked: 1, unknown: 2 };
   const WAY_STATUS_RANK = { conditional: 0, blocked: 1, used: 2 };
   const PHASE_NAMES = { morning: "早晨", day: "白天", night: "夜晚" };
-  const GROUP_ORDER = { direct: 0, chain: 1, conditional: 2, blocked: 3, unknown: 4, used: 5 };
-  const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "used"];
+  const GROUP_ORDER = {
+    direct: 0, chain: 1, conditional: 2, blocked: 3, unknown: 4, pending: 5, used: 6,
+  };
+  const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "pending", "used"];
   const LEGACY_STATUS = {
     direct: "ready", chain: "ready", conditional: "blocked",
-    blocked: "blocked", unknown: "unknown", used: "unknown",
+    blocked: "blocked", unknown: "unknown", pending: "unknown", used: "unknown",
   };
 
   function create({ data, regions, planner, acquisition, roam, paths, forms, quest } = {}) {
     const pokemon = (data && data.pokemon) || {};
     const regionRanges = regions || {};
+    const regionOrder = new Map(Object.keys(regionRanges).map((key, index) => [key, index]));
     const story = (plannerModule && plannerModule.STORY) || {};
+
+    // 存档里的道具数量：同一件进化道具能同时服务多个目标的只有实际持有份数。
+    function itemCapacities(save) {
+      const capacities = {};
+      const add = (items) => {
+        for (const [key, value] of Object.entries(items || {})) {
+          const amount = Math.max(0, Math.floor(Number(value) || 0));
+          if (!amount) continue;
+          const resource = `item:${key}`;
+          capacities[resource] = (capacities[resource] || 0) + amount;
+        }
+      };
+      add(save && save.items);
+      add(save && save.link && save.link.stash && save.link.stash.items);
+      return capacities;
+    }
 
     function regionNameOf(key) {
       return story[key]?.name
@@ -393,7 +412,8 @@
       return list;
     }
 
-    function compareEntries(a, b) {
+    // 旧排序只在行动排序完全打平时兜底，保证没有 action 的模型行为不变。
+    function compareEntriesLegacy(a, b) {
       const aStatus = ENTRY_STATUS_ORDER[a.status] ?? 9;
       const bStatus = ENTRY_STATUS_ORDER[b.status] ?? 9;
       if (aStatus !== bStatus) return aStatus - bStatus;
@@ -416,6 +436,55 @@
       }
 
       return a.id - b.id;
+    }
+
+    function entryGroupOf(entry) {
+      if (entry && entry.action && ACTION_GROUPS.includes(entry.action.group)) {
+        return entry.action.group;
+      }
+      if (entry && entry.status === "ready") return "direct";
+      if (entry && entry.status === "blocked") return "conditional";
+      return "unknown";
+    }
+
+    function nextOf(entry) {
+      if (entry && entry.action && entry.action.next) return entry.action.next;
+      return entry && entry.primary ? entry.primary : null;
+    }
+
+    // 行动清单排序：分组 → 下一步地区/章节/地点 → 路径长度 → 来源 → 编号。
+    function compareEntries(a, b) {
+      const aGroup = GROUP_ORDER[entryGroupOf(a)] ?? 9;
+      const bGroup = GROUP_ORDER[entryGroupOf(b)] ?? 9;
+      if (aGroup !== bGroup) return aGroup - bGroup;
+
+      const aNext = nextOf(a);
+      const bNext = nextOf(b);
+      const aRegion = aNext && aNext.regionKey != null
+        ? (regionOrder.get(aNext.regionKey) ?? 99) : 99;
+      const bRegion = bNext && bNext.regionKey != null
+        ? (regionOrder.get(bNext.regionKey) ?? 99) : 99;
+      if (aRegion !== bRegion) return aRegion - bRegion;
+
+      const aChapter = Number.isInteger(aNext?.chapter) ? aNext.chapter : 9999;
+      const bChapter = Number.isInteger(bNext?.chapter) ? bNext.chapter : 9999;
+      if (aChapter !== bChapter) return aChapter - bChapter;
+
+      const place = String(aNext?.place || "").localeCompare(String(bNext?.place || ""), "zh");
+      if (place) return place;
+
+      const aPath = a.action && a.action.paths && a.action.paths[0];
+      const bPath = b.action && b.action.paths && b.action.paths[0];
+      const aLength = aPath && Array.isArray(aPath.steps) ? aPath.steps.length : 9999;
+      const bLength = bPath && Array.isArray(bPath.steps) ? bPath.steps.length : 9999;
+      if (aLength !== bLength) return aLength - bLength;
+
+      const aSource = SOURCE_ORDER[aNext?.sourceKind] ?? 9;
+      const bSource = SOURCE_ORDER[bNext?.sourceKind] ?? 9;
+      if (aSource !== bSource) return aSource - bSource;
+
+      if (a.id !== b.id) return a.id - b.id;
+      return compareEntriesLegacy(a, b);
     }
 
     function build(save, now = Date.now(), regionKey, options = {}) {
@@ -599,7 +668,7 @@
         states.push({ region, rows, preparedById, missingIds });
       }
 
-      const blocked = withActions ? paths.allocate(preparedAll) : new Set();
+      const blocked = withActions ? paths.allocate(preparedAll, itemCapacities(save)) : new Set();
 
       const entries = [];
       let actionCounts = null;
@@ -641,15 +710,17 @@
           const action = finalized.get(id) || null;
           if (!action) continue;
 
-          countGroup(action.group);
           const countable = (action.forms || []).filter(isCountableForm);
           const best = bestOf([action, ...countable]);
           if (best && countable.length > 0) {
             action.status = best.status;
             action.group = best.group;
             action.next = best.next ?? null;
+            action.pending = best.group === "pending";
             if (best.unknownReason) action.unknownReason = best.unknownReason;
           }
+          // 家族最佳形态可能改写分组，计数必须放在改写之后，摘要 chip 才和渲染分组一致。
+          countGroup(action.group);
           entry.action = action;
           entry.family = action.forms || [];
           entry.familyProgress = (action.forms || []).length
@@ -678,6 +749,7 @@
             paths: [],
             forms: action.forms,
           };
+          if (best && best.group === "pending") formAction.pending = true;
           if (best && best.unknownReason) formAction.unknownReason = best.unknownReason;
           if (!formAction.unknownReason && action.unknownReason) {
             formAction.unknownReason = action.unknownReason;

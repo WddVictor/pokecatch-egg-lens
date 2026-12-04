@@ -338,6 +338,11 @@
           const name = text.replace(/^需要/, "").replace(/限定$/, "") || "条件";
           return `等${name}`;
         }
+        // 等级阻挡的下一步是练级动作，完整的「还差 N 级」保留在 detail 里。
+        if (chip.kind === "level") {
+          const match = text.match(/Lv\.?\s*(\d+)/);
+          if (match) return `练到 Lv.${match[1]}`;
+        }
         return text;
       }).filter(Boolean).join(" · ");
     }
@@ -582,7 +587,11 @@
         const owned = !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(root));
         let resources = [];
         if (!owned) {
-          const best = sortSources(dedupeSources(sourcesFor(root)))[0];
+          // 进化链的根也要算上特殊野外，否则只能靠现象/每日点获得的物种（如丑丑鱼）会断链。
+          const best = sortSources(dedupeSources([
+            ...sourcesFor(root),
+            ...specialSourcesFor(root),
+          ]))[0];
           if (!best) continue;
           steps.push(sourceStep(best, nameOf(root), ctx));
           resources = best.resource ? [best.resource] : [];
@@ -623,9 +632,9 @@
           const label = form.label
             || (typeof forms.label === "function" ? forms.label(form.id) : `#${form.id}`);
           if (owned === "unknown") {
-            // 存档不记录该形态时不能假装能拿，也不能编造来源。
+            // 存档不记录该形态时不能假装能拿，也不能编造来源；单独标成「待确认」。
             formEntries.push({
-              id: form.id, label, owned, status: "unknown", group: "unknown",
+              id: form.id, label, owned, status: "pending", group: "pending",
               next: null, paths: [], detail: "存档未记录该形态", unknownReason: "unrecorded",
             });
             continue;
@@ -664,6 +673,13 @@
         }
       }
       for (const entry of formEntries) {
+        // 归属未知的形态保持「待确认」，不要被 selectForm 改回未收录。
+        if (entry.owned === "unknown") {
+          entry.status = "pending";
+          entry.group = "pending";
+          entry.next = null;
+          continue;
+        }
         Object.assign(entry, selectForm(entry.paths, new Set()));
         if (entry.status === "unknown" && !entry.detail) {
           entry.detail = "本地资料暂无该形态的获取方式";
@@ -678,7 +694,12 @@
       const blocked = blockedTokens instanceof Set ? blockedTokens : new Set();
       const paths = ((prepared && prepared.paths) || []).slice().sort(comparePaths);
       const formEntries = ((prepared && prepared.forms) || [])
-        .map((form) => ({ ...form, ...selectForm(form.paths, blocked) }));
+        .map((form) => {
+          if (form.owned === "unknown") {
+            return { ...form, status: "pending", group: "pending", next: null, paths: [] };
+          }
+          return { ...form, ...selectForm(form.paths, blocked) };
+        });
 
       for (const path of paths) {
         if (path.claim && blocked.has(path.claim)) path.alternative = true;
@@ -729,7 +750,8 @@
     }
 
     // 跨条目分配：分数高（priority 小）且资源多的声明先占资源，冲突的 token 退为备选。
-    function allocate(preparedList) {
+    // capacities 可选，默认每份资源只有 1 个；存档里的道具数量决定 item:<key> 能同时服务几个目标。
+    function allocate(preparedList, capacities) {
       const claims = [];
       for (const prepared of preparedList || []) {
         for (const claim of (prepared && prepared.claims) || []) {
@@ -739,15 +761,22 @@
       claims.sort((a, b) => (a.priority - b.priority)
         || ((b.resources || []).length - (a.resources || []).length));
 
-      const used = new Set();
+      const capacityOf = (resource) => {
+        if (!capacities || !Object.hasOwn(capacities, resource)) return 1;
+        const value = Number(capacities[resource]);
+        return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 1;
+      };
+
+      const used = new Map();
       const blocked = new Set();
       for (const claim of claims) {
-        const resources = claim.resources || [];
-        if (resources.some((resource) => used.has(resource))) {
+        // 同一份声明里重复列出同一资源也只占一份。
+        const resources = [...new Set(claim.resources || [])];
+        if (resources.some((resource) => (used.get(resource) || 0) >= capacityOf(resource))) {
           blocked.add(claim.token);
           continue;
         }
-        for (const resource of resources) used.add(resource);
+        for (const resource of resources) used.set(resource, (used.get(resource) || 0) + 1);
       }
       return blocked;
     }
