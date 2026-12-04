@@ -21,6 +21,7 @@
         "dex-source-data.js",
         "dex-habitat-data.js",
         "dex-wild-data.js",
+        "dex-forms.js",
         "quest-data.js",
         "dex-acquisition.js",
         "roam.js",
