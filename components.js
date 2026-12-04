@@ -308,8 +308,7 @@
         + filterChip("all", "全部", allCount, true)
         + filterChip("direct", "现在就能拿", actionCounts.direct, false)
         + filterChip("chain", "先抓再进化", actionCounts.chain, false)
-        + filterChip("conditional", "等条件", actionCounts.conditional, false)
-        + filterChip("blocked", "等条件", actionCounts.blocked, false)
+        + filterChip("waiting", "等条件", count(actionCounts.conditional) + count(actionCounts.blocked), false)
         + filterChip("unknown", "未收录", actionCounts.unknown, false)
         + filterChip("used", "机会已用", actionCounts.used, false)
         + `</div>`

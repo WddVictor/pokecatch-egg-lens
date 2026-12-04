@@ -11,12 +11,35 @@
   });
   const pacing = self.PokecatchRoamPacing;
   let pacingState = pacing.load(localStorage, Date.now());
+  const quest = self.PokecatchQuest.create({
+    data: self.PokecatchEggData,
+    chapters: self.PokecatchDexSourceData.chapters,
+    regions: self.PokecatchEggEngine.REGIONS,
+    questData: self.PokecatchQuestData,
+  });
+  const forms = self.PokecatchDexForms.create({
+    data: self.PokecatchEggData,
+    wildData: self.PokecatchWildData,
+    questData: self.PokecatchQuestData,
+  });
+  const dexPaths = self.PokecatchDexPaths.create({
+    data: self.PokecatchEggData,
+    regions: self.PokecatchEggEngine.REGIONS,
+    acquisition,
+    forms,
+    wildData: self.PokecatchWildData,
+    noEgg: self.PokecatchEggEngine.NO_EGG,
+    lays: self.PokecatchEggEngine.LAYS,
+  });
   const dexModel = self.PokecatchDexChecklist.create({
     data: self.PokecatchEggData,
     regions: self.PokecatchEggEngine.REGIONS,
     planner: dex,
     acquisition,
     roam,
+    paths: dexPaths,
+    forms,
+    quest,
   });
   const pokemonData = self.PokecatchEggData.pokemon;
   const hunt = self.PokecatchHunt.create({
@@ -28,12 +51,6 @@
     evolutions: self.PokecatchEggData.evolutions,
     wildModel: self.PokecatchWildModel,
     wildData: self.PokecatchWildData,
-  });
-  const quest = self.PokecatchQuest.create({
-    data: self.PokecatchEggData,
-    chapters: self.PokecatchDexSourceData.chapters,
-    regions: self.PokecatchEggEngine.REGIONS,
-    questData: self.PokecatchQuestData,
   });
   const nodeHistory = self.PokecatchHuntNodeHistory.create();
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
@@ -138,7 +155,7 @@
   let lastDexMinute = "";
   let lastDexHtml = "";
   let dexStatus = "all";
-  let dexView = "species";
+  let dexView = "action";
   const openedDex = new Set();
   let lastQuestHtml = "";
   let lastQuestMinute = "";
@@ -569,18 +586,24 @@
     let model = null;
     const region = shadow.querySelector(".dex-filter-region");
     try {
-      model = dexModel.build(save, now.getTime(), region.value || undefined);
+      model = dexModel.build(save, now.getTime(), region.value || undefined, { weather: readSceneWeather() });
     } catch (error) {
       // 保留入口，让存档恢复或升级格式后可以重新计算。
     }
     const badge = shadow.querySelector(".dex-badge");
     badge.hidden = !model;
-    if (model) badge.textContent = `可补 ${model.counts.ready} 只`;
+    if (model) {
+      const actionCounts = model.actionCounts;
+      const ready = actionCounts
+        ? (actionCounts.direct || 0) + (actionCounts.chain || 0)
+        : model.counts.ready;
+      badge.textContent = `可做 ${ready}`;
+    }
 
     if (screen !== "dex") return;
     const filters = shadow.querySelector(".dex-filters");
     filters.hidden = !model;
-    const html = components.dexChecklist(model, dexView);
+    const html = dexView === "route" ? components.dexChecklist(model) : components.dexActions(model);
     if (html === lastDexHtml) {
       updateDexStatus();
       filterDex();
@@ -596,6 +619,13 @@
       const toggle = results.querySelector(`[data-dex-toggle="${ways.dataset.dexWays}"]`);
       if (toggle) toggle.setAttribute("aria-expanded", String(open));
     }
+    for (const ways of results.querySelectorAll("[data-dex-form-ways]")) {
+      const key = `form:${ways.dataset.dexFormWays}`;
+      const open = openedDex.has(key);
+      ways.hidden = !open;
+      const chip = results.querySelector(`[data-dex-form="${ways.dataset.dexFormWays}"]`);
+      if (chip) chip.setAttribute("aria-expanded", String(open));
+    }
     updateDexStatus();
     filterDex();
     list.scrollTop = scrollTop;
@@ -604,32 +634,43 @@
 
   function filterDex() {
     const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
-    const rows = shadow.querySelectorAll(".dex-route-row");
-    const items = rows.length ? rows : shadow.querySelectorAll(".dex-card");
-    let matches = 0;
-    for (const item of items) {
-      const visible = dexModel.matches(
-        { search: item.dataset.search, status: item.dataset.status },
-        query,
-        dexStatus,
-      );
-      item.hidden = !visible;
-      if (visible) matches++;
-    }
-    if (rows.length) {
+    if (dexView === "route") {
+      const rows = shadow.querySelectorAll(".dex-route-row");
+      let matches = 0;
+      for (const row of rows) {
+        const visible = !query || String(row.dataset.search || "").includes(query);
+        row.hidden = !visible;
+        if (visible) matches++;
+      }
       for (const place of shadow.querySelectorAll(".dex-route-place")) {
         place.hidden = ![...place.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
       }
       for (const route of shadow.querySelectorAll("[data-dex-route]")) {
         route.hidden = ![...route.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
       }
-    } else {
-      for (const group of shadow.querySelectorAll("[data-dex-group]")) {
-        group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
-      }
-      for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
-        subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
-      }
+      const empty = shadow.querySelector(".dex-no-matches");
+      if (empty) empty.hidden = !query || !rows.length || matches > 0;
+      return;
+    }
+
+    const statusMatches = (status) => {
+      if (dexStatus === "all") return true;
+      if (dexStatus === "waiting") return status === "conditional" || status === "blocked";
+      return status === dexStatus;
+    };
+    const items = shadow.querySelectorAll(".dex-action");
+    let matches = 0;
+    for (const item of items) {
+      const visible = statusMatches(item.dataset.status)
+        && (!query || String(item.dataset.search || "").includes(query));
+      item.hidden = !visible;
+      if (visible) matches++;
+    }
+    for (const group of shadow.querySelectorAll("[data-dex-group]")) {
+      group.hidden = ![...group.querySelectorAll(".dex-action")].some((card) => !card.hidden);
+    }
+    for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
+      subgroup.hidden = ![...subgroup.querySelectorAll(".dex-action")].some((card) => !card.hidden);
     }
     const empty = shadow.querySelector(".dex-no-matches");
     if (empty) {
@@ -704,13 +745,14 @@
   function openDexFor(region, id, name) {
     const regionSelect = shadow.querySelector(".dex-filter-region");
     regionSelect.value = region || "";
-    dexView = "species";
+    dexView = "action";
     showScreen("dex");
     dexStatus = "all";
     updateDexStatus();
     shadow.querySelector(".dex-filter-query").value = name || `#${id}`;
     filterDex();
-    const card = shadow.querySelector(`.dex-card[data-id="${id}"]`);
+    const card = shadow.querySelector(`[data-dex-action="species:${id}"]`)
+      || shadow.querySelector(`[data-dex-action="family:${id}"]`);
     if (card) card.scrollIntoView({ block: "center" });
     else showDexToast("图鉴里没有找到这只");
   }
@@ -2648,7 +2690,7 @@
     const title = screen === "eggs"
       ? "蛋镜"
       : screen === "dex"
-        ? "图鉴补全"
+        ? "图鉴行动清单"
         : screen === "roam"
           ? "游走挂机"
           : screen === "hunt"
@@ -2707,7 +2749,7 @@
         <div class="assistant-menu">
           <button class="assistant-choice" data-act="show-eggs" type="button">蛋镜</button>
           <button class="assistant-choice" data-act="show-dex" type="button">
-            <span>图鉴补全</span><span class="dex-badge" hidden></span>
+            <span>图鉴行动清单</span><span class="dex-badge" hidden></span>
           </button>
           <button class="assistant-choice" data-act="show-quest" type="button"><span>任务</span><span class="quest-badge" hidden></span></button>
           <button class="assistant-choice" data-act="show-roam" type="button">
@@ -2733,7 +2775,7 @@
               <option value="all">全地图</option>
               ${Object.entries(dexRegions).map(([key, name]) => `<option value="${key}">${esc(name)}</option>`).join("")}
             </select>
-            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 编号 / 地点">
+            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 形态 / 编号 / 地点">
           </div>
           <div class="dex-results"></div>
         </div>
@@ -2907,7 +2949,8 @@
       }
       const dexViewTab = target.closest("[data-dex-view]");
       if (dexViewTab) {
-        dexView = dexViewTab.dataset.dexView === "route" ? "route" : "species";
+        dexView = dexViewTab.dataset.dexView === "route" ? "route" : "action";
+        if (dexView === "route") dexStatus = "all";
         updateDexStatus();
         render();
         return;
@@ -2922,6 +2965,19 @@
         dexToggle.setAttribute("aria-expanded", String(open));
         if (open) openedDex.add(id);
         else openedDex.delete(id);
+        return;
+      }
+      const dexForm = target.closest("[data-dex-form]");
+      if (dexForm) {
+        const id = dexForm.dataset.dexForm;
+        const ways = shadow.querySelector(`[data-dex-form-ways="${id}"]`);
+        if (!ways) return;
+        const open = ways.hidden;
+        ways.hidden = !open;
+        dexForm.setAttribute("aria-expanded", String(open));
+        const key = `form:${id}`;
+        if (open) openedDex.add(key);
+        else openedDex.delete(key);
         return;
       }
       const dexJump = target.closest("[data-dex-jump]");

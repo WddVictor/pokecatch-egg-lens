@@ -244,6 +244,29 @@ test("wiring：content.js 有任务入口、渲染、天气读取和交互", () 
   assert.match(content, /openDexFor/);
 });
 
+test("wiring：content 接入形态与路径模块，图鉴默认为行动视图", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("dex-forms.js") >= 0);
+  assert.ok(scripts.indexOf("dex-forms.js") < scripts.indexOf("dex-paths.js"));
+  assert.ok(scripts.indexOf("dex-paths.js") < scripts.indexOf("dex-checklist.js"));
+  assert.match(content, /PokecatchDexForms/);
+  assert.match(content, /PokecatchDexPaths/);
+  assert.match(content, /dexView = "action"/);
+  assert.match(content, /readSceneWeather\(\)/);
+});
+
+test("wiring：图鉴行动视图接线徽章、等条件筛选、路线重置与形态展开", () => {
+  assert.match(content, /actionCounts\.direct/);
+  assert.match(content, /actionCounts\.chain/);
+  assert.match(content, /可做 \$\{/);
+  assert.match(content, /dexStatus === "waiting"/);
+  assert.match(content, /status === "conditional" \|\| status === "blocked"/);
+  assert.match(content, /if \(dexView === "route"\) dexStatus = "all";/);
+  assert.match(content, /data-dex-form-ways/);
+  assert.match(content, /form:\$\{/);
+  assert.match(content, /dexModel\.build\(save, now\.getTime\(\), region\.value \|\| undefined, \{ weather: readSceneWeather\(\) \}\)/);
+});
+
 test("wiring：图鉴有全地图选项与按路线视图", () => {
   assert.match(content, /<option value="all">全地图<\/option>/);
   assert.match(content, /data-dex-view/);

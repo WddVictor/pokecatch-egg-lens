@@ -89,6 +89,9 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
     }],
   });
   assert.match(html, /data-dex-filter="chain"/);
+  assert.match(html, /data-dex-filter="waiting"[^>]*>等条件 5/);
+  assert.doesNotMatch(html, /data-dex-filter="conditional"/);
+  assert.doesNotMatch(html, /data-dex-filter="blocked"/);
   assert.match(html, /data-dex-filter="all"[^>]*>全部 16/);
   assert.match(html, /形态 1\/5/);
   assert.match(html, /形态 3\/5/);

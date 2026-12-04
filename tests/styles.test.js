@@ -38,6 +38,15 @@ test("styles：保留无动画、无模糊约束", () => {
   assert.doesNotMatch(styles, /blur\(/);
 });
 
+test("styles：行动清单与形态样式存在", () => {
+  assert.match(styles, /\.dex-next/);
+  assert.match(styles, /\.dex-path/);
+  assert.match(styles, /\.dex-form-chip/);
+  assert.match(styles, /\.dex-letter-grid/);
+  assert.doesNotMatch(styles, /\banimation\s*:/);
+  assert.doesNotMatch(styles, /@keyframes/);
+});
+
 test("styles：图鉴卡片使用新类名且不引入动画", () => {
   for (const cls of ["dex-card", "dex-art", "dex-pill", "dex-chips", "dex-jump", "dex-progress"]) {
     assert.match(styles, new RegExp(`\\.${cls}\\b`));
