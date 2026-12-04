@@ -1077,3 +1077,18 @@ git commit -m "docs: 记录图鉴行动清单验收"
 - **Type consistency:** `prepare/finalize/allocate`、`Action/Prepared/Claim/FormEntry` 在 Task 3–9 中名称一致；`ownedIds` 在 Task 5 定义、Task 8 使用。
 - **Review Focus:** 共享资源（Task 4）、链首条件（Task 3）、特殊来源不假跳（Task 6）、形态未知（Task 2/7）、转义与搜索（Task 9）都有测试。
 - **Stage 2:** 明确不在本计划；`dex-form-data.js` 与客户端提取留到后续。
+
+---
+
+## Errata（最终整支审查修复，2026-12-04）
+
+计划里几处界面/模型口径写漏，已在合并前修正：
+
+- **下一步条件与详情渲染**：原计划只要求「下一步动作」，实现漏了 `next.chips` / `next.detail` 和展开路径里每步的 `chips` / `detail`；条件行（如杰尼龟雨天）实际不可见。现已在 `.dex-next`、`.dex-ways`、`.dex-form-ways` 渲染，并补真实数据集成测试。
+- **形态归属未知**：原计划说标「待确认」，但实现把它混进了「未收录」和「本地资料暂无获取方式」。现在未知归属形态单独成 `pending` 分组（待确认），家族行不再声称没有获取方式。
+- **特殊野外作为进化链根**：原计划的来源图包含特殊野外，但链式路径只取了 `sourcesFor(root)`，导致丑丑鱼/结草儿等特殊根断链（350/413/414 落成未收录）。现已合并 `specialSourcesFor(root)`。
+- **道具容量**：原计划只要求「同一颗火之石只让一个目标 ready」，未考虑存档持有多颗。`allocate` 增加可选容量表，`dex-checklist` 按 `save.items` 与 `save.link.stash.items` 传入。
+- **等级阻挡文案**：planner 的 `level` chip 原先直接展示「还差 N 级」，不符合「下一步是具体动作」；现在 `next.label` 为「练到 Lv.N」，完整等级差留在 `detail`。
+- **组内排序**：原计划要求按下一步地点排序，实现仍按旧状态排序；现已按分组 → 地区/章节/地点 → 路径长度/来源/编号，旧比较只作兜底。
+- **「只看形态」**：原计划的摘要开关未实现；现已加入 `data-dex-filter="forms"` 并在 `content.js` 过滤。
+- **审阅小修**：`.dex-form-ways` 占满整行；未知图腾字母改为非交互 `span`；`actionCounts` 在家族最佳形态改写后统计；`conditional` + `blocked` 合并为 `data-dex-group="waiting"`；仅「机会已用」的行显示「机会已用」并保留已用路径。
