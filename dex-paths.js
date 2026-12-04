@@ -30,6 +30,12 @@
   };
 
   const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+  const PHENOMENA = {
+    grass: { label: "草动", detail: "在合众的草地路线遇到草动时出现" },
+    dust: { label: "沙尘", detail: "在合众的洞穴/山路遇到沙尘时出现" },
+    shadow: { label: "影子", detail: "在合众的驿站/码头遇到影子时出现" },
+    ripple: { label: "水面波纹", detail: "在合众的湖面/海滩遇到水面波纹时出现" },
+  };
 
   function create({ data, acquisition, quest, forms, wildData, noEgg, lays, regions } = {}) {
     const pokemon = (data && data.pokemon) || {};
@@ -86,6 +92,94 @@
         || Object.values(laysMap).some((baby) => Number(baby) === id);
     }
 
+    // 特殊野外：现象/每日点/稀有刷新只给出候选区域，不知道今天的实际点位，
+    // 所以永远是 conditional，也不能附带地图跳转。
+    const specialById = new Map();
+    function addSpecial(id, source) {
+      if (!Number.isInteger(id)) return;
+      if (!specialById.has(id)) specialById.set(id, []);
+      specialById.get(id).push(source);
+    }
+
+    function specialSource({ place, detail, label, regionKey }) {
+      return {
+        kind: "special",
+        type: "特殊野外",
+        status: "conditional",
+        place,
+        region: regionKey ? REGION_NAMES[regionKey] || regionKey : "未知",
+        regionKey: regionKey || null,
+        chapter: null,
+        chapterName: "",
+        detail,
+        chips: [{ kind: "special", label, state: "unknown" }],
+        jump: null,
+        jumpBlocked: null,
+        resource: null,
+      };
+    }
+
+    function poolIds(pool) {
+      if (!pool || typeof pool !== "object") return [];
+      return Object.keys(pool)
+        .filter((key) => /^\d+$/.test(key))
+        .map(Number);
+    }
+
+    const phenomena = wildData && wildData.phenomena && wildData.phenomena.KINDS;
+    if (phenomena && typeof phenomena === "object") {
+      for (const [kind, entry] of Object.entries(phenomena)) {
+        const info = PHENOMENA[kind] || { label: kind, detail: `在合众的路线遇到${kind}时出现` };
+        for (const id of poolIds(entry && entry.pool)) {
+          addSpecial(id, specialSource({
+            place: `合众 · ${info.label}`,
+            detail: info.detail,
+            label: info.label,
+            regionKey: "unova",
+          }));
+        }
+      }
+    }
+
+    const dailySpots = wildData && Array.isArray(wildData.dailySpots) ? wildData.dailySpots : [];
+    for (const spot of dailySpots) {
+      if (!spot) continue;
+      const ids = poolIds(spot.pool);
+      if (Number.isInteger(spot.id)) ids.push(spot.id);
+      const zones = (Array.isArray(spot.zones) ? spot.zones : [])
+        .slice(0, 2)
+        .map((zone) => String(zone).split("|")[0]);
+      const candidate = zones.length ? `：${zones.join("、")}` : "";
+      for (const id of ids) {
+        addSpecial(id, specialSource({
+          place: "每日特殊点",
+          detail: `在候选区域确认每日特殊点${candidate}`,
+          label: "每日特殊点",
+          regionKey: regionKeyOf(id),
+        }));
+      }
+    }
+
+    const rareWild = wildData && wildData.rareWild && typeof wildData.rareWild === "object" ? wildData.rareWild : {};
+    for (const list of Object.values(rareWild)) {
+      for (const entry of Array.isArray(list) ? list : []) {
+        const id = typeof entry === "number" ? entry : entry && entry.id;
+        addSpecial(id, specialSource({
+          place: "稀有刷新",
+          detail: "常规路线低概率稀有刷新",
+          label: "稀有刷新",
+          regionKey: regionKeyOf(id),
+        }));
+      }
+    }
+    for (const [id, sources] of specialById) {
+      specialById.set(id, dedupeSources(sources));
+    }
+
+    function specialSourcesFor(id) {
+      return specialById.get(id) || [];
+    }
+
     function ancestorsOf(id) {
       const ancestors = [];
       const seen = new Set([id]);
@@ -134,6 +228,7 @@
     }
 
     function jumpOf(source, ctx) {
+      if (source && source.kind === "special") return { jump: null, jumpBlocked: null };
       if (typeof ctx.jumpFor !== "function") return { jump: null, jumpBlocked: null };
       const value = ctx.jumpFor(source) || {};
       return { jump: value.jump || null, jumpBlocked: value.jumpBlocked || null };
@@ -282,8 +377,8 @@
       };
     }
 
-    // 蛋种所属地区：与 engine.eggSpecies 一致，只有开图地区才能爬进化链得到该蛋。
-    function eggRegionOf(id) {
+    // 编号所属地区：与 engine.eggSpecies 一致，只有开图地区才能爬进化链得到该蛋。
+    function regionKeyOf(id) {
       for (const [key, range] of Object.entries(regions || {})) {
         if (Array.isArray(range) && id >= range[0] && id <= range[1]) return key;
       }
@@ -298,7 +393,7 @@
       const parents = [...breedParents.get(id)];
       const owned = (parent) => !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(parent));
       const parent = parents.find(owned);
-      const regionKey = eggRegionOf(id);
+      const regionKey = regionKeyOf(id);
       const lockedRegion = regionKey && !openRegionsOf(ctx.save).has(regionKey) ? regionKey : null;
       const ready = parent != null && !lockedRegion;
       let label;
@@ -358,7 +453,7 @@
         ? acquisition.sourcesFor(target, ctx.save, now) || []
         : []);
 
-      const directSources = dedupeSources(sourcesFor(id));
+      const directSources = dedupeSources([...sourcesFor(id), ...specialSourcesFor(id)]);
       const paths = [];
       const resourcesByPath = new Map();
       for (const source of directSources) {
@@ -488,7 +583,7 @@
       return blocked;
     }
 
-    return { prepare, finalize, allocate };
+    return { prepare, finalize, allocate, specialSourcesFor };
   }
 
   return { create };

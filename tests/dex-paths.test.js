@@ -135,6 +135,56 @@ test("孵蛋：LAYS 放行幻兽，noEgg 与传说不生成路径", () => {
   assert.equal(made.finalize(made.prepare(137, ctx({ ownedIds: new Set([233]) }))).status, "unknown");
 });
 
+test("特殊野外：现象/每日点/稀有刷新都标等条件，不给假跳转", () => {
+  const fullRegions = { kanto: [1, 151], johto: [152, 251], hoenn: [252, 386], sinnoh: [387, 493], unova: [494, 649] };
+  const wildData = {
+    phenomena: { KINDS: { dust: { pool: { 529: 5, evolved: 15, local: 79 } } } },
+    dailySpots: [{ id: 349, zones: ["Route 119|rse:hoenn-route-119-area", "Route 120|rse:hoenn-route-120-area"] }],
+    rareWild: { "kanto-route-3-area": [{ id: 4, share: 0.005 }, 100] },
+  };
+  const specialPaths = create({ data, acquisition: { sourcesFor: () => [] }, regions: fullRegions, wildData, noEgg: [], lays: {} });
+
+  const dust = specialPaths.specialSourcesFor(529)[0];
+  assert.equal(dust.kind, "special");
+  assert.equal(dust.type, "特殊野外");
+  assert.equal(dust.status, "conditional");
+  assert.equal(dust.chapter, null);
+  assert.equal(dust.jump, null);
+  assert.equal(dust.jumpBlocked, null);
+  assert.equal(dust.resource, null);
+  assert.equal(dust.regionKey, "unova");
+  assert.deepEqual(dust.chips, [{ kind: "special", label: "沙尘", state: "unknown" }]);
+  assert.match(dust.detail, /沙尘/);
+  assert.match(dust.place, /合众.*沙尘/);
+
+  const daily = specialPaths.specialSourcesFor(349)[0];
+  assert.equal(daily.status, "conditional");
+  assert.match(daily.detail, /每日/);
+  assert.equal(daily.regionKey, "hoenn");
+  assert.match(daily.detail, /Route 119/);
+  assert.doesNotMatch(daily.detail, /Route 118/);
+
+  const rare = specialPaths.specialSourcesFor(4)[0];
+  assert.equal(rare.status, "conditional");
+  assert.match(rare.detail, /稀有/);
+  assert.equal(rare.regionKey, "kanto");
+  // 稀有池里的数字条目同样进入来源。
+  assert.equal(specialPaths.specialSourcesFor(100)[0].regionKey, "kanto");
+
+  // 不在任何池里的编号与非数字键返回空。
+  assert.deepEqual(specialPaths.specialSourcesFor(9999), []);
+  assert.deepEqual(specialPaths.specialSourcesFor("evolved"), []);
+
+  // 即使上游给了跳转规则，特殊来源也不能假装能跳到具体地图。
+  const prepared = specialPaths.prepare(529, ctx({
+    jumpFor: () => ({ jump: { regionKey: "unova", chapter: 3 }, jumpBlocked: null }),
+  }));
+  const action = specialPaths.finalize(prepared);
+  assert.equal(action.status, "conditional");
+  assert.equal(action.group, "conditional");
+  assert.equal(action.next.jump, null);
+});
+
 test("资源分配：同一只个体只能服务一个 ready 目标", () => {
   const prepared = [
     { id: 2, claims: [{ token: "2:0", resources: ["mon:kanto:0"], priority: 1 }] },
