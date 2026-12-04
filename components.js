@@ -216,120 +216,246 @@
         + `</div>`;
     }
 
-    function dexChecklist(model, view = "species") {
+    const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "used"];
+    const ACTION_GROUP_LABELS = {
+      direct: "现在就能拿",
+      chain: "先抓再进化",
+      conditional: "等条件",
+      blocked: "等条件",
+      unknown: "未收录",
+      used: "机会已用",
+    };
+    const ACTION_STATUS_LABELS = {
+      "direct-ready": "现在就能拿",
+      "chain-ready": "先抓再进化",
+      conditional: "等条件",
+      blocked: "等条件",
+      unknown: "未收录",
+      used: "机会已用",
+    };
+    const ACTION_GROUP_TITLES = {
+      direct: "现在就能拿",
+      chain: "先抓再进化",
+      conditional: "等条件",
+      blocked: "等前置",
+      unknown: "未收录",
+      used: "机会已用",
+    };
+
+    const actionLabelOf = (action) =>
+      ACTION_STATUS_LABELS[action && action.status]
+      || ACTION_GROUP_LABELS[action && action.group]
+      || "未收录";
+
+    const dexJumpButton = (way) => {
+      if (!way) return "";
+      if (way.jump) {
+        const label = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
+        return `<button class="dex-jump" type="button" data-dex-jump data-region="${esc(way.jump.regionKey)}"`
+          + ` data-ch="${esc(way.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
+      }
+      if (way.jumpBlocked) {
+        return `<button class="dex-jump" type="button" disabled title="${esc(way.jumpBlocked)}">地图</button>`;
+      }
+      return "";
+    };
+
+    const actionPathSteps = (steps) => {
+      const list = Array.isArray(steps) ? steps : [];
+      const parts = list.slice(0, 4).map((step) =>
+        `<span class="dex-path-step" data-status="${esc(step && step.status)}">`
+        + `${esc(step && step.label)}</span>`);
+      if (list.length > 4) parts.push(`<span class="dex-path-more">…</span>`);
+      return parts.join(" → ");
+    };
+
+    const actionWayItem = (way) => {
+      const path = way && way.path;
+      return `<li class="dex-way" data-status="${esc(path && path.status)}">`
+        + (way && way.prefix ? `<span class="dex-way-form">${esc(way.prefix)}</span>` : "")
+        + (path
+          ? `<span class="dex-way-path">${actionPathSteps(path.steps)}</span>`
+          : `<span class="dex-way-detail">${esc(way && way.detail)}</span>`)
+        + (path && path.alternative ? `<span class="dex-alternative">备选</span>` : "")
+        + `</li>`;
+    };
+
+    function dexActions(model) {
       if (!model) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
-      const counts = model.counts || {};
-      const routes = model.routes || [];
-      const routeView = view === "route" && routes.length > 0;
-      const chip = (key, label, count, pressed) =>
-        `<button class="dex-chip" type="button" data-dex-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
-        + `${label} ${esc(count == null ? 0 : count)}</button>`;
-      const modeTab = (key, label) =>
+      const count = (value) => (value == null ? 0 : value);
+      const actionCounts = model.actionCounts || {};
+      const entries = Array.isArray(model.entries) ? model.entries : [];
+      const allCount = Object.values(actionCounts)
+        .reduce((sum, value) => sum + (Number.isFinite(+value) ? +value : 0), 0);
+      const filterChip = (key, label, value, pressed) =>
+        `<button class="dex-chip" type="button" data-dex-filter="${key}"`
+        + ` aria-pressed="${pressed ? "true" : "false"}">${label} ${esc(count(value))}</button>`;
+      const modeTab = (key, label, pressed) =>
         `<button class="dex-mode" type="button" data-dex-view="${key}"`
-        + ` aria-pressed="${(key === "route") === routeView}">${label}</button>`;
+        + ` aria-pressed="${pressed ? "true" : "false"}">${label}</button>`;
       const summary = `<div class="dex-summary">`
         + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
-        + `<span class="dex-progress-num"><b>${esc(model.registered)}</b> / ${esc(model.total)}</span></div>`
-        + `<progress class="dex-progress" value="${esc(model.registered)}" max="${esc(model.total)}"></progress>`
+        + `<span class="dex-progress-num"><b>${esc(count(model.registered))}</b>`
+        + ` / ${esc(count(model.total))}</span></div>`
+        + `<progress class="dex-progress" value="${esc(count(model.registered))}"`
+        + ` max="${esc(count(model.total))}"></progress>`
         + `<div class="dex-now">${esc(model.now ? model.now.label : "")}</div>`
-        + `<div class="dex-status">`
-        + chip("all", "全部", model.total, true)
-        + chip("ready", "现在能补", counts.ready, false)
-        + chip("blocked", "等条件", counts.blocked, false)
-        + chip("unknown", "暂无来源", counts.unknown, false)
-        + `</div>`
-        + (routes.length
-          ? `<div class="dex-modes" role="group" aria-label="图鉴视图">`
-            + modeTab("species", "按宝可梦") + modeTab("route", "按路线")
-            + `</div>`
+        + (model.formProgress
+          ? `<div class="dex-form-progress">形态 ${esc(count(model.formProgress.owned))}`
+            + `/${esc(count(model.formProgress.total))}</div>`
           : "")
-        + `</div>`;
+        + `<div class="dex-status">`
+        + filterChip("all", "全部", allCount, true)
+        + filterChip("direct", "现在就能拿", actionCounts.direct, false)
+        + filterChip("chain", "先抓再进化", actionCounts.chain, false)
+        + filterChip("conditional", "等条件", actionCounts.conditional, false)
+        + filterChip("blocked", "等前置", actionCounts.blocked, false)
+        + filterChip("unknown", "未收录", actionCounts.unknown, false)
+        + filterChip("used", "机会已用", actionCounts.used, false)
+        + `</div>`
+        + `<div class="dex-modes" role="group" aria-label="图鉴视图">`
+        + modeTab("action", "行动清单", true)
+        + modeTab("route", "按路线", false)
+        + `</div></div>`;
 
-      const chipTag = (item) =>
-        `<span class="dex-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
-      const jumpButton = (way) => {
-        if (!way) return "";
-        if (way.jump) {
-          const label = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
-          return `<button class="dex-jump" data-dex-jump data-region="${esc(way.jump.regionKey)}"`
-            + ` data-ch="${esc(way.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
-        }
-        if (way.jumpBlocked) {
-          return `<button class="dex-jump" disabled title="${esc(way.jumpBlocked)}">地图</button>`;
-        }
-        return "";
+      const formWays = (form) => (Array.isArray(form.paths) ? form.paths : [])
+        .map((path) =>
+          `<li class="dex-way" data-status="${esc(path.status)}">`
+          + `<span class="dex-way-path">${actionPathSteps(path.steps)}</span>`
+          + (path.alternative ? `<span class="dex-alternative">备选</span>` : "")
+          + `</li>`).join("");
+
+      const formChip = (form) => {
+        const infoOnly = form.collectible === false && form.candidate === false;
+        const label = form.label || `#${form.id}`;
+        return `<button class="dex-form-chip${infoOnly ? " dex-muted" : ""}" type="button"`
+          + ` data-dex-form="${esc(form.id)}" data-status="${esc(form.group || "unknown")}"`
+          + ` aria-expanded="false">`
+          + `<span class="dex-form-label">${esc(label)}</span>`
+          + `<span class="dex-form-status">${esc(actionLabelOf(form))}</span></button>`
+          + `<ul class="dex-form-ways" data-dex-form-ways="${esc(form.id)}" hidden>`
+          + (form.detail ? `<li class="dex-form-detail">${esc(form.detail)}</li>` : "")
+          + formWays(form)
+          + `</ul>`;
       };
-      const wayRow = (way) => {
-        const meta = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
-        return `<li class="dex-way" data-status="${esc(way.status)}">`
-          + `<div class="dex-way-head"><span class="dex-type">${esc(way.typeLabel)}</span>`
-          + `<b>${esc(way.place)}</b><span class="dex-way-status">${esc(way.statusLabel)}</span>`
-          + (way.alternative ? `<span class="dex-alternative">备选</span>` : "")
-          + `${jumpButton(way)}</div>`
-          + (meta ? `<div class="dex-meta">${esc(meta)}</div>` : "")
-          + `<div class="dex-chips">${(way.chips || []).map(chipTag).join("")}</div>`
-          + (way.detail ? `<div class="dex-detail">${esc(way.detail)}</div>` : "")
-          + `</li>`;
+
+      const formsBlock = (forms, isUnown) => {
+        if (!forms.length) return "";
+        if (isUnown) {
+          return `<div class="dex-letter-grid">`
+            + forms.map((form) => {
+              const label = form.label || "";
+              const letter = form.letter || String(label).split(" ").pop() || "";
+              return `<button class="dex-letter" type="button" data-dex-letter="${esc(form.id)}"`
+                + ` data-status="${esc(form.group || "unknown")}" aria-pressed="false"`
+                + ` aria-label="${esc(label)}" title="${esc(label)}">${esc(letter)}</button>`;
+            }).join("")
+            + `</div>`;
+        }
+        return `<div class="dex-forms">${forms.map(formChip).join("")}</div>`;
       };
-      const card = (entry) => {
-        const primary = entry.primary;
-        const pill = entry.status === "ready"
-          ? "现在能补"
-          : entry.status === "blocked"
-            ? "等条件"
-            : entry.unknownReason === "used" ? "机会已用" : "暂无来源";
-        const primaryHtml = primary
-          ? `<div class="dex-primary"><span class="dex-type">${esc(primary.typeLabel)}</span>`
-            + `<b>${esc(primary.place)}</b></div>`
-            + `<div class="dex-meta">${esc([primary.regionName, primary.chapterName].filter(Boolean).join(" · "))}</div>`
-            + `<div class="dex-chips">${(primary.chips || []).slice(0, 3).map(chipTag).join("")}</div>`
-          : `<div class="dex-primary dex-muted">本地资料暂无获取方式</div>`;
-        return `<div class="dex-card" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}"`
-          + ` data-unknown="${esc(entry.unknownReason || "")}" data-search="${esc(entry.search || "")}">`
+
+      const actionRow = (entry) => {
+        const action = entry.action || {};
+        const group = ACTION_GROUPS.includes(action.group) ? action.group : "unknown";
+        const paths = Array.isArray(action.paths) ? action.paths : [];
+        const forms = Array.isArray(action.forms) ? action.forms : [];
+        const key = entry.key || `${entry.kind === "family" ? "family" : "species"}:${entry.id}`;
+        const isUnown = forms.length > 0 && forms.every((form) =>
+          Number.isInteger(form.id) && form.id >= 20101 && form.id <= 20128);
+        const next = action.next || null;
+        const noNext = action.unknownReason === "legendary"
+          ? "传说/幻兽 · 本地资料未收录获取方式"
+          : "本地资料暂无获取方式";
+        const best = paths[0] || null;
+        const pathLine = best && Array.isArray(best.steps) && best.steps.length
+          ? `<div class="dex-path">${actionPathSteps(best.steps)}`
+            + (best.alternative ? `<span class="dex-alternative">备选</span>` : "")
+            + `</div>`
+          : "";
+        const ownedForms = forms.filter((form) => form.owned === true).length;
+        const badge = forms.length
+          ? `<span class="dex-family-badge">${isUnown ? "字母" : "形态"}`
+            + ` ${esc(ownedForms)}/${esc(isUnown ? 28 : forms.length)}</span>`
+          : "";
+
+        const ways = paths.map((path) => ({ path }));
+        for (const form of forms) {
+          if (Array.isArray(form.paths) && form.paths.length) {
+            for (const path of form.paths) ways.push({ path, prefix: form.label });
+          } else if (form.detail) {
+            ways.push({ prefix: form.label, detail: form.detail });
+          }
+        }
+        const showToggle = entry.kind === "family" || forms.length > 0 || paths.length > 1;
+        const toggle = showToggle
+          ? `<button class="dex-more" type="button" data-dex-toggle="${esc(key)}"`
+            + ` aria-expanded="false">全部来源 ▾</button>`
+            + `<ul class="dex-ways" data-dex-ways="${esc(key)}" hidden>`
+            + `${ways.map(actionWayItem).join("")}</ul>`
+          : "";
+
+        return `<div class="dex-action" data-dex-action="${esc(key)}"`
+          + ` data-status="${esc(group)}" data-search="${esc(entry.search || "")}">`
           + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}"`
           + ` loading="lazy" decoding="async">`
-          + `<div class="dex-card-main">`
-          + `<div class="dex-card-head"><span class="dex-no">#${esc(entry.number)}</span>`
-          + `<b class="dex-name">${esc(entry.name)}</b>`
-          + `<span class="dex-pill" data-status="${esc(entry.status)}">${esc(pill)}</span>`
-          + (primary && primary.alternative ? `<span class="dex-alternative">备选</span>` : "")
+          + `<div class="dex-action-main">`
+          + `<div class="dex-action-head"><span class="dex-no">#${esc(entry.number)}</span>`
+          + `<b class="dex-name">${esc(entry.name)}</b>${badge}`
+          + `<span class="dex-pill" data-status="${esc(group)}">${esc(actionLabelOf(action))}</span>`
           + `</div>`
-          + primaryHtml
-          + `</div>`
-          + jumpButton(primary)
-          + (entry.extra > 0
-            ? `<button class="dex-more" type="button" data-dex-toggle="${esc(entry.id)}" aria-expanded="false">`
-              + `全部 ${esc(entry.ways.length)} 处来源 ▾</button>`
-            : "")
-          + (entry.extra > 0
-            ? `<ul class="dex-ways" data-dex-ways="${esc(entry.id)}" hidden>`
-              + `${entry.ways.map(wayRow).join("")}</ul>`
-            : "")
-          + `</div>`;
+          + (next
+            ? `<div class="dex-next"><span class="dex-next-label">${esc(next.label || "")}</span>`
+              + `${dexJumpButton(next)}</div>`
+            : `<div class="dex-next dex-muted">${esc(noNext)}</div>`)
+          + pathLine
+          + formsBlock(forms, isUnown)
+          + toggle
+          + `</div></div>`;
       };
-      const group = (status, label, entries) => {
-        if (!entries.length) return "";
-        if (status !== "unknown") {
-          return `<section class="dex-group" data-dex-group="${status}">`
-            + `<h3 class="dex-group-title">${label} <span>${entries.length}</span></h3>`
-            + `${entries.map(card).join("")}</section>`;
-        }
-        const used = entries.filter((entry) => entry.unknownReason === "used");
-        const noSource = entries.filter((entry) => entry.unknownReason !== "used");
-        return `<section class="dex-group" data-dex-group="unknown">`
-          + `<h3 class="dex-group-title">${label} <span>${entries.length}</span></h3>`
-          + (used.length
-            ? `<div class="dex-subgroup" data-dex-subgroup="used">`
-              + `<h4 class="dex-subtitle">机会已用</h4>${used.map(card).join("")}</div>`
-            : "")
-          + (noSource.length
-            ? `<div class="dex-subgroup" data-dex-subgroup="no-source">`
-              + `<h4 class="dex-subtitle">资料未收录</h4>`
-              + `<p class="dex-note">本地资料未收录：活动、限时轮换或特殊形态请在游戏内确认。</p>`
-              + `${noSource.map(card).join("")}</div>`
-            : "")
-          + `</section>`;
-      };
+
+      const groups = ACTION_GROUPS.map((group) => {
+        const rows = entries.filter((entry) => {
+          const value = entry.action && ACTION_GROUPS.includes(entry.action.group)
+            ? entry.action.group
+            : "unknown";
+          return value === group;
+        });
+        if (!rows.length) return "";
+        return `<section class="dex-group" data-dex-group="${group}">`
+          + `<h3 class="dex-group-title">${ACTION_GROUP_TITLES[group]} <span>${rows.length}</span></h3>`
+          + `${rows.map(actionRow).join("")}</section>`;
+      }).join("");
+
+      return summary
+        + groups
+        + (entries.length ? "" : `<p class="dex-empty">没有需要收集的宝可梦</p>`)
+        + `<p class="dex-no-matches dex-empty" hidden>没有符合搜索的宝可梦</p>`;
+    }
+
+    function dexChecklist(model) {
+      if (!model) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
+      const count = (value) => (value == null ? 0 : value);
+      const routes = Array.isArray(model.routes) ? model.routes : [];
+      const modeTab = (key, label, pressed) =>
+        `<button class="dex-mode" type="button" data-dex-view="${key}"`
+        + ` aria-pressed="${pressed ? "true" : "false"}">${label}</button>`;
+      const summary = `<div class="dex-summary">`
+        + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
+        + `<span class="dex-progress-num"><b>${esc(count(model.registered))}</b>`
+        + ` / ${esc(count(model.total))}</span></div>`
+        + `<progress class="dex-progress" value="${esc(count(model.registered))}"`
+        + ` max="${esc(count(model.total))}"></progress>`
+        + `<div class="dex-now">${esc(model.now ? model.now.label : "")}</div>`
+        + (model.formProgress
+          ? `<div class="dex-form-progress">形态 ${esc(count(model.formProgress.owned))}`
+            + `/${esc(count(model.formProgress.total))}</div>`
+          : "")
+        + `<div class="dex-modes" role="group" aria-label="图鉴视图">`
+        + modeTab("action", "行动清单", false)
+        + modeTab("route", "按路线", true)
+        + `</div></div>`
+        + `<p class="dex-note">按路线只列直接来源</p>`;
 
       const routeRow = (row) =>
         `<li class="dex-route-row" data-status="${esc(row.status)}" data-search="${esc(row.search)}">`
@@ -344,7 +470,7 @@
         return `<section class="dex-route" data-dex-route="${esc(route.key)}">`
           + `<div class="dex-route-head"><b class="dex-route-title">${esc(title)}</b>`
           + `<span class="dex-route-count">缺 ${esc(route.count)} 只</span>`
-          + `${jumpButton(route)}</div>`
+          + `${dexJumpButton(route)}</div>`
           + route.places.map((place) =>
             `<div class="dex-route-place">`
             + `<h4 class="dex-route-place-title">${esc(place.place)}<span>${place.entries.length}</span></h4>`
@@ -353,29 +479,17 @@
           + `</section>`;
       };
 
-      const groups = { ready: [], blocked: [], unknown: [] };
-      for (const entry of model.entries || []) {
-        (groups[entry.status] || groups.unknown).push(entry);
-      }
-      const body = routeView
-        ? routes.map(routeSection).join("")
-        : group("ready", "现在能补", groups.ready)
-          + group("blocked", "等条件", groups.blocked)
-          + group("unknown", "暂无来源", groups.unknown);
-
+      const body = routes.map(routeSection).join("");
       const scope = model.global ? "全地图" : "这个地区";
-      const errorNote = model.missingError && body
-        ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>`
-        : "";
+      const errorNote = model.missingError && !body
+        ? `<p class="dex-note">来源数据读取失败，无法判断${scope}是否已经补齐。</p>`
+        : (model.missingError ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>` : "");
       const empty = body
         ? ""
         : model.missingError
-          ? `<p class="dex-note">来源数据读取失败，无法判断${scope}是否已经补齐。</p>`
-          : `<p class="dex-empty">${scope}的图鉴已经补齐了</p>`;
+          ? ""
+          : `<p class="dex-empty">没有可列出的路线</p>`;
       return summary
-        + (model.plannerAvailable === false
-          ? `<p class="dex-note">无法读取持有宝可梦，进化来源未计算</p>`
-          : "")
         + errorNote
         + body
         + empty
@@ -773,6 +887,7 @@
       tooltip,
       laidStrip,
       legend,
+      dexActions,
       dexChecklist,
       roamPanel,
       huntPanel,
