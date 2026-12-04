@@ -60,8 +60,9 @@ const baseAcquisition = { missing: () => [
 ] };
 
 const noRoam = { analyze: () => ({ rows: [] }), formatDuration: () => "12:00" };
-const make = ({ planner = basePlanner, acquisition = baseAcquisition, roam = noRoam } = {}) =>
-  create({ data, regions, planner, acquisition, roam });
+const make = ({ planner = basePlanner, acquisition = baseAcquisition, roam = noRoam,
+  paths = null, forms = null, quest = null } = {}) =>
+  create({ data, regions, planner, acquisition, roam, paths, forms, quest });
 const byId = (model, id) => model.entries.find((entry) => entry.id === id);
 
 test("build：进度、分组、首选与跳转", () => {
@@ -339,4 +340,61 @@ test("来源读取失败时标记 missingError，而不是假装地区已补齐"
   }).build(makeSave(), NOW, "kanto");
   assert.equal(model.missingError, true);
   assert.deepEqual(model.entries, []);
+});
+
+test("行动清单：entry.action 与 actionCounts", () => {
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [],
+      paths: id === 2 ? [{
+        steps: [{ kind: "evolve", status: "ready", label: "进化成妙蛙草", detail: "" }],
+        status: "ready", claim: null,
+      }] : [],
+      forms: [],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => prepared.paths.length
+      ? { status: "direct-ready", group: "direct", next: prepared.paths[0].steps[0], paths: prepared.paths, forms: [] }
+      : { status: "unknown", group: "unknown", next: null, paths: [], forms: [] },
+  };
+  const model = make({ paths: fakePaths }).build(makeSave(), NOW, "kanto");
+  const ivy = model.entries.find((entry) => entry.id === 2);
+  assert.equal(ivy.action.group, "direct");
+  assert.equal(ivy.key, "species:2");
+  assert.equal(ivy.kind, "species");
+  assert.ok(model.actionCounts.direct >= 1);
+  assert.equal(model.formProgress, null);
+});
+
+test("行动清单：已登记基础物种 + 缺失形态生成 family 条目", () => {
+  const formsFixture = {
+    families: new Map([[1, [{ id: 101, label: "妙蛙种子 · 形态" }]]]),
+    list: [{ id: 101, base: 1, collectible: true, candidate: false }],
+    owned: () => false,
+    familyOf: (base) => base === 1 ? [{ id: 101, label: "妙蛙种子 · 形态" }] : [],
+  };
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [], paths: [],
+      forms: id === 1 ? [{
+        id: 101, label: "妙蛙种子 · 形态", owned: false, status: "direct-ready",
+        group: "direct", next: { label: "去常青森林" }, paths: [],
+      }] : [],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => prepared.forms.length
+      ? { status: "direct-ready", group: "direct", next: prepared.forms[0].next, paths: [], forms: prepared.forms }
+      : { status: "unknown", group: "unknown", next: null, paths: [], forms: [] },
+  };
+  const model = make({ paths: fakePaths, forms: formsFixture })
+    .build(makeSave({ dex: { 1: true } }), NOW, "kanto");
+  const family = model.entries.find((entry) => entry.key === "family:1");
+  assert.ok(family);
+  assert.equal(family.kind, "family");
+  assert.equal(family.action.forms[0].id, 101);
+  assert.equal(family.action.paths.length, 0);
+  assert.equal(family.action.next.label, "去常青森林");
+  assert.equal(family.status, "ready");
+  assert.deepEqual(model.formProgress, { owned: 0, total: 1 });
+  assert.match(family.search, /妙蛙种子 · 形态/);
 });

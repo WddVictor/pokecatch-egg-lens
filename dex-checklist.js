@@ -9,8 +9,14 @@
   const ENTRY_STATUS_ORDER = { ready: 0, blocked: 1, unknown: 2 };
   const WAY_STATUS_RANK = { conditional: 0, blocked: 1, used: 2 };
   const PHASE_NAMES = { morning: "早晨", day: "白天", night: "夜晚" };
+  const GROUP_ORDER = { direct: 0, chain: 1, conditional: 2, blocked: 3, unknown: 4, used: 5 };
+  const ACTION_GROUPS = ["direct", "chain", "conditional", "blocked", "unknown", "used"];
+  const LEGACY_STATUS = {
+    direct: "ready", chain: "ready", conditional: "blocked",
+    blocked: "blocked", unknown: "unknown", used: "unknown",
+  };
 
-  function create({ data, regions, planner, acquisition, roam } = {}) {
+  function create({ data, regions, planner, acquisition, roam, paths, forms, quest } = {}) {
     const pokemon = (data && data.pokemon) || {};
     const regionRanges = regions || {};
     const story = (plannerModule && plannerModule.STORY) || {};
@@ -42,6 +48,75 @@
       } catch (error) {
         return false;
       }
+    }
+
+    function regionHasId(regionKey, id) {
+      const range = regionRanges[regionKey];
+      return Array.isArray(range) && id >= range[0] && id <= range[1];
+    }
+
+    // 与 acquisitionWay 相同的跳转规则，供 dex-paths 的步骤复用。
+    function jumpForSource(source, save) {
+      if (!source) return { jump: null, jumpBlocked: null };
+      const regionKey = source.regionKey;
+      const chapter = Number.isInteger(source.index) ? source.index : null;
+      if (!regionKey || chapter == null) return { jump: null, jumpBlocked: null };
+
+      const regionName = source.region || regionNameOf(regionKey);
+      const league = story[regionKey]?.league || null;
+      if (source.regionOpen === false) return { jump: null, jumpBlocked: `先解锁${regionName}` };
+      if (league && chapter >= league[0] && chapter <= league[1]) {
+        return { jump: null, jumpBlocked: "联盟章节不在地图列表" };
+      }
+      if (league && chapter > league[1] && !regionIsDone(save, regionKey)) {
+        return { jump: null, jumpBlocked: "通关联盟后地图显示" };
+      }
+      return { jump: { regionKey, chapter }, jumpBlocked: null };
+    }
+
+    // 任务卡片拍平成 artId → 条目；多形态卡用 entries，单卡用卡片本身。
+    function questMap(model) {
+      const map = new Map();
+      for (const card of (model && model.cards) || []) {
+        if (!card) continue;
+        const rows = Array.isArray(card.entries) && card.entries.length ? card.entries : [card];
+        for (const row of rows) {
+          if (row && Number.isInteger(row.artId)) map.set(row.artId, row);
+        }
+      }
+      return map;
+    }
+
+    // 家族入口取基础动作和形态动作里最好的一组：direct → chain → conditional → blocked → unknown → used。
+    function bestActionOf(action) {
+      if (!action) return null;
+      let best = action;
+      let bestOrder = GROUP_ORDER[action.group] ?? 9;
+      for (const form of action.forms || []) {
+        const order = GROUP_ORDER[form && form.group] ?? 9;
+        if (order < bestOrder) {
+          best = form;
+          bestOrder = order;
+        }
+      }
+      return best;
+    }
+
+    function legacyStatusOf(group) {
+      return LEGACY_STATUS[group] || "unknown";
+    }
+
+    function actionSearch(action) {
+      const parts = [];
+      for (const form of (action && action.forms) || []) {
+        if (form && form.label) parts.push(form.label);
+      }
+      if (action && action.next && action.next.place) parts.push(action.next.place);
+      return parts;
+    }
+
+    function appendActionSearch(search, action) {
+      return [search, ...actionSearch(action)].filter(Boolean).join(" ");
     }
 
     function countPokemonInRange([first, last]) {
@@ -262,6 +337,7 @@
       const regionOrder = new Map(Object.keys(regionRanges).map((key, index) => [key, index]));
       const groups = new Map();
       for (const entry of entries) {
+        if (!entry.ways) continue;
         for (const way of entry.ways) {
           if (!Number.isInteger(way.chapter) || way.status === "used") continue;
           const key = `${way.regionKey}:${way.chapter}`;
@@ -342,12 +418,36 @@
       return a.id - b.id;
     }
 
-    function build(save, now = Date.now(), regionKey) {
+    function build(save, now = Date.now(), regionKey, options = {}) {
       if (!save || !save.dex || typeof save.dex !== "object") return null;
       const global = regionKey === "all";
       const buildRegions = global
         ? Object.keys(regionRanges)
         : [resolveRegion(save, now, regionKey)];
+
+      const withActions = !!(paths
+        && typeof paths.prepare === "function"
+        && typeof paths.allocate === "function"
+        && typeof paths.finalize === "function");
+      const familyBases = forms && forms.families && typeof forms.families.keys === "function"
+        ? [...forms.families.keys()]
+        : [];
+      const withForms = withActions && !!forms
+        && typeof forms.familyOf === "function"
+        && typeof forms.owned === "function";
+
+      let questByForm = new Map();
+      if (withForms && quest && typeof quest.build === "function") {
+        try {
+          questByForm = questMap(quest.build(save, now, { weather: options.weather || null }));
+        } catch (error) {
+          questByForm = new Map();
+        }
+      }
+
+      const ownedIds = planner && typeof planner.ownedIds === "function"
+        ? planner.ownedIds(save)
+        : new Set();
 
       let roamRows = [];
       if (roam && typeof roam.analyze === "function") {
@@ -358,11 +458,13 @@
         }
       }
 
-      const entries = [];
       let total = 0;
       let missingError = false;
       let plannerAvailable = true;
+      const states = [];
+      const preparedAll = [];
 
+      // 第一遍：旧的 ways 与 dex-paths 的 prepare 一起收集，allocate 之后才能定稿。
       for (const region of buildRegions) {
         let plan = null;
         try {
@@ -388,22 +490,186 @@
         const readyTargets = new Set((plan?.ready || []).map((row) => row.targetId));
         const regionRoamRows = roamRows.filter((row) => row.region === region);
         const roamById = new Map(regionRoamRows.map((row) => [row.id, row]));
-        const ctx = { save, region, planRows, readyTargets, roamById };
-        for (const row of missing) entries.push(buildEntry(row, ctx));
+        const ctx = {
+          save,
+          now,
+          region,
+          planRows,
+          readyTargets,
+          ownedIds,
+          roamById,
+          weather: options.weather || null,
+          questByForm,
+          jumpFor: (source) => jumpForSource(source, save),
+        };
+
+        const rows = [];
+        const preparedById = new Map();
+        const missingIds = new Set();
+        for (const row of missing) {
+          missingIds.add(row.id);
+          rows.push({ id: row.id, entry: buildEntry(row, ctx) });
+          if (!withActions) continue;
+          let prepared = null;
+          try {
+            prepared = paths.prepare(row.id, ctx);
+          } catch (error) {
+            prepared = null;
+          }
+          if (prepared) {
+            preparedById.set(row.id, prepared);
+            preparedAll.push(prepared);
+          }
+        }
+        if (withForms) {
+          for (const baseId of familyBases) {
+            if (!Number.isInteger(baseId) || !regionHasId(region, baseId)) continue;
+            if (preparedById.has(baseId)) continue;
+            let prepared = null;
+            try {
+              prepared = paths.prepare(baseId, ctx);
+            } catch (error) {
+              prepared = null;
+            }
+            if (prepared) {
+              preparedById.set(baseId, prepared);
+              preparedAll.push(prepared);
+            }
+          }
+        }
+        states.push({ region, rows, preparedById, missingIds });
+      }
+
+      const blocked = withActions ? paths.allocate(preparedAll) : new Set();
+
+      const entries = [];
+      let actionCounts = null;
+      if (withActions) {
+        actionCounts = {};
+        for (const group of ACTION_GROUPS) actionCounts[group] = 0;
+      }
+      const countedForms = new Set();
+      const countGroup = (group) => {
+        if (!actionCounts) return;
+        actionCounts[GROUP_ORDER[group] == null ? "unknown" : group] += 1;
+      };
+      const countForm = (form) => {
+        if (form && Number.isInteger(form.id)) {
+          if (countedForms.has(form.id)) return;
+          countedForms.add(form.id);
+        }
+        countGroup(form && form.group);
+      };
+
+      // 第二遍：每个 prepared 只 finalize 一次，再写回条目与家族行。
+      for (const state of states) {
+        const finalized = new Map();
+        if (withActions) {
+          for (const [id, prepared] of state.preparedById) {
+            finalized.set(id, paths.finalize(prepared, blocked));
+          }
+        }
+
+        for (const { id, entry } of state.rows) {
+          entry.key = `species:${id}`;
+          entry.kind = "species";
+          entry.action = null;
+          entries.push(entry);
+          if (!withActions) continue;
+          const action = finalized.get(id) || null;
+          if (!action) continue;
+
+          countGroup(action.group);
+          const best = bestActionOf(action);
+          if (best && (action.forms || []).length > 0) {
+            action.status = best.status;
+            action.group = best.group;
+            action.next = best.next ?? null;
+            if (best.unknownReason) action.unknownReason = best.unknownReason;
+          }
+          entry.action = action;
+          entry.family = action.forms || [];
+          for (const form of action.forms || []) countForm(form);
+          entry.search = appendActionSearch(entry.search, action);
+        }
+
+        if (!withForms) continue;
+        for (const baseId of familyBases) {
+          if (!Number.isInteger(baseId) || !regionHasId(state.region, baseId)) continue;
+          const speciesEntry = state.missingIds.has(baseId);
+          const registered = !!(save.dex && save.dex[baseId]);
+          if (speciesEntry && !registered) continue;
+
+          const action = finalized.get(baseId);
+          if (!action || !(action.forms || []).length) continue;
+          const best = bestActionOf(action);
+          if (!best) continue;
+
+          const formAction = {
+            status: best.status,
+            group: best.group,
+            next: best.next ?? null,
+            paths: [],
+            forms: action.forms,
+          };
+          if (best.unknownReason) formAction.unknownReason = best.unknownReason;
+          if (!formAction.unknownReason && action.unknownReason) {
+            formAction.unknownReason = action.unknownReason;
+          }
+
+          const name = pokemon[baseId]?.name || `#${baseId}`;
+          const number = String(baseId).padStart(3, "0");
+          const entry = {
+            id: baseId,
+            kind: "family",
+            key: `family:${baseId}`,
+            name,
+            number,
+            status: legacyStatusOf(best.group),
+            usedOnly: best.group === "used",
+            unknownReason: best.group === "used" ? "used"
+              : best.group === "unknown" ? (formAction.unknownReason || "no-source") : null,
+            primary: null,
+            ways: [],
+            extra: 0,
+            action: formAction,
+            family: action.forms,
+            search: "",
+          };
+          entry.search = appendActionSearch([number, baseId, name].filter(Boolean).join(" "), formAction);
+          entries.push(entry);
+          for (const form of action.forms) countForm(form);
+        }
       }
 
       entries.sort(compareEntries);
       const counts = { ready: 0, blocked: 0, unknown: 0 };
       for (const entry of entries) counts[entry.status] += 1;
+      const speciesCount = states.reduce((sum, state) => sum + state.rows.length, 0);
+
+      let formProgress = null;
+      if (withForms && Array.isArray(forms.list) && typeof forms.owned === "function") {
+        let owned = 0;
+        let formTotal = 0;
+        for (const form of forms.list) {
+          if (!form || form.collectible !== true || !Number.isInteger(form.base)) continue;
+          if (!buildRegions.some((region) => regionHasId(region, form.base))) continue;
+          formTotal += 1;
+          if (forms.owned(form.id, save) === true) owned += 1;
+        }
+        formProgress = { owned, total: formTotal };
+      }
 
       return {
         global,
         regionKey: global ? "all" : buildRegions[0],
         regionName: global ? "全地图" : regionNameOf(buildRegions[0]),
         total,
-        registered: Math.max(0, total - entries.length),
-        missingCount: entries.length,
+        registered: Math.max(0, total - speciesCount),
+        missingCount: speciesCount,
         counts,
+        actionCounts,
+        formProgress,
         plannerAvailable,
         missingError,
         now: nowInfo(now),
