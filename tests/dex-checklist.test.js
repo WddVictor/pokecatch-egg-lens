@@ -438,6 +438,6 @@ test("行动清单：信息形态不计入统计，family-only 不取基础来�
   assert.equal(model.actionCounts.direct, 1);
   assert.equal(model.actionCounts.blocked, 1);
   assert.equal(model.actionCounts.conditional, 1);
-  // 分母只算 collectible 或 candidate 形态。
-  assert.deepEqual(model.formProgress, { owned: 0, total: 2 });
+  // 分母只算 collectible 形态；candidate 形态展示但不计入分母。
+  assert.deepEqual(model.formProgress, { owned: 0, total: 1 });
 });

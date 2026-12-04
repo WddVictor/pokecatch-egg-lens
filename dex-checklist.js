@@ -686,8 +686,8 @@
         let owned = 0;
         let formTotal = 0;
         for (const form of forms.list) {
-          if (!form || !Number.isInteger(form.base)) continue;
-          if (form.collectible !== true && form.candidate !== true) continue;
+          // 分母只算可收集形态；candidate（未知图腾字母、季形态）展示但不计入分母。
+          if (!form || form.collectible !== true || !Number.isInteger(form.base)) continue;
           if (!buildRegions.some((region) => regionHasId(region, form.base))) continue;
           formTotal += 1;
           if (forms.owned(form.id, save) === true) owned += 1;
