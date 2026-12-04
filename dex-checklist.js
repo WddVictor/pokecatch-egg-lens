@@ -465,6 +465,35 @@
           form.candidate = flags.candidate;
         }
       };
+      // 家族进度只算 countable 形态；存档不记录归属时计入 unknown，不假装未收集。
+      const familyProgressOf = (baseId, save) => {
+        if (!withForms || !Number.isInteger(baseId)) return null;
+        let familyForms = [];
+        try {
+          familyForms = forms.familyOf(baseId) || [];
+        } catch (error) {
+          familyForms = [];
+        }
+        if (!familyForms.length && Array.isArray(forms.list)) {
+          familyForms = forms.list.filter((form) => form && form.base === baseId);
+        }
+        let owned = 0;
+        let total = 0;
+        let unknown = 0;
+        for (const form of familyForms) {
+          if (!form || !Number.isInteger(form.id) || !isCountableForm(form)) continue;
+          total += 1;
+          let ownership = false;
+          try {
+            ownership = forms.owned(form.id, save);
+          } catch (error) {
+            ownership = "unknown";
+          }
+          if (ownership === true) owned += 1;
+          else if (ownership === "unknown") unknown += 1;
+        }
+        return { owned, total, unknown };
+      };
 
       let questByForm = new Map();
       if (withForms && quest && typeof quest.build === "function") {
@@ -623,6 +652,9 @@
           }
           entry.action = action;
           entry.family = action.forms || [];
+          entry.familyProgress = (action.forms || []).length
+            ? familyProgressOf(id, save)
+            : null;
           for (const form of action.forms || []) countForm(form);
           entry.search = appendActionSearch(entry.search, action);
         }
@@ -668,6 +700,7 @@
             extra: 0,
             action: formAction,
             family: action.forms,
+            familyProgress: familyProgressOf(baseId, save),
             search: "",
           };
           entry.search = appendActionSearch([number, baseId, name].filter(Boolean).join(" "), formAction);

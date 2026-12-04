@@ -79,6 +79,7 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
       search: "003 3 妙蛙花 1号道路",
     }, {
       key: "family:479", kind: "family", id: 479, number: "479", name: "洛托姆",
+      familyProgress: { owned: 3, total: 5, unknown: 0 },
       action: {
         status: "conditional", group: "conditional",
         next: { label: "227号道路 等晴天", place: "227号道路" },
@@ -90,6 +91,7 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
   assert.match(html, /data-dex-filter="chain"/);
   assert.match(html, /data-dex-filter="all"[^>]*>全部 16/);
   assert.match(html, /形态 1\/5/);
+  assert.match(html, /形态 3\/5/);
   assert.match(html, /data-dex-group="chain"/);
   assert.match(html, /data-dex-action="species:3"/);
   assert.match(html, /class="dex-next"/);
@@ -106,13 +108,23 @@ test("dexActions：未知图腾字母格转义并标状态", () => {
     actionCounts: {}, now: { label: "" },
     entries: [{
       key: "family:201", kind: "family", id: 201, number: "201", name: "未知图腾",
+      familyProgress: { owned: 0, total: 28, unknown: 28 },
       action: { status: "unknown", group: "unknown", next: null, paths: [],
-        forms: [{ id: 20101, label: "未知图腾 A", status: "unknown", group: "unknown" }] },
+        forms: [
+          { id: 20101, label: "未知图腾 A", owned: "unknown", status: "unknown", group: "unknown" },
+          { id: 20102, label: "未知图腾 <B>", owned: "unknown", status: "unknown", group: "unknown" },
+        ] },
       search: "201 未知图腾 A",
     }],
   });
   assert.match(html, /data-dex-letter="20101"/);
   assert.match(html, /未知图腾 A/);
+  assert.match(html, /字母 \?\/28/);
+  assert.match(html, /class="dex-letter dex-muted"[^>]*data-dex-letter="20101"[^>]*>\?<\/button>/);
+  assert.match(html, /data-status="unknown"/);
+  assert.match(html, /title="存档未记录该字母"/);
+  assert.match(html, /未知图腾 &lt;B&gt;/);
+  assert.doesNotMatch(html, /未知图腾 <B>/);
 });
 
 test("dexActions：无下一步说明与形态详情", () => {

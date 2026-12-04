@@ -441,3 +441,45 @@ test("行动清单：信息形态不计入统计，family-only 不取基础来�
   // 分母只算 collectible 形态；candidate 形态展示但不计入分母。
   assert.deepEqual(model.formProgress, { owned: 0, total: 1 });
 });
+
+test("行动清单：家族形态进度按可收集与归属统计", () => {
+  const familyForms = [
+    { id: 101, label: "信息形态" },
+    { id: 102, label: "形态二" },
+    { id: 103, label: "形态三" },
+    { id: 104, label: "形态四" },
+    { id: 105, label: "形态五" },
+    { id: 106, label: "形态六" },
+  ];
+  const formsFixture = {
+    families: new Map([[1, familyForms]]),
+    list: familyForms.map((form, index) => ({
+      ...form,
+      base: 1,
+      collectible: index > 0,
+      candidate: false,
+    })),
+    owned: (id) => [102, 103, 104].includes(id) ? true : false,
+    familyOf: (base) => base === 1 ? familyForms : [],
+  };
+  const fakePaths = {
+    prepare: (id) => ({
+      id, directSources: [], claims: [], paths: [],
+      forms: id === 1 ? [
+        { id: 101, label: "信息形态", owned: false, status: "unknown", group: "unknown", next: null, paths: [] },
+        { id: 105, label: "形态五", owned: false, status: "unknown", group: "unknown", next: null, paths: [] },
+        { id: 106, label: "形态六", owned: false, status: "unknown", group: "unknown", next: null, paths: [] },
+      ] : [],
+    }),
+    allocate: () => new Set(),
+    finalize: (prepared) => prepared.forms.length
+      ? { status: "unknown", group: "unknown", next: null, paths: [], forms: prepared.forms }
+      : { status: "unknown", group: "unknown", next: null, paths: [], forms: [] },
+  };
+  const model = make({ paths: fakePaths, forms: formsFixture })
+    .build(makeSave({ dex: { 1: true } }), NOW, "kanto");
+  const family = model.entries.find((entry) => entry.key === "family:1");
+  assert.ok(family);
+  // 信息形态不计入分母；已拥有的 102/103/104 计入分子。
+  assert.deepEqual(family.familyProgress, { owned: 3, total: 5, unknown: 0 });
+});

@@ -237,7 +237,7 @@
       direct: "现在就能拿",
       chain: "先抓再进化",
       conditional: "等条件",
-      blocked: "等前置",
+      blocked: "等条件",
       unknown: "未收录",
       used: "机会已用",
     };
@@ -309,7 +309,7 @@
         + filterChip("direct", "现在就能拿", actionCounts.direct, false)
         + filterChip("chain", "先抓再进化", actionCounts.chain, false)
         + filterChip("conditional", "等条件", actionCounts.conditional, false)
-        + filterChip("blocked", "等前置", actionCounts.blocked, false)
+        + filterChip("blocked", "等条件", actionCounts.blocked, false)
         + filterChip("unknown", "未收录", actionCounts.unknown, false)
         + filterChip("used", "机会已用", actionCounts.used, false)
         + `</div>`
@@ -346,9 +346,13 @@
             + forms.map((form) => {
               const label = form.label || "";
               const letter = form.letter || String(label).split(" ").pop() || "";
-              return `<button class="dex-letter" type="button" data-dex-letter="${esc(form.id)}"`
+              const unknown = form.owned === "unknown";
+              return `<button class="dex-letter${unknown ? " dex-muted" : ""}" type="button"`
+                + ` data-dex-letter="${esc(form.id)}"`
                 + ` data-status="${esc(form.group || "unknown")}" aria-pressed="false"`
-                + ` aria-label="${esc(label)}" title="${esc(label)}">${esc(letter)}</button>`;
+                + ` aria-label="${esc(label)}"`
+                + ` title="${unknown ? "存档未记录该字母" : esc(label)}">`
+                + `${esc(unknown ? "?" : letter)}</button>`;
             }).join("")
             + `</div>`;
         }
@@ -373,10 +377,11 @@
             + (best.alternative ? `<span class="dex-alternative">备选</span>` : "")
             + `</div>`
           : "";
-        const ownedForms = forms.filter((form) => form.owned === true).length;
-        const badge = forms.length
+        const progress = entry.familyProgress || null;
+        const badge = forms.length && progress && progress.total > 0
           ? `<span class="dex-family-badge">${isUnown ? "字母" : "形态"}`
-            + ` ${esc(ownedForms)}/${esc(isUnown ? 28 : forms.length)}</span>`
+            + ` ${esc(progress.unknown > 0 ? "?" : progress.owned)}`
+            + `/${esc(isUnown ? 28 : progress.total)}</span>`
           : "";
 
         const ways = paths.map((path) => ({ path }));
