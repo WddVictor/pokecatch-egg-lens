@@ -49,3 +49,40 @@ test("拥有基础形态且等级不足：下一步是进化，状态 blocked", 
   assert.equal(action.status, "blocked");
   assert.match(action.next.label, /练到 Lv\.16/);
 });
+
+const timeData = {
+  pokemon: { 133: { name: "伊布" }, 196: { name: "太阳伊布" } },
+  evolutions: { 133: [{ to: 196, item: "soothe-bell" }] },
+};
+const timePaths = create({
+  data: timeData,
+  acquisition: {
+    sourcesFor: (id) => id === 133 ? [{
+      kind: "wild", type: "野外捕捉", status: "ready", place: "1号道路",
+      region: "关都", regionKey: "kanto", chapter: "灰色徽章", index: 0,
+      chips: [], detail: "", regionOpen: true, resource: null,
+    }] : [],
+  },
+  regions, wildData: { timeEvolutions: { 196: "day" } }, forms: null, noEgg: [], lays: {},
+});
+
+test("时间进化：未拥有前形态时，未来步骤标出白天", () => {
+  const action = timePaths.finalize(timePaths.prepare(196, ctx()));
+  const step = action.paths[0].steps[1];
+  assert.match(step.label, /白天/);
+  assert.ok(step.chips.some((chip) => chip.label === "白天"));
+});
+
+test("时间进化：只有时段阻挡时，下一步写等白天而不是已满足的道具", () => {
+  const prepared = timePaths.prepare(196, ctx({
+    ownedIds: new Set([133]),
+    planRows: new Map([[196, {
+      targetId: 196, source: 0, detail: "需要白天",
+      chips: [{ kind: "phase", label: "需要白天", state: "waiting" }],
+    }]]),
+  }));
+  const action = timePaths.finalize(prepared);
+  assert.match(action.next.label, /白天/);
+  assert.doesNotMatch(action.next.label, /安抚之铃/);
+  assert.equal(action.next.detail, "需要白天");
+});

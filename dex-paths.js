@@ -32,6 +32,7 @@
   function create({ data, acquisition, quest, forms, wildData, noEgg, lays, regions } = {}) {
     const pokemon = (data && data.pokemon) || {};
     const evolutions = (data && data.evolutions) || {};
+    const timeEvolutions = (wildData && wildData.timeEvolutions) || {};
     const nameOf = (id) => pokemon[id]?.name || `#${id}`;
 
     // 反向进化表：目标 → 前形态。仓库数据里每个目标只有一个前形态。
@@ -163,10 +164,39 @@
       return parts.length ? parts.join(" · ") : "进化";
     }
 
+    // 时间进化：目标编号 → 白天/夜晚。没有规划行时也要把时段写进路径。
+    function timeEvolutionOf(target) {
+      const phase = timeEvolutions[String(target)];
+      if (phase !== "day" && phase !== "night") return null;
+      return { phase, label: phase === "day" ? "白天" : "夜晚" };
+    }
+
+    function currentPhase(ctx) {
+      const now = ctx.now == null ? Date.now() : ctx.now;
+      const hour = new Date(now).getHours();
+      return hour >= 20 || hour < 8 ? "night" : "day";
+    }
+
+    function blockersLabel(chips) {
+      return chips.map((chip) => {
+        const text = String(chip.label || "");
+        if (chip.kind === "phase") {
+          const name = text.replace(/^需要/, "").replace(/限定$/, "") || "条件";
+          return `等${name}`;
+        }
+        return text;
+      }).filter(Boolean).join(" · ");
+    }
+
     function evolveStep(edge, target, ctx) {
       const row = ctx.planRows && typeof ctx.planRows.get === "function" ? ctx.planRows.get(target) : null;
       const ready = !!(ctx.readyTargets && typeof ctx.readyTargets.has === "function" && ctx.readyTargets.has(target));
-      const chips = row?.chips || [];
+      const time = row ? null : timeEvolutionOf(target);
+      const chips = row?.chips
+        ? [...row.chips]
+        : time
+          ? [{ kind: "phase", label: time.label, state: currentPhase(ctx) === time.phase ? "met" : "waiting" }]
+          : [];
       const base = {
         kind: "evolve",
         place: "",
@@ -189,20 +219,23 @@
         };
       }
       if (row) {
+        const waiting = chips.filter((chip) => chip.state === "waiting" || chip.state === "unknown");
         const condition = evolutionCondition(edge);
         return {
           ...base,
           status: "blocked",
-          // 下一步是可执行的动作；「还差 N 级」等完整原因保留在 detail 里。
-          label: condition !== "进化" ? condition : (row.detail || "进化"),
+          // 下一步必须指向真正的阻挡条件；完整的「还差 N 级」等保留在 detail 里。
+          label: waiting.length ? blockersLabel(waiting)
+            : condition !== "进化" ? condition : (row.detail || "进化"),
           detail: row.detail || "",
         };
       }
+      const condition = evolutionCondition(edge);
       return {
         ...base,
         status: "blocked",
-        label: `先获得${nameOf(edge.from)} → ${evolutionCondition(edge)}`,
-        detail: "",
+        label: `先获得${nameOf(edge.from)} → ${time ? `${condition} · ${time.label}` : condition}`,
+        detail: time ? `${time.label}限定` : "",
       };
     }
 
