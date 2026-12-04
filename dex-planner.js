@@ -41,6 +41,22 @@
     });
   }
 
+  // 已拥有的物种：PC、培育屋和地下洞窟都算，蛋与空位忽略。
+  function ownedIds(save) {
+    const ids = new Set();
+    if (!save) return ids;
+    const add = (mon) => {
+      const id = Number(mon?.id);
+      if (Number.isInteger(id)) ids.add(id);
+    };
+    for (const mon of pcMons(save) || []) add(mon);
+    for (const entry of save.pension?.mons || []) add(entry?.mon);
+    for (const slot of save.under?.slots || []) {
+      for (const mon of slot?.mons || []) add(mon);
+    }
+    return ids;
+  }
+
   function storyState(save, now) {
     const chapter = save.adv?.chapter ?? STORY[save.link?.[save.link?.side]]?.start ?? 0;
     const unlocked = save.adv?.unlocked ?? chapter;
@@ -242,7 +258,7 @@
       };
     }
 
-    return { analyze };
+    return { analyze, ownedIds };
   }
 
   function currentRegion(save, now = Date.now()) {

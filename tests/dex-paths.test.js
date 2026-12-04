@@ -87,6 +87,47 @@ test("时间进化：只有时段阻挡时，下一步写等白天而不是已�
   assert.equal(action.next.detail, "需要白天");
 });
 
+test("孵蛋：拥有进化形时宝宝可孵，否则先获得父母", () => {
+  const babyData = {
+    pokemon: { 25: { name: "皮卡丘" }, 172: { name: "皮丘" } },
+    evolutions: { 172: [{ to: 25 }] },
+  };
+  const babyPaths = create({ data: babyData, acquisition: { sourcesFor: () => [] }, regions, wildData: {}, noEgg: [], lays: {} });
+
+  const ready = babyPaths.finalize(babyPaths.prepare(172, ctx({ ownedIds: new Set([25]) })));
+  assert.equal(ready.status, "direct-ready");
+  assert.match(ready.next.label, /孵蛋.*皮卡丘/);
+
+  const blocked = babyPaths.finalize(babyPaths.prepare(172, ctx()));
+  assert.equal(blocked.status, "blocked");
+  assert.match(blocked.next.label, /先获得皮卡丘/);
+});
+
+test("孵蛋：LAYS 放行幻兽，noEgg 与传说不生成路径", () => {
+  const data = {
+    pokemon: {
+      137: { name: "多边兽" },
+      233: { name: "多边兽２型" },
+      489: { name: "霏欧纳", mythical: true },
+      490: { name: "玛纳霏", mythical: true },
+    },
+    evolutions: { 137: [{ to: 233 }], 489: [{ to: 490 }] },
+  };
+  const lays = { 490: 489, 489: 489 };
+  const made = create({ data, acquisition: { sourcesFor: () => [] }, regions, wildData: {}, noEgg: [137], lays });
+
+  const laid = made.finalize(made.prepare(489, ctx({ ownedIds: new Set([490]) })));
+  assert.equal(laid.status, "direct-ready");
+  assert.match(laid.next.label, /孵蛋.*玛纳霏/);
+
+  // 没有 LAYS 放行时，幻兽不生成孵蛋路径。
+  const strict = create({ data, acquisition: { sourcesFor: () => [] }, regions, wildData: {}, noEgg: [137], lays: {} });
+  assert.equal(strict.finalize(strict.prepare(489, ctx())).status, "unknown");
+
+  // noEgg 里的宝宝不生成孵蛋路径。
+  assert.equal(made.finalize(made.prepare(137, ctx({ ownedIds: new Set([233]) }))).status, "unknown");
+});
+
 test("资源分配：同一只个体只能服务一个 ready 目标", () => {
   const prepared = [
     { id: 2, claims: [{ token: "2:0", resources: ["mon:kanto:0"], priority: 1 }] },

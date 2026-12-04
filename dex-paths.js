@@ -43,6 +43,47 @@
       }
     }
 
+    function baseEvolution(id) {
+      const seen = new Set();
+      let current = id;
+      while (prevo.has(current) && !seen.has(current)) {
+        seen.add(current);
+        current = prevo.get(current).from;
+      }
+      return current;
+    }
+
+    // 蛋的物种 → 能产下它的进化形态；LAYS 放行的幻兽（玛纳霏 → 霏欧纳）按父母种处理。
+    const breedParents = new Map();
+    const noEggList = Array.isArray(noEgg) ? noEgg : [];
+    const laysMap = lays && typeof lays === "object" ? lays : {};
+    const addBreedParent = (baby, parent) => {
+      // 自己不能作为自己的孵蛋父母，LAYS 里的 489 → 489 只是游戏规则写法的冗余。
+      if (!Number.isInteger(baby) || !Number.isInteger(parent) || baby === parent) return;
+      if (!breedParents.has(baby)) breedParents.set(baby, new Set());
+      breedParents.get(baby).add(parent);
+    };
+    for (const key of Object.keys(pokemon)) {
+      const species = Number(key);
+      if (!Number.isInteger(species)) continue;
+      const base = baseEvolution(species);
+      if (base !== species) addBreedParent(base, species);
+    }
+    for (const [parent, baby] of Object.entries(laysMap)) {
+      addBreedParent(Number(baby), Number(parent));
+    }
+
+    function canHatchEgg(id) {
+      if (!breedParents.has(id)) return false;
+      if (noEggList.includes(id)) return false;
+      const entry = pokemon[id];
+      if (entry?.noEgg) return false;
+      if (!entry?.legendary && !entry?.mythical) return true;
+      // LAYS 放行的幻兽仍能产蛋（霏欧纳）。
+      return Object.hasOwn(laysMap, id)
+        || Object.values(laysMap).some((baby) => Number(baby) === id);
+    }
+
     function ancestorsOf(id) {
       const ancestors = [];
       const seen = new Set([id]);
@@ -239,6 +280,28 @@
       };
     }
 
+    function breedStep(id, ctx) {
+      const parents = [...breedParents.get(id)];
+      const owned = (parent) => !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(parent));
+      const parent = parents.find(owned);
+      const ready = parent != null;
+      return {
+        kind: "breed",
+        status: ready ? "ready" : "blocked",
+        label: ready ? `培育屋孵蛋（拥有${nameOf(parent)}）` : `先获得${parents.map(nameOf).join("或")}`,
+        detail: "",
+        place: "",
+        regionKey: ctx.region || null,
+        regionName: "",
+        chapter: null,
+        chapterName: "",
+        chips: [],
+        jump: null,
+        jumpBlocked: null,
+        sourceKind: "breed",
+      };
+    }
+
     function unmetOf(step) {
       return (step.chips || []).filter((chip) => chip.state === "waiting" || chip.state === "unknown").length;
     }
@@ -311,6 +374,12 @@
         for (const edge of chain) steps.push(evolveStep(edge, edge.to, ctx));
         const path = makePath(steps);
         resourcesByPath.set(path, resources);
+        paths.push(path);
+      }
+
+      if (canHatchEgg(id)) {
+        const path = makePath([breedStep(id, ctx)]);
+        resourcesByPath.set(path, [`breed:${id}`]);
         paths.push(path);
       }
 

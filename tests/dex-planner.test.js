@@ -111,6 +111,15 @@ test("currentRegion 与 regionDone", () => {
   assert.equal(regionDone({ adv: { unlocked: 14 } }, "kanto"), true);
 });
 
+test("ownedIds：汇总 PC、培育屋与地下洞窟的物种", () => {
+  const save = localSave({
+    mons: [{ uid: "mouse", id: 25, level: 10 }],
+    pension: { mons: [{ mon: { id: 133 } }] },
+    under: { slots: [{ mons: [{ id: 132 }] }] },
+  });
+  assert.deepEqual([...planner.ownedIds(save)].sort((a, b) => a - b), [25, 132, 133]);
+});
+
 test("从压缩存档读取持有个体并按登记过的图鉴去重", () => {
   const save = {
     fmt: 2,
