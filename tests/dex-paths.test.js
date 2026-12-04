@@ -92,15 +92,22 @@ test("孵蛋：拥有进化形时宝宝可孵，否则先获得父母", () => {
     pokemon: { 25: { name: "皮卡丘" }, 172: { name: "皮丘" } },
     evolutions: { 172: [{ to: 25 }] },
   };
-  const babyPaths = create({ data: babyData, acquisition: { sourcesFor: () => [] }, regions, wildData: {}, noEgg: [], lays: {} });
+  const allRegions = { kanto: [1, 151], johto: [152, 251] };
+  const babyPaths = create({ data: babyData, acquisition: { sourcesFor: () => [] }, regions: allRegions, wildData: {}, noEgg: [], lays: {} });
+  const johto = ctx({ save: { dex: {}, adv: { chapter: 0, unlocked: 0 }, travel: { to: ["johto"] } } });
 
-  const ready = babyPaths.finalize(babyPaths.prepare(172, ctx({ ownedIds: new Set([25]) })));
+  const ready = babyPaths.finalize(babyPaths.prepare(172, { ...johto, ownedIds: new Set([25]) }));
   assert.equal(ready.status, "direct-ready");
   assert.match(ready.next.label, /孵蛋.*皮卡丘/);
 
-  const blocked = babyPaths.finalize(babyPaths.prepare(172, ctx()));
+  const blocked = babyPaths.finalize(babyPaths.prepare(172, johto));
   assert.equal(blocked.status, "blocked");
   assert.match(blocked.next.label, /先获得皮卡丘/);
+
+  // 城都未解锁时，即使拥有皮卡丘也不能显示 ready。
+  const locked = babyPaths.finalize(babyPaths.prepare(172, ctx({ ownedIds: new Set([25]) })));
+  assert.equal(locked.status, "blocked");
+  assert.match(locked.next.label, /先解锁城都/);
 });
 
 test("孵蛋：LAYS 放行幻兽，noEgg 与传说不生成路径", () => {

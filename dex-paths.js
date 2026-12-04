@@ -29,6 +29,8 @@
     "thunder-stone": "雷之石", "up-grade": "升级数据", "water-stone": "水之石",
   };
 
+  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+
   function create({ data, acquisition, quest, forms, wildData, noEgg, lays, regions } = {}) {
     const pokemon = (data && data.pokemon) || {};
     const evolutions = (data && data.evolutions) || {};
@@ -280,18 +282,36 @@
       };
     }
 
+    // 蛋种所属地区：与 engine.eggSpecies 一致，只有开图地区才能爬进化链得到该蛋。
+    function eggRegionOf(id) {
+      for (const [key, range] of Object.entries(regions || {})) {
+        if (Array.isArray(range) && id >= range[0] && id <= range[1]) return key;
+      }
+      return null;
+    }
+
+    function openRegionsOf(save) {
+      return new Set(["kanto", ...((save && save.travel && save.travel.to) || [])]);
+    }
+
     function breedStep(id, ctx) {
       const parents = [...breedParents.get(id)];
       const owned = (parent) => !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(parent));
       const parent = parents.find(owned);
-      const ready = parent != null;
+      const regionKey = eggRegionOf(id);
+      const lockedRegion = regionKey && !openRegionsOf(ctx.save).has(regionKey) ? regionKey : null;
+      const ready = parent != null && !lockedRegion;
+      let label;
+      if (lockedRegion) label = `先解锁${REGION_NAMES[lockedRegion] || lockedRegion}`;
+      else if (ready) label = `培育屋孵蛋（拥有${nameOf(parent)}）`;
+      else label = `先获得${parents.map(nameOf).join("或")}`;
       return {
         kind: "breed",
         status: ready ? "ready" : "blocked",
-        label: ready ? `培育屋孵蛋（拥有${nameOf(parent)}）` : `先获得${parents.map(nameOf).join("或")}`,
+        label,
         detail: "",
         place: "",
-        regionKey: ctx.region || null,
+        regionKey: regionKey || ctx.region || null,
         regionName: "",
         chapter: null,
         chapterName: "",
