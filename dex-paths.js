@@ -1,0 +1,324 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.PokecatchDexPaths = factory();
+  }
+})(typeof self !== "undefined" ? self : this, function () {
+  const STATUS_ORDER = { ready: 0, conditional: 1, blocked: 2, used: 3 };
+  const SOURCE_ORDER = { gift: 0, egg: 1, fossil: 2, evolution: 3, roamer: 4, wild: 5, static: 6, special: 7 };
+  const ACQUISITION_ORDER = { gift: 0, egg: 1, fossil: 2, wild: 3, static: 4 };
+  const VERBS = { wild: "抓", static: "遇见", gift: "领取", egg: "领取", fossil: "复活", roamer: "遇", special: "遇" };
+  const GROUPS = {
+    "direct-ready": "direct",
+    "chain-ready": "chain",
+    conditional: "conditional",
+    blocked: "blocked",
+    used: "used",
+    unknown: "unknown",
+  };
+  const ITEM_NAMES = {
+    "dawn-stone": "觉醒之石", "deep-sea-scale": "深海鳞片", "deep-sea-tooth": "深海之牙",
+    "dragon-scale": "龙之鳞片", "dusk-stone": "暗之石", electirizer: "电力增幅器",
+    "fire-stone": "火之石", "ice-stone": "冰之石", "kings-rock": "王者之证",
+    "leaf-stone": "叶之石", "link-cable": "连接线", magmarizer: "熔岩增幅器",
+    "metal-coat": "金属膜", "moon-stone": "月之石", "oval-stone": "浑圆之石",
+    "prism-scale": "美丽鳞片", protector: "护具", "razor-claw": "锐利之爪",
+    "razor-fang": "锐利之牙", "reaper-cloth": "灵界之布", "shed-shell": "美丽空壳",
+    "shiny-stone": "光之石", "soothe-bell": "安抚之铃", "sun-stone": "日之石",
+    "thunder-stone": "雷之石", "up-grade": "升级数据", "water-stone": "水之石",
+  };
+
+  function create({ data, acquisition, quest, forms, wildData, noEgg, lays, regions } = {}) {
+    const pokemon = (data && data.pokemon) || {};
+    const evolutions = (data && data.evolutions) || {};
+    const nameOf = (id) => pokemon[id]?.name || `#${id}`;
+
+    // 反向进化表：目标 → 前形态。仓库数据里每个目标只有一个前形态。
+    const prevo = new Map();
+    for (const [from, list] of Object.entries(evolutions)) {
+      for (const edge of list || []) {
+        if (edge && !prevo.has(edge.to)) prevo.set(edge.to, { from: Number(from), ...edge });
+      }
+    }
+
+    function ancestorsOf(id) {
+      const ancestors = [];
+      const seen = new Set([id]);
+      let current = id;
+      while (prevo.has(current)) {
+        const parent = prevo.get(current).from;
+        if (seen.has(parent)) break;
+        ancestors.push(parent);
+        seen.add(parent);
+        current = parent;
+      }
+      return ancestors;
+    }
+
+    // 从 root 到 id 的进化边；没有完整链路时返回 null。
+    function chainFrom(root, id) {
+      const edges = [];
+      let current = id;
+      while (current !== root) {
+        const edge = prevo.get(current);
+        if (!edge) return null;
+        edges.push({ from: edge.from, to: current, level: edge.level, item: edge.item });
+        current = edge.from;
+      }
+      return edges.reverse();
+    }
+
+    function dedupeSources(sources) {
+      const unique = new Map();
+      for (const source of sources || []) {
+        if (!source) continue;
+        const key = `${source.kind}:${source.region}:${source.place}:${source.status}:${source.detail}`;
+        if (!unique.has(key)) unique.set(key, source);
+      }
+      return [...unique.values()];
+    }
+
+    function sortSources(sources) {
+      return sources.slice().sort((a, b) => {
+        const status = (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9);
+        if (status) return status;
+        const kind = (ACQUISITION_ORDER[a.kind] ?? 9) - (ACQUISITION_ORDER[b.kind] ?? 9);
+        if (kind) return kind;
+        return (Number.isInteger(a.index) ? a.index : 9999) - (Number.isInteger(b.index) ? b.index : 9999);
+      });
+    }
+
+    function jumpOf(source, ctx) {
+      if (typeof ctx.jumpFor !== "function") return { jump: null, jumpBlocked: null };
+      const value = ctx.jumpFor(source) || {};
+      return { jump: value.jump || null, jumpBlocked: value.jumpBlocked || null };
+    }
+
+    function sourceStep(source, name, ctx) {
+      const kind = source.kind || "wild";
+      const { jump, jumpBlocked } = jumpOf(source, ctx);
+      return {
+        kind: "source",
+        status: source.status,
+        label: `${source.place || ""} ${VERBS[kind] || "抓"}${name}`,
+        detail: source.detail || "",
+        place: source.place || "",
+        regionKey: source.regionKey || ctx.region || null,
+        regionName: source.region || "",
+        chapter: Number.isInteger(source.index) ? source.index : null,
+        chapterName: source.chapter || "",
+        chips: source.chips || [],
+        jump,
+        jumpBlocked,
+        sourceKind: kind,
+      };
+    }
+
+    function roamerStep(row, ctx) {
+      const regionKey = row.region || ctx.region || null;
+      const chapter = Number.isInteger(row.at?.ch) ? row.at.ch : null;
+      const unlocked = row.unlocked !== false;
+      const ready = unlocked && (row.status === "here" || row.status === "away");
+      let status = "conditional";
+      if (row.status === "caught") status = "used";
+      else if (ready) status = "ready";
+      else if (!unlocked) status = "blocked";
+
+      const chips = [];
+      if (row.chapterLabel) {
+        chips.push({ kind: "roam", label: row.chapterLabel, state: ready ? "active" : "met" });
+      }
+      if (!unlocked) {
+        chips.push({ kind: "badge", label: `需要${row.unlock || "解锁"}`, state: "waiting" });
+      } else if (!ready && status !== "used") {
+        chips.push({ kind: "roam", label: "位置待刷新", state: "waiting" });
+      }
+
+      return {
+        kind: "source",
+        status,
+        label: `游走神兽 · ${row.chapterLabel || ""}`,
+        detail: [row.chapterLabel, row.weatherName].filter(Boolean).join(" · "),
+        place: row.chapterName || row.chapterLabel || "",
+        regionKey,
+        regionName: row.regionName || "",
+        chapter,
+        chapterName: row.chapterName || "",
+        chips,
+        jump: ready && chapter != null ? { regionKey, chapter } : null,
+        jumpBlocked: !unlocked ? `先解锁${row.regionName || ""}` : null,
+        sourceKind: "roamer",
+      };
+    }
+
+    function itemName(item) {
+      return ITEM_NAMES[item] || item;
+    }
+
+    function evolutionCondition(edge) {
+      const parts = [];
+      if (edge.level) parts.push(`练到 Lv.${edge.level}`);
+      if (edge.item) parts.push(`使用${itemName(edge.item)}`);
+      return parts.length ? parts.join(" · ") : "进化";
+    }
+
+    function evolveStep(edge, target, ctx) {
+      const row = ctx.planRows && typeof ctx.planRows.get === "function" ? ctx.planRows.get(target) : null;
+      const ready = !!(ctx.readyTargets && typeof ctx.readyTargets.has === "function" && ctx.readyTargets.has(target));
+      const chips = row?.chips || [];
+      const base = {
+        kind: "evolve",
+        place: "",
+        regionKey: ctx.region || null,
+        regionName: "",
+        chapter: null,
+        chapterName: "",
+        chips,
+        jump: null,
+        jumpBlocked: null,
+        sourceKind: "evolution",
+      };
+
+      if (ready) {
+        return {
+          ...base,
+          status: "ready",
+          label: `进化成${nameOf(target)}`,
+          detail: row?.detail || "",
+        };
+      }
+      if (row) {
+        const condition = evolutionCondition(edge);
+        return {
+          ...base,
+          status: "blocked",
+          // 下一步是可执行的动作；「还差 N 级」等完整原因保留在 detail 里。
+          label: condition !== "进化" ? condition : (row.detail || "进化"),
+          detail: row.detail || "",
+        };
+      }
+      return {
+        ...base,
+        status: "blocked",
+        label: `先获得${nameOf(edge.from)} → ${evolutionCondition(edge)}`,
+        detail: "",
+      };
+    }
+
+    function unmetOf(step) {
+      return (step.chips || []).filter((chip) => chip.state === "waiting" || chip.state === "unknown").length;
+    }
+
+    // 评分：状态 → 未满足条件数 → 步数 → 章节 → 来源类型，越小越好。
+    function scorePath(steps) {
+      const first = steps[0];
+      if (!first) return Number.MAX_SAFE_INTEGER;
+      const status = STATUS_ORDER[first.status] ?? 9;
+      const unmet = Math.min(unmetOf(first), 99);
+      const length = Math.min(steps.length, 99);
+      const chapter = Number.isInteger(first.chapter) ? first.chapter : 9999;
+      const source = SOURCE_ORDER[first.sourceKind] ?? 9;
+      return status * 1e10 + unmet * 1e8 + length * 1e6 + chapter * 10 + source;
+    }
+
+    function makePath(steps) {
+      return {
+        steps,
+        status: steps[0] ? steps[0].status : "blocked",
+        score: scorePath(steps),
+        claim: null,
+      };
+    }
+
+    function comparePaths(a, b) {
+      if (a.score !== b.score) return a.score - b.score;
+      return String(a.steps[0]?.place || "").localeCompare(String(b.steps[0]?.place || ""), "zh");
+    }
+
+    function prepare(id, ctx = {}) {
+      const now = ctx.now == null ? Date.now() : ctx.now;
+      const sourcesFor = (target) => (acquisition && typeof acquisition.sourcesFor === "function"
+        ? acquisition.sourcesFor(target, ctx.save, now) || []
+        : []);
+
+      const directSources = dedupeSources(sourcesFor(id));
+      const paths = [];
+      for (const source of directSources) paths.push(makePath([sourceStep(source, nameOf(id), ctx)]));
+
+      const roamer = ctx.roamById && typeof ctx.roamById.get === "function" ? ctx.roamById.get(id) : null;
+      if (roamer) paths.push(makePath([roamerStep(roamer, ctx)]));
+
+      for (const root of ancestorsOf(id)) {
+        const chain = chainFrom(root, id);
+        if (!chain || !chain.length) continue;
+        const steps = [];
+        const owned = !!(ctx.ownedIds && typeof ctx.ownedIds.has === "function" && ctx.ownedIds.has(root));
+        if (!owned) {
+          const best = sortSources(dedupeSources(sourcesFor(root)))[0];
+          if (!best) continue;
+          steps.push(sourceStep(best, nameOf(root), ctx));
+        }
+        for (const edge of chain) steps.push(evolveStep(edge, edge.to, ctx));
+        paths.push(makePath(steps));
+      }
+
+      paths.sort(comparePaths);
+      return { id, directSources, paths, claims: [], forms: [] };
+    }
+
+    function finalize(prepared, blockedTokens) {
+      const blocked = blockedTokens instanceof Set ? blockedTokens : new Set();
+      const paths = ((prepared && prepared.paths) || []).slice().sort(comparePaths);
+
+      // Task 4 会在这里用 claim 标记被抢占的路径；本任务 claims 为空。
+      for (const path of paths) {
+        if (path.claim && blocked.has(path.claim)) path.alternative = true;
+      }
+
+      let chosen = paths.find((path) => !path.alternative) || null;
+      let forced = false;
+      if (!chosen && paths.length) {
+        chosen = paths[0];
+        chosen.alternative = true;
+        forced = true;
+      }
+
+      if (!chosen) {
+        const usedOnly = paths.length > 0 && paths.every((path) => path.status === "used");
+        const monster = pokemon[prepared && prepared.id];
+        const unknownReason = usedOnly ? "used"
+          : (monster?.legendary || monster?.mythical) ? "legendary" : "no-source";
+        return {
+          status: usedOnly ? "used" : "unknown",
+          group: usedOnly ? "used" : "unknown",
+          next: null,
+          paths,
+          unknownReason,
+        };
+      }
+
+      const ordered = [chosen, ...paths.filter((path) => path !== chosen)];
+      const first = chosen.steps[0] || null;
+      let status = first ? first.status : "blocked";
+      if (status === "ready") status = chosen.steps.length === 1 ? "direct-ready" : "chain-ready";
+      if (forced) status = "blocked";
+
+      return {
+        status,
+        group: GROUPS[status] || "unknown",
+        next: first,
+        paths: ordered,
+      };
+    }
+
+    // Task 4 实现跨条目资源分配；本任务没有 claim，返回空集合。
+    function allocate(preparedList) {
+      return new Set();
+    }
+
+    return { prepare, finalize, allocate };
+  }
+
+  return { create };
+});
