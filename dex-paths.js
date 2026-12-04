@@ -30,6 +30,16 @@
   };
 
   const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+  const QUEST_STATUS = { ready: "ready", conditional: "conditional", blocked: "blocked", done: "used" };
+  const SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
+  const WEATHER_NAMES = {
+    sun: "晴天", rain: "雨天", storm: "雷雨", snow: "下雪", blizzard: "暴风雪",
+    ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风",
+  };
+  const FORM_SUFFIX_NAMES = {
+    sandy: "沙地", trash: "垃圾", east: "东海", sunny: "晴天", rainy: "雨天",
+    snowy: "雪天", heat: "加热", wash: "清洗", frost: "结冰", fan: "旋转", mow: "切割",
+  };
   const PHENOMENA = {
     grass: { label: "草动", detail: "在合众的草地路线遇到草动时出现" },
     dust: { label: "沙尘", detail: "在合众的洞穴/山路遇到沙尘时出现" },
@@ -42,6 +52,12 @@
     const evolutions = (data && data.evolutions) || {};
     const timeEvolutions = (wildData && wildData.timeEvolutions) || {};
     const nameOf = (id) => pokemon[id]?.name || `#${id}`;
+
+    // 形态的时段/天气/季节条件只存在于野生数据里，注册表条目只保留展示字段。
+    const formMeta = new Map();
+    for (const form of (wildData && wildData.forms) || []) {
+      if (form && Number.isInteger(form.id)) formMeta.set(form.id, form);
+    }
 
     // 反向进化表：目标 → 前形态。仓库数据里每个目标只有一个前形态。
     const prevo = new Map();
@@ -447,6 +463,96 @@
       return String(a.steps[0]?.place || "").localeCompare(String(b.steps[0]?.place || ""), "zh");
     }
 
+    // 形态条件的中文说明：季节/天气优先，其次按 slug 后缀，例如 burmy-sandy → 沙地。
+    function formCondition(form) {
+      if (form.unown) return `形态：字母 ${form.letter || ""}`.trim();
+      const meta = formMeta.get(form.id) || {};
+      if (meta.season && SEASON_NAMES[meta.season]) return `形态：${SEASON_NAMES[meta.season]}`;
+      if (Array.isArray(meta.weather) && meta.weather.length) {
+        const label = meta.weather.map((key) => WEATHER_NAMES[key] || key).join("或");
+        return `形态：需要${label}`;
+      }
+      const suffix = String(form.slug || "").split("-").slice(1).pop();
+      if (suffix && FORM_SUFFIX_NAMES[suffix]) return `形态：${FORM_SUFFIX_NAMES[suffix]}`;
+      if (suffix) return `形态：${suffix}`;
+      return meta.form ? `形态：${meta.form}` : "";
+    }
+
+    function formStep(form, source, ctx) {
+      const name = form.label || (forms && typeof forms.label === "function" ? forms.label(form.id) : `#${form.id}`);
+      return {
+        kind: "form",
+        status: source.status,
+        label: `${source.place || ""} 遇${name}`,
+        detail: [formCondition(form), source.detail].filter(Boolean).join(" · "),
+        place: source.place || "",
+        regionKey: source.regionKey || ctx.region || null,
+        regionName: source.region || "",
+        chapter: Number.isInteger(source.index) ? source.index : null,
+        chapterName: source.chapter || "",
+        chips: source.chips || [],
+        jump: null,
+        jumpBlocked: null,
+        sourceKind: "form",
+      };
+    }
+
+    function questFormStep(entry, form, ctx) {
+      const location = (Array.isArray(entry.locations) && entry.locations[0]) || {};
+      const regionKey = location.regionKey || ctx.region || null;
+      const label = [location.place, entry.next].filter(Boolean).join(" ")
+        || form.label || `#${form.id}`;
+      return {
+        kind: "source",
+        status: QUEST_STATUS[entry.status] || "blocked",
+        label,
+        detail: entry.statusLabel || "",
+        place: location.place || "",
+        regionKey,
+        regionName: location.regionName || REGION_NAMES[regionKey] || "",
+        chapter: Number.isInteger(location.chapter) ? location.chapter : null,
+        chapterName: location.chapterName || "",
+        chips: Array.isArray(entry.chips) ? entry.chips : [],
+        jump: location.jump || null,
+        jumpBlocked: location.jumpBlocked || null,
+        sourceKind: "static",
+      };
+    }
+
+    // 形态路径与物种路径用同一套选择规则，只是形态的 ready 一律算直接可做。
+    function selectForm(paths, blocked) {
+      const ordered = (paths || []).slice().sort(comparePaths);
+      for (const path of ordered) {
+        if (path.claim && blocked.has(path.claim)) path.alternative = true;
+      }
+
+      let chosen = ordered.find((path) => !path.alternative) || null;
+      let forced = false;
+      if (!chosen && ordered.length) {
+        chosen = ordered[0];
+        chosen.alternative = true;
+        forced = true;
+      }
+      if (!chosen) return { status: "unknown", group: "unknown", next: null, paths: ordered };
+
+      const first = chosen.steps[0] || null;
+      let status = first ? first.status : "blocked";
+      if (status === "ready") status = "direct-ready";
+      if (forced) {
+        status = "blocked";
+        if (first && !String(first.detail || "").includes("与其他目标共用")) {
+          first.detail = [first.detail, "（与其他目标共用，暂为备选）"].filter(Boolean).join(" · ");
+        }
+      }
+
+      return {
+        status,
+        group: GROUPS[status] || "unknown",
+        next: first,
+        paths: [chosen, ...ordered.filter((path) => path !== chosen)],
+      };
+    }
+
     function prepare(id, ctx = {}) {
       const now = ctx.now == null ? Date.now() : ctx.now;
       const sourcesFor = (target) => (acquisition && typeof acquisition.sourcesFor === "function"
@@ -506,12 +612,73 @@
         path.claim = token;
         claims.push({ token, resources: resourcesByPath.get(path) || [], priority: -path.score });
       });
-      return { id, directSources, paths, claims, forms: [] };
+
+      const formEntries = [];
+      if (forms && typeof forms.familyOf === "function" && typeof forms.owned === "function") {
+        for (const form of forms.familyOf(id) || []) {
+          if (!form || !Number.isInteger(form.id)) continue;
+          const ownership = forms.owned(form.id, ctx.save);
+          const owned = ownership === true ? true : ownership === "unknown" ? "unknown" : false;
+          if (owned === true) continue;
+          const label = form.label
+            || (typeof forms.label === "function" ? forms.label(form.id) : `#${form.id}`);
+          if (owned === "unknown") {
+            // 存档不记录该形态时不能假装能拿，也不能编造来源。
+            formEntries.push({
+              id: form.id, label, owned, status: "unknown", group: "unknown",
+              next: null, paths: [], detail: "存档未记录该形态", unknownReason: "unrecorded",
+            });
+            continue;
+          }
+
+          const questEntry = ctx.questByForm && typeof ctx.questByForm.get === "function"
+            ? ctx.questByForm.get(form.id) : null;
+          const formPaths = [];
+          const formResources = new Map();
+          if (questEntry) {
+            const path = makePath([questFormStep(questEntry, form, ctx)]);
+            formResources.set(path, questEntry.id ? [`gift:${questEntry.id}`] : []);
+            formPaths.push(path);
+          } else {
+            for (const source of directSources) {
+              const path = makePath([
+                sourceStep(source, nameOf(id), ctx),
+                formStep(form, source, ctx),
+              ]);
+              formResources.set(path, source.resource ? [source.resource] : []);
+              formPaths.push(path);
+            }
+          }
+
+          formPaths.sort(comparePaths);
+          formPaths.forEach((path, index) => {
+            if (path.status !== "ready") return;
+            const token = `form:${form.id}:${index}`;
+            path.claim = token;
+            claims.push({ token, resources: formResources.get(path) || [], priority: -path.score });
+          });
+          formEntries.push({
+            id: form.id, label, owned, status: "blocked", group: "blocked",
+            next: null, paths: formPaths, detail: "",
+          });
+        }
+      }
+      for (const entry of formEntries) {
+        Object.assign(entry, selectForm(entry.paths, new Set()));
+        if (entry.status === "unknown" && !entry.detail) {
+          entry.detail = "本地资料暂无该形态的获取方式";
+          entry.unknownReason = "no-source";
+        }
+      }
+
+      return { id, directSources, paths, claims, forms: formEntries };
     }
 
     function finalize(prepared, blockedTokens) {
       const blocked = blockedTokens instanceof Set ? blockedTokens : new Set();
       const paths = ((prepared && prepared.paths) || []).slice().sort(comparePaths);
+      const formEntries = ((prepared && prepared.forms) || [])
+        .map((form) => ({ ...form, ...selectForm(form.paths, blocked) }));
 
       for (const path of paths) {
         if (path.claim && blocked.has(path.claim)) path.alternative = true;
@@ -535,6 +702,7 @@
           group: usedOnly ? "used" : "unknown",
           next: null,
           paths,
+          forms: formEntries,
           unknownReason,
         };
       }
@@ -556,6 +724,7 @@
         group: GROUPS[status] || "unknown",
         next: first,
         paths: ordered,
+        forms: formEntries,
       };
     }
 

@@ -1,5 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
 const { create } = require("../dex-paths.js");
 
 const data = {
@@ -211,4 +213,85 @@ test("资源分配：被抢占的路径标备选，入口不能显示 ready", ()
   assert.equal(action.status, "blocked");
   assert.ok(action.paths[0].alternative);
   assert.match(`${action.next.label} ${action.next.detail}`, /备选|共用|只能/);
+});
+
+const realScope = { self: {} };
+runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), realScope);
+const realData = realScope.self.PokecatchEggData;
+const formData = require("../dex-wild-data.js");
+const questData = require("../quest-data.js");
+const formsModule = require("../dex-forms.js").create({ data: realData, wildData: formData, questData });
+
+const formPaths = create({
+  data: realData,
+  acquisition: {
+    sourcesFor: (id) => id === 479 ? [{
+      kind: "wild", type: "野外捕捉", status: "ready", place: "森之洋馆",
+      region: "神奥", regionKey: "sinnoh", chapter: "森之洋馆", index: 49,
+      chips: [], detail: "", regionOpen: true, resource: null,
+    }] : [],
+  },
+  regions: { sinnoh: [387, 493] },
+  wildData: formData,
+  forms: formsModule,
+  noEgg: [], lays: {},
+});
+
+test("形态：任务形态用任务状态，未知归属标待确认", () => {
+  const rotomQuest = {
+    id: "rotom-heat", artId: 47901, status: "conditional", statusLabel: "等条件",
+    chips: [], next: "等晴天", locations: [{ place: "227号道路", chapter: 65, regionKey: "sinnoh" }],
+  };
+  const heatAction = formPaths.finalize(formPaths.prepare(479, ctx({
+    region: "sinnoh",
+    questByForm: new Map([[47901, rotomQuest]]),
+  })));
+  const heat = heatAction.forms.find((form) => form.id === 47901);
+  assert.equal(heat.status, "conditional");
+  assert.equal(heat.next.place, "227号道路");
+  assert.match(heat.next.label, /等晴天/);
+
+  // 没有形态家族的基础物种不生成形态条目。
+  assert.deepEqual(paths.finalize(paths.prepare(1, ctx())).forms, []);
+
+  const unownAction = formPaths.finalize(formPaths.prepare(201, ctx({
+    save: { dex: { 201: true }, adv: { chapter: 0, unlocked: 0 } },
+    region: "sinnoh",
+    questByForm: new Map(),
+  })));
+  const letter = unownAction.forms.find((form) => form.id === 20101);
+  assert.equal(letter.owned, "unknown");
+  assert.equal(letter.status, "unknown");
+  assert.equal(letter.detail, "存档未记录该形态");
+  assert.match(letter.next?.detail || "存档未记录该形态", /未记录/);
+});
+
+test("形态：任务缺失时回退基础来源，ready 形态参与资源分配", () => {
+  const prepared = formPaths.prepare(479, ctx({ region: "sinnoh", questByForm: new Map() }));
+  const heat = prepared.forms.find((form) => form.id === 47901);
+  assert.equal(heat.owned, false);
+  assert.equal(heat.status, "direct-ready");
+  assert.equal(heat.group, "direct");
+  assert.match(heat.next.label, /森之洋馆/);
+  assert.ok(heat.paths[0].steps.some((step) => step.kind === "form"));
+  assert.match(heat.paths[0].steps.find((step) => step.kind === "form").detail, /形态：/);
+  assert.ok(prepared.claims.some((claim) => claim.token === "form:47901:0"));
+});
+
+test("形态：存档个体（电脑/培育屋/地下）已拥有的形态不再列出", () => {
+  const base = { dex: {}, adv: { chapter: 0, unlocked: 0 } };
+  const saves = [
+    { ...base, mons: [{ id: 47901 }] },
+    { ...base, pension: { mons: [{ mon: { id: 47901 } }] } },
+    { ...base, under: { slots: [{ mons: [{ id: 47901 }] }] } },
+  ];
+  for (const save of saves) {
+    const action = formPaths.finalize(formPaths.prepare(479, ctx({
+      save,
+      region: "sinnoh",
+      questByForm: new Map(),
+    })));
+    assert.ok(!action.forms.some((form) => form.id === 47901));
+    assert.ok(action.forms.some((form) => form.id === 47902));
+  }
 });
