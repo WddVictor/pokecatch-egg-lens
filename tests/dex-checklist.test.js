@@ -302,6 +302,36 @@ test("混合状态的条目按 ready → blocked → unknown 排序", () => {
   assert.deepEqual(model.entries.map((entry) => entry.id), [1, 2, 6]);
 });
 
+test("全地图：跨地区聚合缺失，并按地区章节生成路线分组", () => {
+  const johtoWild = {
+    kind: "wild", type: "野外捕捉", place: "30号道路", region: "城都", regionKey: "johto",
+    chapter: "飞翼徽章", index: 14, status: "blocked", detail: "先推进",
+    regionOpen: true, chips: [{ kind: "chapter", label: "推进到「飞翼徽章」章节", state: "waiting" }],
+  };
+  const checklist = make({
+    planner: { analyze: (save, now, region) => emptyPlan(region) },
+    acquisition: {
+      missing: (save, region) => region === "johto"
+        ? [{ id: 152, name: "菊草叶", sources: [johtoWild] }]
+        : [{ id: 1, name: "妙蛙种子", sources: [wild] }],
+    },
+  });
+  const model = checklist.build(makeSave(), NOW, "all");
+  assert.equal(model.global, true);
+  assert.equal(model.regionKey, "all");
+  assert.equal(model.regionName, "全地图");
+  assert.equal(model.total, 5);
+  assert.equal(model.registered, 3);
+  assert.deepEqual(model.entries.map((entry) => entry.id), [1, 152]);
+  assert.deepEqual(model.routes.map((route) => route.key), ["kanto:0", "johto:14"]);
+  assert.equal(model.routes[1].regionName, "城都");
+  assert.equal(model.routes[1].chapterName, "飞翼徽章");
+  assert.equal(model.routes[1].count, 1);
+  assert.equal(model.routes[1].places[0].place, "30号道路");
+  assert.equal(model.routes[1].places[0].entries[0].status, "blocked");
+  assert.match(model.routes[1].places[0].entries[0].search, /菊草叶/);
+});
+
 test("来源读取失败时标记 missingError，而不是假装地区已补齐", () => {
   const model = make({
     planner: { analyze: () => emptyPlan() },

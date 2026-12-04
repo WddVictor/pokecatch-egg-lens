@@ -18,23 +18,83 @@
     acquisition,
     roam,
   });
+  const pokemonData = self.PokecatchEggData.pokemon;
   const hunt = self.PokecatchHunt.create({
     qs: self.PokecatchEggEngine.qs,
     regions: self.PokecatchEggEngine.REGIONS,
     chapters: self.PokecatchDexSourceData.chapters,
+    habitats: self.PokecatchHabitatData,
+    pokemon: pokemonData,
+    evolutions: self.PokecatchEggData.evolutions,
+    wildModel: self.PokecatchWildModel,
+    wildData: self.PokecatchWildData,
   });
+  const quest = self.PokecatchQuest.create({
+    data: self.PokecatchEggData,
+    chapters: self.PokecatchDexSourceData.chapters,
+    regions: self.PokecatchEggEngine.REGIONS,
+    questData: self.PokecatchQuestData,
+  });
+  const nodeHistory = self.PokecatchHuntNodeHistory.create();
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
-  const SAVE_KEY = "gachamon-save-v1";
+  const SAVE_KEY = window.POKECATCH_EGG_LENS_TEST_SAVE_KEY || "gachamon-save-v1";
   const POLL_MS = 2000;
   const ROAM_TARGET_KEY = "pokecatch-egg-lens-roam-target";
   const ROAM_POLL_MS = 5000;
   const ROAM_CONFIRM_POLLS = 1;
   const ROAM_RESTART_DELAY = 2500;
   const ROAM_CONFIG_KEY = "pokecatch-egg-lens-roam-config";
+  const HUNT_TARGET_KEY = "pokecatch-egg-lens-hunt-target";
+  const HUNT_PACE_KEY = "pokecatch-egg-lens-hunt-pace";
+  const HUNT_PACE_MS = 10000;
+  const HUNT_PACE_KEEP = 60;
+  const HUNT_REFRESH_MS = 500;
+  const HUNT_OBSERVE_DEBOUNCE_MS = 120;
+  const HUNT_PHASE_NAMES = { morning: "早晨", day: "白天", night: "夜晚" };
+  const HUNT_WEATHER_NAMES = {
+    rain: "雨天", storm: "雷雨", snow: "下雪", blizzard: "暴风雪", sun: "晴天",
+    ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风", breeze: "微风",
+  };
+  const HUNT_SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
+  const HUNT_ITEM_NAMES = {
+    "berry-oran": "橙橙果",
+    "berry-pecha": "桃桃果",
+    "berry-sitrus": "文柚果",
+    "razz-berry": "蔓莓果",
+    "golden-razz-berry": "金色蔓莓果",
+    "nanab-berry": "蕉香果",
+    "enigma-berry": "谜芝果",
+    "pinap-berry": "凤梨果",
+    "lansat-berry": "枝荔果",
+    "starf-berry": "星桃果",
+    "belue-berry": "靛莓果",
+    "rare-candy": "神奇糖果",
+    money: "金钱",
+    stone: "进化石",
+    "adamant-orb": "金刚宝珠",
+    "lustrous-orb": "白玉宝珠",
+  };
+  const huntItemName = (key) => HUNT_ITEM_NAMES[key] || String(key || "");
+  const extensionVersion = (() => {
+    try {
+      return typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest
+        ? chrome.runtime.getManifest().version || ""
+        : "";
+    } catch (error) {
+      return "";
+    }
+  })();
+  const HUNT_CAVEAT = "基础形态确定；最终形态按阶段概率随机。";
+  const HUNT_CAVEAT_WEATHER_UNKNOWN =
+    "基础形态确定（天气未知时按无天气估算）；最终形态按阶段概率随机。";
+  const HUNT_CAVEAT_ESTIMATE =
+    "基础形态确定；最终形态按阶段概率随机。当前区域天气来自游戏，后续节点天气按模型推算。";
+  const HUNT_CAVEAT_MODEL =
+    "基础形态确定；最终形态按阶段概率随机。当前区域天气按模型推算，后续节点天气为估算。";
   const ROAM_DEFAULT_ATTEMPTS = 50;
   const ROAM_DEFAULT_STOP = "23:30";
   const parseLimit = (value, fallback = 0) => {
@@ -78,8 +138,16 @@
   let lastDexMinute = "";
   let lastDexHtml = "";
   let dexStatus = "all";
+  let dexView = "species";
   const openedDex = new Set();
+  let lastQuestHtml = "";
+  let lastQuestMinute = "";
+  let questStatus = "all";
+  const openedQuests = new Set();
   let lastHuntKey = "";
+  let huntExpandedKey = null;
+  let huntObserver = null;
+  let huntRefreshTimer = 0;
   let renderRows = new Map();
   let incubatingEggs = [];
   let activeKey = null;
@@ -92,6 +160,8 @@
   } catch (error) {
     roamTargetId = 0;
   }
+  let huntTargetId = loadHuntTarget();
+  let paceSamples = loadPaceSamples();
   const roamBot = {
     running: false,
     session: 0,
@@ -124,6 +194,12 @@
 
   const TIP_GAP = 12;
   const TIP_MARGIN = 8;
+  const positioner = self.PokecatchEggPositioner.create({ storage: localStorage });
+  const resizer = self.PokecatchEggPanelResizer.create({ storage: localStorage });
+  let positionDrag = null;
+  let panelResize = null;
+  let suppressLaunchClick = false;
+  let suppressClickTimer = 0;
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -482,6 +558,9 @@
     for (const chip of shadow.querySelectorAll("[data-dex-filter]")) {
       chip.setAttribute("aria-pressed", String(chip.dataset.dexFilter === dexStatus));
     }
+    for (const tab of shadow.querySelectorAll("[data-dex-view]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.dexView === dexView));
+    }
   }
 
   function renderDex(save) {
@@ -501,7 +580,7 @@
     if (screen !== "dex") return;
     const filters = shadow.querySelector(".dex-filters");
     filters.hidden = !model;
-    const html = components.dexChecklist(model);
+    const html = components.dexChecklist(model, dexView);
     if (html === lastDexHtml) {
       updateDexStatus();
       filterDex();
@@ -525,27 +604,115 @@
 
   function filterDex() {
     const query = shadow.querySelector(".dex-filter-query").value.trim().replace(/^#/, "");
-    const cards = shadow.querySelectorAll(".dex-card");
+    const rows = shadow.querySelectorAll(".dex-route-row");
+    const items = rows.length ? rows : shadow.querySelectorAll(".dex-card");
     let matches = 0;
-    for (const card of cards) {
+    for (const item of items) {
       const visible = dexModel.matches(
-        { search: card.dataset.search, status: card.dataset.status },
+        { search: item.dataset.search, status: item.dataset.status },
         query,
         dexStatus,
       );
-      card.hidden = !visible;
+      item.hidden = !visible;
       if (visible) matches++;
     }
-    for (const group of shadow.querySelectorAll("[data-dex-group]")) {
-      group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
-    }
-    for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
-      subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+    if (rows.length) {
+      for (const place of shadow.querySelectorAll(".dex-route-place")) {
+        place.hidden = ![...place.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
+      }
+      for (const route of shadow.querySelectorAll("[data-dex-route]")) {
+        route.hidden = ![...route.querySelectorAll(".dex-route-row")].some((row) => !row.hidden);
+      }
+    } else {
+      for (const group of shadow.querySelectorAll("[data-dex-group]")) {
+        group.hidden = ![...group.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+      }
+      for (const subgroup of shadow.querySelectorAll("[data-dex-subgroup]")) {
+        subgroup.hidden = ![...subgroup.querySelectorAll(".dex-card")].some((card) => !card.hidden);
+      }
     }
     const empty = shadow.querySelector(".dex-no-matches");
     if (empty) {
-      empty.hidden = !(query || dexStatus !== "all") || !cards.length || matches > 0;
+      empty.hidden = !(query || dexStatus !== "all") || !items.length || matches > 0;
     }
+  }
+
+  function readSceneWeather() {
+    const arena = document.querySelector("#arena");
+    const key = arena && arena.dataset ? arena.dataset.weather : null;
+    if (!key) return null;
+    const save = readSave();
+    return { key, chapter: save && save.adv ? save.adv.chapter : null };
+  }
+
+  function renderQuest(save) {
+    const now = Date.now();
+    const date = new Date(now);
+    lastQuestMinute = `${date.getHours()}:${date.getMinutes()}`;
+    const model = quest.build(save, now, { weather: readSceneWeather() });
+    const badge = shadow.querySelector(".quest-badge");
+    const valid = model.hasSave && model.hasData;
+    badge.hidden = !valid;
+    if (valid) badge.textContent = `可做 ${model.counts.ready}`;
+
+    if (screen !== "quest") return;
+    const html = components.questChecklist(model);
+    if (html === lastQuestHtml) {
+      filterQuest();
+      return;
+    }
+    // components.questChecklist 自带 .quest-view 滚动容器；直接替换它，避免再套一层。
+    const current = shadow.querySelector(".quest-view");
+    const scrollTop = current ? current.scrollTop : 0;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const next = template.content.firstElementChild;
+    if (!next) return;
+    if (current) current.replaceWith(next);
+    else shadow.querySelector(".panel").appendChild(next);
+    for (const entries of next.querySelectorAll("[data-quest-entries]")) {
+      const id = entries.dataset.questEntries;
+      const open = openedQuests.has(id);
+      entries.hidden = !open;
+      const toggle = next.querySelector(`[data-quest-toggle="${id}"]`);
+      if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    }
+    filterQuest();
+    next.scrollTop = scrollTop;
+    lastQuestHtml = html;
+  }
+
+  function filterQuest() {
+    if (!shadow) return;
+    for (const chip of shadow.querySelectorAll("[data-quest-filter]")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.questFilter === questStatus));
+    }
+    const cards = shadow.querySelectorAll(".quest-card");
+    let visible = 0;
+    for (const card of cards) {
+      const matches = questStatus === "all" || card.dataset.status === questStatus;
+      card.hidden = !matches;
+      if (matches) visible++;
+    }
+    for (const group of shadow.querySelectorAll("[data-quest-group]")) {
+      group.hidden = questStatus !== "all" && group.dataset.questGroup !== questStatus;
+    }
+    const empty = shadow.querySelector(".quest-empty");
+    if (empty && cards.length) empty.hidden = questStatus === "all" || visible > 0;
+  }
+
+  function openDexFor(region, id, name) {
+    const regionSelect = shadow.querySelector(".dex-filter-region");
+    regionSelect.value = region || "";
+    dexView = "species";
+    showScreen("dex");
+    dexStatus = "all";
+    updateDexStatus();
+    shadow.querySelector(".dex-filter-query").value = name || `#${id}`;
+    filterDex();
+    const card = shadow.querySelector(`.dex-card[data-id="${id}"]`);
+    if (card) card.scrollIntoView({ block: "center" });
+    else showDexToast("图鉴里没有找到这只");
   }
 
   // ---- 游走挂机 ---------------------------------------------------------
@@ -847,14 +1014,220 @@
     updateRoamBadges();
   }
 
+  // ---- 巡猎目标与 pace ---------------------------------------------------
+
+  function loadHuntTarget() {
+    try {
+      const id = Number(localStorage.getItem(HUNT_TARGET_KEY));
+      if (Number.isInteger(id) && id > 0 && pokemonData[id]) return id;
+    } catch (error) {
+      // localStorage 不可用时视为没有目标。
+    }
+    return null;
+  }
+
+  function setHuntTarget(id) {
+    const numeric = Number(id);
+    huntTargetId = Number.isInteger(numeric) && numeric > 0 && pokemonData[numeric] ? numeric : null;
+    try {
+      if (huntTargetId == null) localStorage.removeItem(HUNT_TARGET_KEY);
+      else localStorage.setItem(HUNT_TARGET_KEY, String(huntTargetId));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+    if (shadow) {
+      const query = shadow.querySelector(".hunt-target-query");
+      if (query) query.value = "";
+    }
+    lastHuntKey = "";
+    renderHuntTarget();
+    renderHunt(readSave());
+  }
+
+  function huntTargetMatches(query) {
+    const raw = String(query || "").trim().replace(/^#/, "");
+    const needle = raw.toLowerCase();
+    if (!needle) return [];
+    const numeric = /^\d+$/.test(needle) ? Number(needle) : null;
+    const found = [];
+    for (const [id, mon] of Object.entries(pokemonData)) {
+      if (!mon) continue;
+      const numericId = Number(id);
+      const number = String(id).padStart(3, "0");
+      const hit = (numeric != null && (numericId === numeric || number === String(numeric).padStart(3, "0")))
+        || String(mon.name || "").toLowerCase().includes(needle)
+        || String(mon.key || "").toLowerCase().includes(needle);
+      if (!hit) continue;
+      found.push({ id: numericId, name: String(mon.name || ""), number });
+      if (found.length >= 8) break;
+    }
+    return found;
+  }
+
+  function renderHuntTargetResults() {
+    if (!shadow) return;
+    const input = shadow.querySelector(".hunt-target-query");
+    const results = shadow.querySelector(".hunt-target-results");
+    if (!input || !results) return;
+    const matches = huntTargetMatches(input.value);
+    results.innerHTML = matches.map((mon) =>
+      `<button class="hunt-target-result" type="button" data-hunt-target="${esc(mon.id)}">`
+      + `<span>${esc(mon.name)}</span><em>#${esc(mon.number)}</em></button>`
+    ).join("");
+    results.hidden = !matches.length;
+  }
+
+  function renderHuntTarget() {
+    if (!shadow) return;
+    const mon = huntTargetId != null ? pokemonData[huntTargetId] : null;
+    const clear = shadow.querySelector(".hunt-target-clear");
+    if (clear) {
+      clear.hidden = !mon;
+      if (mon) clear.textContent = `清除 ${mon.name}`;
+    }
+    renderHuntTargetResults();
+  }
+
+  function loadPaceSamples() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(HUNT_PACE_KEY) || "null");
+      if (!Array.isArray(stored)) return [];
+      return stored
+        .filter((sample) => sample && Number.isFinite(+sample.at) && Number.isFinite(+sample.wildN))
+        .map((sample) => ({
+          at: +sample.at,
+          wildN: Math.max(0, Math.floor(+sample.wildN)),
+          chapter: sample.chapter == null ? null : +sample.chapter,
+          node: sample.node == null ? null : Math.max(0, Math.floor(+sample.node)),
+          nodeCount: sample.nodeCount == null ? null : Math.max(0, Math.floor(+sample.nodeCount)),
+        }))
+        .slice(-HUNT_PACE_KEEP);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function savePaceSamples() {
+    try {
+      localStorage.setItem(HUNT_PACE_KEY, JSON.stringify(paceSamples));
+    } catch (error) {
+      // localStorage 不可用时只在本次页面内生效。
+    }
+  }
+
+  function recordPace(save) {
+    if (!save) return;
+    const adv = save.adv || {};
+    paceSamples.push({
+      at: Date.now(),
+      wildN: hunt.readWildN(save).value,
+      chapter: Number.isInteger(adv.chapter) ? adv.chapter : null,
+      node: Number.isInteger(adv.node) ? adv.node : null,
+      nodeCount: Array.isArray(adv.nodes) ? adv.nodes.length : null,
+    });
+    if (paceSamples.length > HUNT_PACE_KEEP) paceSamples = paceSamples.slice(-HUNT_PACE_KEEP);
+    savePaceSamples();
+  }
+
+  function paceTick() {
+    if (document.visibilityState !== "visible" && bgState !== "on") return;
+    recordPace(readSave());
+  }
+
+  const huntName = (id) => {
+    if (id == null) return "—";
+    if (typeof hunt.nameOf === "function") return hunt.nameOf(id);
+    return pokemonData[id] ? pokemonData[id].name : "—";
+  };
+  const huntBaseOf = (id) => (typeof hunt.baseOf === "function" ? hunt.baseOf(id) : +id);
+  const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
+    .filter((stage) => stage && stage.id != null)
+    .map((stage) => ({ name: huntName(stage.id), p: stage.p }));
+  const huntPct = (probability) => (typeof probability === "number" && Number.isFinite(probability)
+    ? `${Math.round(probability * 100)}%`
+    : null);
+  const huntEta = (distance, pace) => (pace && pace.perMinute > 0
+    ? hunt.formatEta((distance / pace.perMinute) * 60000)
+    : "");
+  // Unknown species (phenomenon / unresolved node) has no base or stages: the
+  // target probability is unknown, not zero.
+  const huntChainProbability = (entry, targetId) => {
+    if (targetId == null || !entry || !entry.base
+      || !Array.isArray(entry.stages) || !entry.stages.length) return null;
+    let probability = 0;
+    let matched = false;
+    for (const stage of entry.stages) {
+      if (!stage) continue;
+      if (stage.id !== targetId && huntBaseOf(stage.id) !== targetId) continue;
+      probability += +stage.p || 0;
+      matched = true;
+    }
+    return matched ? probability : 0;
+  };
+
+  // The game's zone panel marks the current phase/weather with 现在; the
+  // current weather can also appear in the forecast line ("下雨 持续到2:00").
+  let lastGameConditions = null;
+  function readGameConditions() {
+    const active = new Set();
+    for (const el of document.querySelectorAll("[data-cond]")) {
+      const cond = el.getAttribute("data-cond");
+      if (!cond) continue;
+      if ((el.textContent || "").includes("现在")) active.add(cond);
+    }
+    const zone = document.querySelector("#zone-panel");
+    const zoneText = zone ? zone.textContent || "" : "";
+    const labels = {
+      storm: /雷暴|雷雨/,
+      rain: /下雨|雨天/,
+      snow: /下雪/,
+      blizzard: /暴风雪/,
+      sun: /晴天/,
+      sand: /沙暴/,
+      ash: /火山灰/,
+      fog: /起雾|雾天/,
+      wind: /起风/,
+      gale: /强风/,
+    };
+    if (!["rain", "storm", "snow", "blizzard", "sun", "sand", "ash", "fog", "wind", "gale"].some((key) => active.has(key))) {
+      const clock = new Date();
+      const nowMinute = clock.getHours() * 60 + clock.getMinutes();
+      for (const [key, pattern] of Object.entries(labels)) {
+        const match = new RegExp(`${pattern.source}[^。；\\n]{0,24}(现在|持续到\\s*(\\d{1,2}):(\\d{2}))`).exec(zoneText);
+        if (!match) continue;
+        if (match[1] === "现在") { active.add(key); break; }
+        // "持续到13:00" is still the banner after that time has passed;
+        // only treat it as current while the end time is ahead.
+        const endMinute = +match[2] * 60 + +match[3];
+        const overnight = nowMinute > 18 * 60 && endMinute < 6 * 60;
+        if (endMinute > nowMinute || overnight) { active.add(key); break; }
+      }
+    }
+    const phase = active.has("night") ? "night" : active.has("morning") ? "morning" : active.has("day") ? "day" : undefined;
+    const weather = ["rain", "storm", "snow", "blizzard", "sun", "ash", "sand", "fog", "wind", "gale"]
+      .find((key) => active.has(key));
+    const season = ["spring", "summer", "autumn", "winter"].find((key) => active.has(key));
+    const result = {};
+    if (phase) result.phase = phase;
+    if (weather) result.weather = weather;
+    if (season) result.season = season;
+    // The zone panel is hidden during battle; keep the last known snapshot so
+    // the current battle and its follow-ups do not fall back to the forecast.
+    if (Object.keys(result).length) lastGameConditions = result;
+    return Object.keys(result).length ? result : lastGameConditions;
+  }
+
   function huntModel(save) {
     let info;
+    const gameConditions = readGameConditions();
     try {
-      info = hunt.analyze(save, Date.now());
+      info = hunt.analyze(save, Date.now(), { targetId: huntTargetId, paceSamples, conditions: gameConditions });
     } catch (error) {
+      nodeHistory.reset();
       return { ok: false, reason: "error", message: "存档格式暂时无法解析" };
     }
     if (!info.ok) {
+      nodeHistory.reset();
       const messages = {
         "no-save": "没有找到存档",
         "no-adventure": "还没有冒险进度",
@@ -869,57 +1242,375 @@
     }
 
     const rate = info.rate;
-    const factors = [];
-    if (rate.regionBonus > 1) factors.push("图鉴集齐 ×2");
-    if (rate.buffMult > 1) {
-      const name = rate.buffKey === "starf-berry" ? "星桃果" : rate.buffKey;
-      factors.push(`${name} ×${rate.buffMult}`);
-    }
-    const rateNote = factors.length
-      ? `${factors.join(" · ")} → 1/${Math.max(1, Math.round(1 / rate.rate))}`
-      : "";
+    const plainRate = Math.min(1, rate.base * rate.regionBonus);
+    const berryMult = (hunt.SHINY_BUFFS && hunt.SHINY_BUFFS["starf-berry"]) || 2;
+    const berryRate = Math.min(1, plainRate * berryMult);
+    const berryActive = rate.buffMult > 1;
+    const rateText = `1/${Math.max(1, Math.round(1 / plainRate))}`;
+    const rateOptions = [
+      { key: "plain", label: "不喂果", text: rateText, active: !berryActive },
+      { key: "berry", label: "喂星桃果", text: `1/${Math.max(1, Math.round(1 / berryRate))}`, active: berryActive },
+    ];
+    const rateNote = rate.regionBonus > 1 ? "图鉴集齐 ×2" : "";
     const regionName = info.regionKey ? (dexRegions[info.regionKey] || info.regionKey) : "";
     const chapterLabel = [regionName, info.chapterName].filter(Boolean).join(" · ") || "当前章节";
-    const rateText = `1/${Math.max(1, Math.round(1 / rate.base))}`;
 
-    if (info.battleShiny) {
-      return {
-        ok: true,
-        battleShiny: true,
-        chapterLabel,
-        distanceText: "",
-        nodeText: "",
-        rateText,
-        rateNote,
-        sourceText: "",
-        note: "当前这只就是闪；捕获或离开战斗后再看下一只。",
+    const battle = save && save.adv && save.adv.battle;
+    const currentEnemy = battle && battle.kind === "wild" && Array.isArray(battle.enemies)
+      ? battle.enemies[0]
+      : null;
+    const currentNode = save && save.adv && Array.isArray(save.adv.nodes)
+      ? save.adv.nodes[save.adv.node] || null
+      : null;
+    const current = currentEnemy && currentEnemy.id != null
+      ? {
+        n: Math.max(0, hunt.readWildN(save).value - 1),
+        place: currentNode && currentNode.name ? currentNode.name : "",
+        name: huntName(currentEnemy.id),
+        baseId: huntBaseOf(currentEnemy.id),
+        level: currentEnemy.level != null ? currentEnemy.level : null,
+        shiny: !!currentEnemy.shiny,
+      }
+      : null;
+
+    const battleShinyNote = info.battleShiny ? "当前这只就是闪；捕获或离开战斗后再看下一只。" : "";
+
+    // Legacy empty state: only unavailable node reasons render; the normal
+    // in-chapter/next-shiny text is not duplicated here.
+    const nodeInfo = info.node || {};
+    const nodeText = !nodeInfo.available
+      ? (nodeInfo.reason === "no-nodes" ? "等待游戏生成节点" : "当前无法定位节点")
+      : "";
+
+    const target = huntTargetId != null && pokemonData[huntTargetId]
+      ? {
+        id: huntTargetId,
+        name: pokemonData[huntTargetId].name,
+        number: String(huntTargetId).padStart(3, "0"),
+      }
+      : null;
+    const pace = info.pace || null;
+    const adv = save && save.adv ? save.adv : null;
+    if (!adv || !Array.isArray(adv.nodes) || !Number.isInteger(adv.chapter)) {
+      nodeHistory.reset();
+      return { ok: false, reason: "no-adventure", message: "还没有冒险进度" };
+    }
+    const currentChapter = adv && Number.isInteger(adv.chapter) ? adv.chapter : null;
+    let nodePace = typeof hunt.nodePaceOf === "function" ? hunt.nodePaceOf(paceSamples, Date.now()) : null;
+    if (nodePace && nodePace.chapter != null && currentChapter != null && nodePace.chapter !== currentChapter) {
+      nodePace = null;
+    }
+    const nodeIndex = adv && Number.isInteger(adv.node) ? adv.node : nodePace ? nodePace.node : null;
+    const nodeTotal = adv && Array.isArray(adv.nodes) ? adv.nodes.length : nodePace ? nodePace.nodeCount : null;
+    const remainingNodes = nodeIndex != null && nodeTotal != null ? Math.max(0, nodeTotal - nodeIndex) : null;
+    const chapterEtaMs = nodePace && remainingNodes != null && nodePace.perMinute > 0
+      ? (remainingNodes / nodePace.perMinute) * 60000
+      : null;
+    const chapterText = remainingNodes != null
+      ? `本章节点 ${nodeIndex + 1}/${nodeTotal} · 剩 ${remainingNodes}${chapterEtaMs != null ? ` · ${hunt.formatEta(chapterEtaMs)}` : " · 观测中"}`
+      : "";
+
+    let targetShiny = null;
+    const targetEntry = info.targetShiny;
+    if (target && targetEntry) {
+      const distance = Math.max(0, targetEntry.n - info.start);
+      targetShiny = {
+        n: targetEntry.n,
+        distanceText: `还差 ${distance} 场`,
+        etaText: huntEta(distance, pace),
+        place: targetEntry.place || "",
+        baseName: targetEntry.base ? huntName(targetEntry.base.id) : "—",
+        baseId: targetEntry.base ? targetEntry.base.id : null,
+        level: targetEntry.base && targetEntry.base.level != null ? targetEntry.base.level : null,
+        probabilityText: huntPct(targetEntry.probability),
+        certainty: !!targetEntry.certainty,
+        stages: huntStages(targetEntry.stages),
       };
     }
 
-    const node = info.node || {};
-    let nodeText;
-    if (!node.available) {
-      nodeText = node.reason === "no-nodes" ? "等待游戏生成节点" : "当前无法定位节点";
-    } else if (node.inChapter) {
-      nodeText = `往后第 ${node.ordinal} 个野外节点 · ${node.name}`;
+    const runList = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
+    const scanNextShiny = (rate) => {
+      try {
+        return typeof hunt.nextShiny === "function" ? hunt.nextShiny(save, Date.now(), { rate }) : null;
+      } catch (error) {
+        return null;
+      }
+    };
+    const plainFound = scanNextShiny(plainRate);
+    const plainN = plainFound && plainFound.n != null ? plainFound.n : null;
+    let berryFound = null;
+    if (pace && pace.perMinute > 0 && typeof hunt.nextShinyWithin === "function") {
+      // 果子只持续 BUFF_MIN 分钟；超出这段时间的闪不算喂果收益。
+      const windowN = pace.perMinute * (hunt.BUFF_MIN || 60);
+      const within = hunt.nextShinyWithin(save, { rate: berryRate }, windowN);
+      if (within) berryFound = { n: within.n, start: within.start };
+      else if (plainN != null) berryFound = { n: plainN, start: plainFound.start ?? 0 };
     } else {
-      nodeText = `本章还剩 ${node.remaining} 场普通野外，下一只闪在更后面`;
+      berryFound = scanNextShiny(berryRate);
     }
+    const optionOf = (key, label, found, active) => {
+      const n = found && found.n != null ? found.n : null;
+      const distance = n != null ? Math.max(0, n - (found.start ?? 0)) : null;
+      const runNode = n != null ? (runList.find((node) => node.n === n) || null) : null;
+      return {
+        key,
+        label,
+        active,
+        recommended: false,
+        n,
+        distanceText: distance != null ? `还差 ${distance} 场` : "5 万场内没有",
+        etaText: distance != null ? huntEta(distance, pace) : "",
+        inRun: !!runNode,
+        place: runNode ? (runNode.place || "") : "",
+        baseName: runNode && runNode.base ? huntName(runNode.base.id) : "",
+        level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
+      };
+    };
+    const plainNext = optionOf("plain", "不喂果", plainFound, !berryActive);
+    const berryNext = optionOf("berry", "喂星桃果", berryFound, berryActive);
+    const nextShinyOptions = [plainNext, berryNext];
+    const berryGain = plainNext && berryNext && plainNext.n != null && berryNext.n != null
+      ? plainNext.n - berryNext.n
+      : null;
+    let nextShinyAdvice = "";
+    if (berryNext && berryNext.n != null && plainNext && plainNext.n == null) {
+      berryNext.recommended = true;
+      nextShinyAdvice = "不喂果 5 万场内没有，喂果才有";
+    } else if (berryGain != null) {
+      if (berryGain > 0) {
+        berryNext.recommended = true;
+        nextShinyAdvice = `喂星桃果可提前 ${berryGain} 场`;
+      } else {
+        plainNext.recommended = true;
+        nextShinyAdvice = "下一只闪相同，喂果不会提前，建议先不喂";
+      }
+    }
+
+    const advNodes = adv && Array.isArray(adv.nodes) ? adv.nodes : [];
+    const runEntries = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
+    const runByIndex = new Map(runEntries.map((entry) => [entry.nodeIndex, entry]));
+    const startNode = adv && Number.isInteger(adv.node) ? adv.node : 0;
+    const firstWildIndex = runEntries.length ? runEntries[0].nodeIndex : null;
+    const itemProbabilities = typeof hunt.itemOdds === "function" ? hunt.itemOdds(info.chapterIndex) : [];
+    const itemSub = itemProbabilities.slice(0, 2)
+      .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
+      .join(" · ");
+    const itemDetail = itemProbabilities
+      .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
+      .join(" · ");
+    const levelRange = (node) => (Array.isArray(node && node.lv)
+      ? (node.lv[0] === node.lv[1] ? `Lv.${node.lv[0]}` : `Lv.${node.lv[0]}–${node.lv[1]}`)
+      : "");
+    const hasKey = (map, id) => !!(map && id != null && Object.prototype.hasOwnProperty.call(map, id));
+    const statusOf = (baseId, shiny) => {
+      if (shiny) return "shiny";
+      if (baseId == null) return null;
+      if (hasKey(save && save.dex, baseId)) return "caught";
+      if (hasKey(save && save.seen, baseId)) return "seen";
+      return "unseen";
+    };
+    const STATUS_NAMES = { shiny: "闪光", unseen: "未发现", seen: "已发现未收集", caught: "已收集" };
+    const nodes = advNodes.map((node, index) => {
+      if (!node) return null;
+      if (index < startNode) {
+        return {
+          key: `${info.chapterIndex}:${index}`,
+          index,
+          step: index + 1,
+          type: node.type || "unknown",
+          place: node.name || "",
+          main: "",
+          sub: "",
+          detail: [],
+          status: null,
+          statusText: "",
+          shiny: false,
+          n: null,
+          targetProbability: "",
+          tag: null,
+        };
+      }
+      const step = index + 1;
+      const type = node.type || "unknown";
+      const run = runByIndex.get(index) || null;
+      const isCurrent = index === startNode;
+      const place = node.name || "";
+      const detail = [];
+      let main = "";
+      let sub = "";
+      let shiny = false;
+      let n = null;
+      let targetProbability = "";
+      let status = null;
+      if (type === "wild") {
+        let baseId = null;
+        if (isCurrent && current) {
+          main = current.name || "野生";
+          n = current.n;
+          shiny = !!current.shiny;
+          baseId = current.baseId != null ? current.baseId : null;
+          sub = current.level != null ? `Lv.${current.level}` : "";
+          if (place) detail.push(`地点：${place}`);
+          detail.push(`当前战斗${current.level != null ? ` · Lv.${current.level}` : ""}`);
+        } else if (run) {
+          const base = run.base || null;
+          main = base ? huntName(base.id) : "野生";
+          n = run.n;
+          shiny = !!run.shiny;
+          baseId = base ? huntBaseOf(base.id) : null;
+          sub = base && base.level != null ? `Lv.${base.level}` : "";
+          if (target && base) {
+            const probability = huntChainProbability(run, target.id);
+            if (probability != null && probability > 0) targetProbability = huntPct(probability);
+          }
+          if (place) detail.push(`地点：${place}`);
+          if (Array.isArray(run.stages) && run.stages.length) {
+            detail.push(`可能形态：${run.stages
+              .map((stage) => `${huntName(stage.id)} ${huntPct(stage.p)}`)
+              .join(" · ")}`);
+          }
+        } else if (node.roamer) {
+          main = `游走 ${huntName(node.roamer)}`;
+          baseId = huntBaseOf(node.roamer);
+          if (place) detail.push(`地点：${place}`);
+          detail.push("游走战不消耗 N");
+        } else {
+          main = "野生";
+          if (place) detail.push(`地点：${place}`);
+        }
+        status = statusOf(baseId, shiny);
+        if (status) detail.unshift(`状态：${STATUS_NAMES[status]}`);
+        if (n != null) sub = [sub, `N ${n}`].filter(Boolean).join(" · ");
+        if (targetProbability) sub = [sub, `目标 ${targetProbability}`].filter(Boolean).join(" · ");
+        if (n != null) detail.push(`N ${n}`);
+        if (targetProbability) detail.push(`目标概率：${targetProbability}`);
+      } else if (type === "trainer") {
+        main = node.gymTrainer ? "道馆训练家" : "训练家";
+        sub = levelRange(node);
+        if (place) detail.push(`地点：${place}`);
+        if (sub) detail.push(sub);
+        detail.push("队伍到达时随机生成");
+      } else if (type === "gym") {
+        main = "道馆";
+        sub = node.gym && node.gym.leader ? node.gym.leader : "";
+        if (place) detail.push(`地点：${place}`);
+        if (node.gym && node.gym.leader) detail.push(`馆主：${node.gym.leader}`);
+      } else if (type === "item") {
+        const find = node.find || null;
+        if (find && find.item) {
+          main = huntItemName(find.item);
+          sub = +find.n > 1 ? `×${find.n}` : "确定";
+          detail.push("已确定");
+        } else if (find && find.money != null) {
+          main = "金钱";
+          sub = Array.isArray(find.money) ? `${find.money[0]}–${find.money[1]} ₽` : `${find.money} ₽`;
+          detail.push("已确定");
+        } else if (node.loot) {
+          const lootList = Object.entries(node.loot)
+            .filter(([key]) => !(adv && adv.gifts && adv.gifts[key]))
+            .map(([key, value]) => {
+              const probability = typeof value === "number" ? value : value && value.p;
+              return `${huntItemName(key)} ${probability != null ? huntPct(probability) : ""}`.trim();
+            });
+          main = "道具";
+          sub = lootList.slice(0, 2).join(" · ");
+          detail.push(`普通道具：${itemDetail}`);
+          detail.push(`特殊掉落：${lootList.join(" · ") || "已获得"}`);
+        } else {
+          main = "道具";
+          sub = itemSub;
+          detail.push(`候选：${itemDetail}`);
+          detail.push("到达时随机抽取");
+        }
+        if (place) detail.unshift(`地点：${place}`);
+      } else if (type === "heal") {
+        main = "回复";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "npcTrade") {
+        main = "交换";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "gift") {
+        main = "礼物";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "riddle") {
+        main = "谜题";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "static") {
+        main = "定点";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "event") {
+        main = "活动";
+        if (place) detail.push(`地点：${place}`);
+      } else if (type === "way") {
+        main = "秘道";
+        if (place) detail.push(`地点：${place}`);
+      } else {
+        main = type === "unknown" ? "节点" : type;
+        if (place) detail.push(`地点：${place}`);
+      }
+      return {
+        key: `${info.chapterIndex}:${index}`,
+        index,
+        step,
+        type,
+        place,
+        main,
+        sub,
+        detail,
+        status,
+        statusText: status ? STATUS_NAMES[status] : "",
+        shiny,
+        n,
+        targetProbability,
+        tag: isCurrent ? "current" : (index === firstWildIndex ? "next" : null),
+      };
+    }).filter(Boolean);
+
+    const conditions = info.conditions || {};
+    const weatherKnown = conditions.weather != null;
+    const weatherSource = conditions.weatherSource;
+    const conditionsText = [
+      HUNT_PHASE_NAMES[conditions.phase],
+      conditions.indoor ? "室内" : (weatherKnown ? HUNT_WEATHER_NAMES[conditions.weather] : "天气未知，按无天气估算"),
+      HUNT_SEASON_NAMES[conditions.season],
+    ].filter(Boolean).join(" · ");
 
     const notes = ["只做预测，不会点击游戏。"];
     if (rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
-    if (node.available && !node.inChapter) notes.push("下一只闪不在本章，距离按当前加成估算。");
+    if (info.node && info.node.available && !info.node.inChapter) {
+      notes.push("下一只闪不在本章，距离按当前加成估算。");
+    }
 
     return {
       ok: true,
-      battleShiny: false,
+      battleShiny: !!info.battleShiny,
       chapterLabel,
-      distanceText: `还差 ${info.distance} 场普通野外`,
+      chapterText,
+      nodes: nodeHistory.merge({
+        chapterIndex: info.chapterIndex,
+        currentIndex: startNode,
+        rawNodes: advNodes,
+        nodes,
+      }),
+      current,
+      target,
+      targetShiny,
+      nextShinyOptions,
+      nextShinyAdvice,
+      distanceText: "",
       nodeText,
       rateText,
       rateNote,
+      rateOptions,
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
-      note: notes.join(" "),
+      paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
+      conditionsText,
+      note: [battleShinyNote, ...notes].filter(Boolean).join(" "),
+      caveatText: conditions.indoor
+        ? HUNT_CAVEAT
+        : !weatherKnown
+          ? HUNT_CAVEAT_WEATHER_UNKNOWN
+          : weatherSource === "game" ? HUNT_CAVEAT_ESTIMATE : HUNT_CAVEAT_MODEL,
     };
   }
 
@@ -929,11 +1620,47 @@
     if (key === lastHuntKey) return;
     lastHuntKey = key;
     const viewEl = shadow.querySelector(".hunt-view");
-    if (viewEl) {
-      const top = viewEl.scrollTop;
-      viewEl.innerHTML = components.huntPanel(model);
-      viewEl.scrollTop = top;
+    const results = shadow.querySelector(".hunt-results");
+    if (!viewEl || !results) return;
+    const top = viewEl.scrollTop;
+    results.innerHTML = components.huntPanel(model);
+    if (huntExpandedKey != null) {
+      const open = results.querySelector(`.hunt-node-cell[data-key="${huntExpandedKey}"]`);
+      if (open) {
+        open.setAttribute("data-open", "true");
+        open.setAttribute("aria-expanded", "true");
+      } else {
+        huntExpandedKey = null;
+      }
     }
+    viewEl.scrollTop = top;
+  }
+
+  // 战斗/节点变化时优先用游戏 DOM 的变化触发刷新；Save 文本变化也走 500ms 兜底。
+  function huntFastTick() {
+    if (screen !== "hunt" || document.visibilityState === "hidden") return;
+    const text = readSaveText();
+    if (text === lastSaveText) return;
+    renderHunt(parseSave(text));
+  }
+
+  function scheduleHuntRefresh() {
+    if (screen !== "hunt" || document.visibilityState === "hidden" || huntRefreshTimer) return;
+    huntRefreshTimer = setTimeout(() => {
+      huntRefreshTimer = 0;
+      huntFastTick();
+    }, HUNT_OBSERVE_DEBOUNCE_MS);
+  }
+
+  function watchHuntDom() {
+    if (huntObserver || typeof MutationObserver !== "function") return;
+    const target = document.querySelector("#timeline")
+      || document.querySelector("#battle-log")
+      || document.body
+      || document.documentElement;
+    if (!target) return;
+    huntObserver = new MutationObserver(scheduleHuntRefresh);
+    huntObserver.observe(target, { childList: true, subtree: true, characterData: true });
   }
 
   function setRoamTarget(id) {
@@ -1702,6 +2429,205 @@
     else if (screen === "dex") renderDex(save);
     else if (screen === "roam") renderRoam(save);
     else if (screen === "hunt") renderHunt(save);
+    else if (screen === "quest") renderQuest(save);
+  }
+
+  function viewportSize() {
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+
+  function applyPanelRect(rect) {
+    const panel = shadow.querySelector(".panel");
+    panel.style.left = `${rect.left}px`;
+    panel.style.top = `${rect.top}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panel.style.width = `${rect.width}px`;
+    panel.style.height = `${rect.height}px`;
+    panel.style.maxHeight = "none";
+  }
+
+  function applyPanelSize() {
+    if (!shadow || !screen) return;
+    const panel = shadow.querySelector(".panel");
+    panel.dataset.resizable = String(screen !== "menu");
+    if (!resizer.hasSavedSize(screen)) {
+      panel.style.width = "";
+      panel.style.height = "";
+      panel.style.maxHeight = "";
+      return;
+    }
+    const next = resizer.applySavedSize(screen, panel.getBoundingClientRect(), viewportSize());
+    if (next) applyPanelRect(next);
+  }
+
+  function applyAssistantPosition() {
+    if (panelResize) return;
+    if (!shadow) return;
+    const element = shadow.querySelector(screen ? ".panel" : ".launch");
+    if (!element) return;
+    const position = positioner.getPosition(element.getBoundingClientRect(), viewportSize());
+    element.style.left = `${position.left}px`;
+    element.style.top = `${position.top}px`;
+    element.style.right = "auto";
+    element.style.bottom = "auto";
+  }
+
+  function setPositionDragging(active) {
+    if (!shadow) return;
+    for (const handle of shadow.querySelectorAll(".launch,.bar")) {
+      handle.dataset.dragging = String(active);
+    }
+  }
+
+  function cancelPositionDrag(event) {
+    if (!positionDrag || (event && event.pointerId !== positionDrag.pointerId)) return;
+    positioner.cancel();
+    positionDrag = null;
+    setPositionDragging(false);
+  }
+
+  function setupPanelResizing() {
+    const handle = shadow.querySelector(".panel-resize");
+    const panel = shadow.querySelector(".panel");
+
+    function finish(event) {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const active = panelResize;
+      panelResize = null;
+      const next = resizer.finishResize(screen, active.rect, viewportSize());
+      if (active.captured) handle.releasePointerCapture(event.pointerId);
+      if (!next) return;
+      const bounded = positioner.setPosition(next, next, viewportSize());
+      applyPanelRect({ ...next, ...bounded });
+      event.preventDefault();
+    }
+
+    function cancel(event) {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      resizer.cancelResize(event.pointerId);
+      panelResize = null;
+      applyPanelSize();
+      applyAssistantPosition();
+    }
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (!screen || screen === "menu" || !event.isPrimary || event.button !== 0) return;
+      cancelPositionDrag();
+      resizer.cancelResize();
+      if (!resizer.startResize(event, panel.getBoundingClientRect(), viewportSize())) return;
+      panelResize = { pointerId: event.pointerId, rect: panel.getBoundingClientRect(), captured: false };
+      try {
+        handle.setPointerCapture(event.pointerId);
+        panelResize.captured = handle.hasPointerCapture(event.pointerId);
+      } catch (error) {
+        // window 监听作为捕获不可用时的兜底。
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const next = resizer.resize(event, viewportSize());
+      if (!next) return;
+      panelResize.rect = next;
+      applyPanelRect(next);
+      event.preventDefault();
+    });
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", cancel);
+    handle.addEventListener("lostpointercapture", cancel);
+    handle.addEventListener("keydown", (event) => {
+      if (!screen || screen === "menu") return;
+      const next = resizer.keyboardResize(screen, panel.getBoundingClientRect(), event.key, event.shiftKey, viewportSize());
+      if (!next) return;
+      const bounded = positioner.setPosition(next, next, viewportSize());
+      applyPanelRect({ ...next, ...bounded });
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (!panelResize || event.pointerId !== panelResize.pointerId) return;
+      const next = resizer.resize(event, viewportSize());
+      if (!next) return;
+      panelResize.rect = next;
+      applyPanelRect(next);
+      event.preventDefault();
+    });
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+  }
+
+  function setupPositionDragging() {
+    function move(event) {
+      if (!positionDrag || event.pointerId !== positionDrag.pointerId) return;
+      const next = positioner.move(event, positionDrag.element.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      if (!next || !next.dragging) return;
+      positionDrag.position = next;
+      positionDrag.element.style.left = `${next.left}px`;
+      positionDrag.element.style.top = `${next.top}px`;
+      positionDrag.element.style.right = "auto";
+      positionDrag.element.style.bottom = "auto";
+      setPositionDragging(true);
+      event.preventDefault();
+    }
+
+    function finish(event) {
+      if (!positionDrag || event.pointerId !== positionDrag.pointerId) return;
+      const active = positionDrag;
+      const position = active.position;
+      positionDrag = null;
+      setPositionDragging(false);
+      if (active.captured) active.handle.releasePointerCapture(event.pointerId);
+      if (!position) return;
+      positioner.end(position, active.element.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      if (active.element.classList.contains("launch")) {
+        suppressLaunchClick = true;
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = setTimeout(() => { suppressLaunchClick = false; }, 350);
+      }
+    }
+
+    for (const handle of shadow.querySelectorAll(".launch,.bar")) {
+      handle.addEventListener("dragstart", (event) => event.preventDefault());
+      handle.addEventListener("pointerdown", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const actionButton = target && target.closest("button");
+        if (!event.isPrimary || event.button !== 0 || (actionButton && actionButton !== handle)) return;
+        if (positionDrag) cancelPositionDrag();
+        const element = handle.classList.contains("launch") ? handle : shadow.querySelector(".panel");
+        if (!positioner.begin(event, element.getBoundingClientRect())) return;
+        positionDrag = { handle, element, pointerId: event.pointerId, position: null, captured: false };
+        try {
+          handle.setPointerCapture(event.pointerId);
+          positionDrag.captured = handle.hasPointerCapture(event.pointerId);
+        } catch (error) {
+          // 活动指针不可用时由 window 级监听完成拖动。
+        }
+      });
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("pointercancel", cancelPositionDrag);
+      handle.addEventListener("lostpointercapture", cancelPositionDrag);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancelPositionDrag);
+    window.addEventListener("resize", () => {
+      if (positionDrag) cancelPositionDrag();
+      if (panelResize) {
+        resizer.cancelResize();
+        panelResize = null;
+      }
+      applyPanelSize();
+      applyAssistantPosition();
+    });
   }
 
   function showScreen(next) {
@@ -1714,6 +2640,7 @@
     launch.setAttribute("aria-expanded", String(!!screen));
     if (!screen) {
       launch.focus({ preventScroll: true });
+      applyAssistantPosition();
       return;
     }
 
@@ -1726,7 +2653,9 @@
           ? "游走挂机"
           : screen === "hunt"
             ? "巡猎"
-            : "助手";
+            : screen === "quest"
+              ? "任务"
+              : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
@@ -1734,12 +2663,18 @@
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
+    const questView = shadow.querySelector(".quest-view");
+    if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
-    if (screen === "menu") refreshBgState();
+    if (screen === "hunt") renderHuntTarget();
+    if (screen === "menu") {
+      renderQuest(readSave());
+      refreshBgState();
+    }
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
       ? shadow.querySelector('[data-act="show-eggs"]')
@@ -1747,6 +2682,8 @@
         ? (roamStart || back)
         : back;
     focus.focus({ preventScroll: true });
+    applyPanelSize();
+    applyAssistantPosition();
   }
 
   function mount() {
@@ -1761,6 +2698,7 @@
         <div class="bar">
           <button class="ghost" data-act="back" type="button" title="返回" aria-label="返回" hidden>‹</button>
           <span class="brand">助手</span>
+          <span class="version" title="扩展版本"${extensionVersion ? "" : " hidden"}>v${esc(extensionVersion)}</span>
           <span class="push"></span>
           <span class="stock" hidden></span>
           <button class="ghost" data-act="refresh" type="button" title="刷新" aria-label="刷新" hidden>↻</button>
@@ -1771,6 +2709,7 @@
           <button class="assistant-choice" data-act="show-dex" type="button">
             <span>图鉴补全</span><span class="dex-badge" hidden></span>
           </button>
+          <button class="assistant-choice" data-act="show-quest" type="button"><span>任务</span><span class="quest-badge" hidden></span></button>
           <button class="assistant-choice" data-act="show-roam" type="button">
             <span>游走挂机</span><span class="roam-badge" hidden></span>
           </button>
@@ -1791,25 +2730,51 @@
           <div class="dex-filters" hidden>
             <select class="dex-filter-region" aria-label="图鉴地区">
               <option value="">当前地区</option>
-              ${Object.entries(dexRegions).map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`).join("")}
+              <option value="all">全地图</option>
+              ${Object.entries(dexRegions).map(([key, name]) => `<option value="${key}">${esc(name)}</option>`).join("")}
             </select>
             <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 编号 / 地点">
           </div>
           <div class="dex-results"></div>
         </div>
         <div class="roam-view" hidden></div>
-        <div class="hunt-view" hidden></div>
+        <div class="hunt-view" hidden>
+          <div class="hunt-target-bar">
+            <label for="hunt-target-query">目标</label>
+            <input id="hunt-target-query" class="hunt-target-query" type="search" placeholder="搜索宝可梦 / 编号" autocomplete="off">
+            <button class="hunt-target-clear" type="button" data-act="hunt-clear" hidden>清除</button>
+            <div class="hunt-target-results" hidden></div>
+          </div>
+          <div class="hunt-results"></div>
+        </div>
+        <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
       <div id="tip-layer" aria-hidden="true"></div>`;
 
-    shadow.querySelector(".launch").addEventListener("click", () => showScreen("menu"));
+    shadow.querySelector(".launch").addEventListener("click", (event) => {
+      if (suppressLaunchClick) {
+        suppressLaunchClick = false;
+        clearTimeout(suppressClickTimer);
+        event.preventDefault();
+        return;
+      }
+      showScreen("menu");
+    });
+    setupPositionDragging();
+    setupPanelResizing();
+    applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
     shadow.addEventListener("input", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      const huntQuery = target.closest(".hunt-target-query");
+      if (huntQuery) {
+        renderHuntTargetResults();
+        return;
+      }
       const protect = target.closest("[data-roam-protect]");
       if (protect) {
         roamConfig.protection = parseProtection(protect.value, roamConfig.protection);
@@ -1861,9 +2826,34 @@
         return;
       }
     });
+    shadow.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const target = event.target instanceof Element ? event.target : null;
+      const nodeCell = target && target.closest(".hunt-node-cell");
+      if (!nodeCell) return;
+      event.preventDefault();
+      nodeCell.click();
+    });
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      const nodeCell = target.closest(".hunt-node-cell");
+      if (nodeCell) {
+        const key = nodeCell.getAttribute("data-key");
+        const isOpen = nodeCell.getAttribute("data-open") === "true";
+        shadow.querySelectorAll('.hunt-node-cell[data-open="true"]').forEach((cell) => {
+          cell.removeAttribute("data-open");
+          cell.setAttribute("aria-expanded", "false");
+        });
+        if (isOpen) {
+          huntExpandedKey = null;
+        } else {
+          nodeCell.setAttribute("data-open", "true");
+          nodeCell.setAttribute("aria-expanded", "true");
+          huntExpandedKey = key;
+        }
+        return;
+      }
       const action = target.closest("[data-act]");
       if (action) {
         switch (action.dataset.act) {
@@ -1873,8 +2863,10 @@
           case "show-dex": showScreen("dex"); break;
           case "show-roam": showScreen("roam"); break;
           case "show-hunt": showScreen("hunt"); break;
+          case "show-quest": showScreen("quest"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
+          case "hunt-clear": setHuntTarget(null); break;
           case "toggle-bg": toggleBg(); break;
           case "refresh":
             unpinAndHide();
@@ -1883,11 +2875,41 @@
         }
         return;
       }
+      const questFilter = target.closest("[data-quest-filter]");
+      if (questFilter) {
+        questStatus = questFilter.dataset.questFilter;
+        filterQuest();
+        return;
+      }
+      const questToggle = target.closest("[data-quest-toggle]");
+      if (questToggle) {
+        const id = questToggle.dataset.questToggle;
+        const entries = shadow.querySelector(`[data-quest-entries="${id}"]`);
+        if (!entries) return;
+        const open = entries.hidden;
+        entries.hidden = !open;
+        questToggle.setAttribute("aria-expanded", String(open));
+        if (open) openedQuests.add(id);
+        else openedQuests.delete(id);
+        return;
+      }
+      const questDex = target.closest("[data-quest-dex]");
+      if (questDex) {
+        openDexFor(questDex.dataset.region, Number(questDex.dataset.questDex), questDex.dataset.name);
+        return;
+      }
       const dexFilter = target.closest("[data-dex-filter]");
       if (dexFilter) {
         dexStatus = dexFilter.dataset.dexFilter;
         updateDexStatus();
         filterDex();
+        return;
+      }
+      const dexViewTab = target.closest("[data-dex-view]");
+      if (dexViewTab) {
+        dexView = dexViewTab.dataset.dexView === "route" ? "route" : "species";
+        updateDexStatus();
+        render();
         return;
       }
       const dexToggle = target.closest("[data-dex-toggle]");
@@ -1913,6 +2935,11 @@
       const roamRow = target.closest("[data-roam-target]");
       if (roamRow) {
         setRoamTarget(Number(roamRow.dataset.roamTarget));
+        return;
+      }
+      const huntOption = target.closest("[data-hunt-target]");
+      if (huntOption) {
+        setHuntTarget(Number(huntOption.dataset.huntTarget));
         return;
       }
       const anchor = resolveAnchor(target);
@@ -2013,6 +3040,12 @@
       else updateRoamLive();
     } else if (screen === "hunt") {
       renderHunt(changed ? parseSave(text) : lastSave);
+    } else if (screen === "quest") {
+      const now = new Date();
+      const minute = `${now.getHours()}:${now.getMinutes()}`;
+      if (changed || minute !== lastQuestMinute) {
+        renderQuest(changed ? parseSave(text) : lastSave);
+      }
     }
   }
 
@@ -2030,5 +3063,8 @@
     // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
     if (screen && document.visibilityState === "visible") render();
   });
+  watchHuntDom();
   setInterval(tick, POLL_MS);
+  setInterval(huntFastTick, HUNT_REFRESH_MS);
+  setInterval(paceTick, HUNT_PACE_MS);
 })();

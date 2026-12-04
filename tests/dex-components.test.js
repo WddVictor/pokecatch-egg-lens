@@ -83,6 +83,48 @@ test("dexChecklist：摘要、分组、卡片、跳转与 used 子组", () => {
   assert.doesNotMatch(html, /style=|onclick=/);
 });
 
+test("dexChecklist：全地图路线视图按地区与章节列出缺失", () => {
+  const routeModel = {
+    ...model,
+    global: true,
+    regionKey: "all",
+    regionName: "全地图",
+    total: 251,
+    registered: 87,
+    routes: [
+      {
+        key: "kanto:0", regionKey: "kanto", regionName: "关都", chapter: 0,
+        chapterName: "灰色徽章", jump: { regionKey: "kanto", chapter: 0 },
+        jumpBlocked: null, count: 1,
+        places: [{ place: "常青森林", entries: [{
+          id: 1, name: "妙蛙种子", number: "001", status: "ready", statusLabel: "现在可遇见",
+          detail: "白天可遇见", search: "001 1 妙蛙种子 关都 灰色徽章 常青森林 野外捕捉",
+        }] }],
+      },
+      {
+        key: "johto:30", regionKey: "johto", regionName: "城都", chapter: 30,
+        chapterName: "白银山", jump: null, jumpBlocked: "通关联盟后地图显示", count: 1,
+        places: [{ place: "白银山", entries: [{
+          id: 6, name: "喷火龙", number: "006", status: "blocked", statusLabel: "等条件",
+          detail: "先通关联盟", search: "006 6 喷火龙 城都 白银山",
+        }] }],
+      },
+    ],
+  };
+  const html = comp.dexChecklist(routeModel, "route");
+  assert.match(html, /全地图图鉴/);
+  assert.match(html, /data-dex-view="route" aria-pressed="true"/);
+  assert.match(html, /data-dex-view="species" aria-pressed="false"/);
+  assert.match(html, /data-dex-route="kanto:0"/);
+  assert.match(html, /dex-route-title">关都 · 灰色徽章/);
+  assert.match(html, /dex-route-place-title">常青森林<span>1<\/span>/);
+  assert.match(html, /data-dex-jump data-region="kanto" data-ch="0"/);
+  assert.match(html, /class="dex-jump" disabled title="通关联盟后地图显示"/);
+  assert.match(html, /class="dex-route-row" data-status="ready"/);
+  assert.match(html, /class="dex-route-name">妙蛙种子/);
+  assert.doesNotMatch(html, /data-dex-group=/);
+});
+
 test("dexChecklist：没有模型时显示无存档", () => {
   assert.match(comp.dexChecklist(null), /没有找到可读取的本地存档/);
 });

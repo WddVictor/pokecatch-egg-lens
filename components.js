@@ -28,6 +28,8 @@
     return `${(+rate * 100).toFixed(+rate < 0.01 ? 3 : 2)}%`;
   };
 
+  const trimPct = (rate) => pct(rate).replace(/\.?0+%$/, "%");
+
   function assetScope() {
     if (typeof self !== "undefined" && self) return self;
     return fallbackRoot;
@@ -214,12 +216,17 @@
         + `</div>`;
     }
 
-    function dexChecklist(model) {
+    function dexChecklist(model, view = "species") {
       if (!model) return `<p class="dex-empty">没有找到可读取的本地存档</p>`;
       const counts = model.counts || {};
+      const routes = model.routes || [];
+      const routeView = view === "route" && routes.length > 0;
       const chip = (key, label, count, pressed) =>
         `<button class="dex-chip" type="button" data-dex-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
         + `${label} ${esc(count == null ? 0 : count)}</button>`;
+      const modeTab = (key, label) =>
+        `<button class="dex-mode" type="button" data-dex-view="${key}"`
+        + ` aria-pressed="${(key === "route") === routeView}">${label}</button>`;
       const summary = `<div class="dex-summary">`
         + `<div class="dex-summary-top"><span class="dex-region">${esc(model.regionName)}图鉴</span>`
         + `<span class="dex-progress-num"><b>${esc(model.registered)}</b> / ${esc(model.total)}</span></div>`
@@ -230,7 +237,13 @@
         + chip("ready", "现在能补", counts.ready, false)
         + chip("blocked", "等条件", counts.blocked, false)
         + chip("unknown", "暂无来源", counts.unknown, false)
-        + `</div></div>`;
+        + `</div>`
+        + (routes.length
+          ? `<div class="dex-modes" role="group" aria-label="图鉴视图">`
+            + modeTab("species", "按宝可梦") + modeTab("route", "按路线")
+            + `</div>`
+          : "")
+        + `</div>`;
 
       const chipTag = (item) =>
         `<span class="dex-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
@@ -273,7 +286,8 @@
           : `<div class="dex-primary dex-muted">本地资料暂无获取方式</div>`;
         return `<div class="dex-card" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}"`
           + ` data-unknown="${esc(entry.unknownReason || "")}" data-search="${esc(entry.search || "")}">`
-          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}">`
+          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}"`
+          + ` loading="lazy" decoding="async">`
           + `<div class="dex-card-main">`
           + `<div class="dex-card-head"><span class="dex-no">#${esc(entry.number)}</span>`
           + `<b class="dex-name">${esc(entry.name)}</b>`
@@ -317,22 +331,47 @@
           + `</section>`;
       };
 
+      const routeRow = (row) =>
+        `<li class="dex-route-row" data-status="${esc(row.status)}" data-search="${esc(row.search)}">`
+        + `<img class="dex-route-art" src="${esc(assetUrl("mon", row.id))}" alt="" loading="lazy" decoding="async">`
+        + `<span class="dex-no">#${esc(row.number)}</span>`
+        + `<b class="dex-route-name">${esc(row.name)}</b>`
+        + `<span class="dex-pill" data-status="${esc(row.status)}">${esc(row.statusLabel)}</span>`
+        + (row.detail ? `<span class="dex-route-detail">${esc(row.detail)}</span>` : "")
+        + `</li>`;
+      const routeSection = (route) => {
+        const title = [route.regionName, route.chapterName].filter(Boolean).join(" · ");
+        return `<section class="dex-route" data-dex-route="${esc(route.key)}">`
+          + `<div class="dex-route-head"><b class="dex-route-title">${esc(title)}</b>`
+          + `<span class="dex-route-count">缺 ${esc(route.count)} 只</span>`
+          + `${jumpButton(route)}</div>`
+          + route.places.map((place) =>
+            `<div class="dex-route-place">`
+            + `<h4 class="dex-route-place-title">${esc(place.place)}<span>${place.entries.length}</span></h4>`
+            + `<ul class="dex-route-list">${place.entries.map(routeRow).join("")}</ul>`
+            + `</div>`).join("")
+          + `</section>`;
+      };
+
       const groups = { ready: [], blocked: [], unknown: [] };
       for (const entry of model.entries || []) {
         (groups[entry.status] || groups.unknown).push(entry);
       }
-      const body = group("ready", "现在能补", groups.ready)
-        + group("blocked", "等条件", groups.blocked)
-        + group("unknown", "暂无来源", groups.unknown);
+      const body = routeView
+        ? routes.map(routeSection).join("")
+        : group("ready", "现在能补", groups.ready)
+          + group("blocked", "等条件", groups.blocked)
+          + group("unknown", "暂无来源", groups.unknown);
 
+      const scope = model.global ? "全地图" : "这个地区";
       const errorNote = model.missingError && body
         ? `<p class="dex-note">来源数据读取失败，先显示已读取的部分。</p>`
         : "";
       const empty = body
         ? ""
         : model.missingError
-          ? `<p class="dex-note">来源数据读取失败，无法判断这个地区是否已经补齐。</p>`
-          : `<p class="dex-empty">这个地区的图鉴已经补齐了</p>`;
+          ? `<p class="dex-note">来源数据读取失败，无法判断${scope}是否已经补齐。</p>`
+          : `<p class="dex-empty">${scope}的图鉴已经补齐了</p>`;
       return summary
         + (model.plannerAvailable === false
           ? `<p class="dex-note">无法读取持有宝可梦，进化来源未计算</p>`
@@ -439,19 +478,294 @@
           + `<p class="hunt-empty">${esc(data.message || "没有找到存档")}</p>`
           + `</div>`;
       }
+      const target = data.target || null;
+      const targetShiny = data.targetShiny || null;
+      const nextShinyOptions = Array.isArray(data.nextShinyOptions) ? data.nextShinyOptions : [];
+      const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+      const rateOptions = Array.isArray(data.rateOptions) ? data.rateOptions : [];
+      const rateHtml = rateOptions.length
+        ? rateOptions.map((option) => `<span class="hunt-rate-opt"${option.active ? ` data-active="true"` : ""}>`
+          + `<em>${esc(option.label)}</em><b>${esc(option.text)}</b>`
+          + (option.active ? `<i>当前</i>` : "")
+          + `</span>`).join("")
+        : `<b>${esc(data.rateText || "—")}</b>`;
+
+      const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
+        .filter((stage) => stage && stage.name)
+        .map((stage) => `<span class="hunt-stage">${esc(stage.name)}`
+          + (stage.p != null && Number.isFinite(+stage.p) ? ` ${esc(trimPct(stage.p))}` : "")
+          + `</span>`)
+        .join("");
+
+      const tagHtml = (tag, past) => past
+        ? `<span class="hunt-tag" data-kind="past">已过</span>`
+        : tag === "current"
+          ? `<span class="hunt-tag" data-kind="current">当前</span>`
+          : tag === "next"
+            ? `<span class="hunt-tag" data-kind="next">下一只</span>`
+            : "";
+
+      const nodeCells = nodes.map((node) => `<div class="hunt-node-cell"`
+        + ` data-type="${esc(node.type || "unknown")}"`
+        + ` data-key="${esc(node.key || node.index)}"`
+        + (node.shiny ? ` data-shiny="true"` : "")
+        + (node.status ? ` data-status="${esc(node.status)}"` : "")
+        + (node.past ? ` data-past="true"` : "")
+        + (!node.past && node.tag === "current" ? ` data-current="true"` : !node.past && node.tag === "next" ? ` data-next="true"` : "")
+        + ` role="button" tabindex="0" aria-expanded="false"`
+        + `>`
+        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag, node.past)}`
+        + `<span class="hunt-node-more" aria-hidden="true"></span></div>`
+        + `<b class="hunt-node-main">${esc(node.main || "—")}</b>`
+        + (node.sub ? `<span class="hunt-node-sub">${esc(node.sub)}</span>` : "")
+        + (Array.isArray(node.detail) && node.detail.length
+          ? `<div class="hunt-node-detail">${node.detail.map((line) => `<span>${esc(line)}</span>`).join("")}</div>`
+          : "")
+        + `</div>`).join("");
+
+      const nodeLegend = nodes.some((node) => node.status)
+        ? `<div class="hunt-node-legend">`
+          + `<span><i data-status="shiny"></i>闪光</span>`
+          + `<span><i data-status="unseen"></i>未发现</span>`
+          + `<span><i data-status="seen"></i>已发现未收集</span>`
+          + `<span><i data-status="caught"></i>已收集</span>`
+          + `</div>`
+        : "";
+
+      const nodesBlock = nodes.length
+        ? `<div class="hunt-nodes">`
+          + `<div class="hunt-nodes-head"><span>本章节点</span><b>${nodes.length}</b></div>`
+          + `<div class="hunt-node-grid">${nodeCells}</div>`
+          + nodeLegend
+          + `</div>`
+        : "";
+
+      const targetCard = target
+        ? `<div class="hunt-target-card">`
+          + `<div class="hunt-target-head"><span>目标</span><b>${esc(target.name || "—")}</b>`
+          + (target.number != null ? `<em>#${esc(target.number)}</em>` : "")
+          + `</div>`
+          + (targetShiny
+            ? `<p class="hunt-target-shiny"><span>目标闪</span><b>N ${esc(targetShiny.n)}</b>`
+              + (targetShiny.distanceText ? `<em>${esc(targetShiny.distanceText)}</em>` : "")
+              + (targetShiny.etaText ? `<em>${esc(targetShiny.etaText)}</em>` : "")
+              + `</p>`
+              + `<p class="hunt-target-where">${esc(targetShiny.place || "—")} · ${esc(targetShiny.baseName || "—")}`
+              + (targetShiny.level != null ? ` · Lv.${esc(targetShiny.level)}` : "")
+              + `</p>`
+              + `<p class="hunt-target-prob">`
+              + (targetShiny.certainty ? "确定" : `目标概率 ${esc(targetShiny.probabilityText || "—")}`)
+              + `</p>`
+              + (stageHtml(targetShiny.stages)
+                ? `<p class="hunt-target-stages">${stageHtml(targetShiny.stages)}</p>`
+                : "")
+            : `<p class="hunt-target-empty">本轮内没有已知目标闪</p>`)
+          + `</div>`
+        : "";
+
+      const nextShinyWhere = (row) => {
+        if (row.inRun !== true) return "本轮内到不了";
+        const where = [row.place, row.baseName].filter(Boolean).join(" · ");
+        if (!where) return "本轮内到不了";
+        const level = row.level != null ? ` Lv.${esc(row.level)}` : "";
+        return `在列表中 · ${esc(row.place)} · ${esc(row.baseName)}${level}`;
+      };
+
+      const nextShinyRow = nextShinyOptions.length
+        ? `<div class="hunt-next-any">`
+          + `<span class="hunt-next-head">下一只闪（任意）</span>`
+          + nextShinyOptions.map((option) => `<div class="hunt-next-opt"${option.active ? ` data-active="true"` : ""}>`
+            + `<em>${esc(option.label)}</em>`
+            + (option.n != null ? `<b>N ${esc(option.n)}</b>` : "")
+            + (option.distanceText ? `<span>${esc(option.distanceText)}</span>` : "")
+            + (option.etaText ? `<em>${esc(option.etaText)}</em>` : "")
+            + `<em class="hunt-next-where">${nextShinyWhere(option)}</em>`
+            + (option.active ? `<i>当前</i>` : "")
+            + (option.recommended ? `<i class="hunt-next-rec">推荐</i>` : "")
+            + `</div>`).join("")
+          + (data.nextShinyAdvice
+            ? `<span class="hunt-next-advice">${esc(data.nextShinyAdvice)}</span>`
+            : "")
+          + `</div>`
+        : "";
+
       return `<div class="hunt" data-state="ok">`
         + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
+        + (data.chapterText ? `<p class="hunt-chapter-eta">${esc(data.chapterText)}</p>` : "")
         + (data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
+        + targetCard
+        + nextShinyRow
         + (data.distanceText ? `<div class="hunt-next"><span>下一只闪</span><b>${esc(data.distanceText)}</b></div>` : "")
         + (data.nodeText ? `<p class="hunt-node">${esc(data.nodeText)}</p>` : "")
-        + `<p class="hunt-rate"><span>闪光率</span><b>${esc(data.rateText || "—")}</b>`
-        + (data.rateNote ? `<em>${esc(data.rateNote)}</em>` : "")
+        + `<p class="hunt-rate"><span>闪光率</span>${rateHtml}`
+        + (data.rateNote ? `<em class="hunt-rate-note">${esc(data.rateNote)}</em>` : "")
         + `</p>`
         + (data.sourceText ? `<p class="hunt-source">${esc(data.sourceText)}</p>` : "")
+        + nodesBlock
+        + (data.paceText ? `<p class="hunt-pace">${esc(data.paceText)}</p>` : "")
+        + (data.conditionsText ? `<p class="hunt-conditions">${esc(data.conditionsText)}</p>` : "")
         + `<p class="hunt-note">${esc(data.note || "只做预测，不会点击游戏。")}</p>`
+        + (data.caveatText ? `<p class="hunt-caveat">${esc(data.caveatText)}</p>` : "")
         + `</div>`;
     }
 
+
+    function questChecklist(model) {
+      if (!model || !model.hasSave) {
+        return `<div class="quest-view"><p class="quest-empty">没有找到可读取的本地存档</p></div>`;
+      }
+      if (!model.hasData) {
+        return `<div class="quest-view"><p class="quest-empty">任务数据读取失败</p></div>`;
+      }
+
+      const counts = model.counts || {};
+      const n = (value) => (value == null ? 0 : value);
+      const cards = Array.isArray(model.cards) ? model.cards : [];
+
+      const countsText = `现在能做 ${n(counts.ready)} · 等条件 ${n(counts.conditional)}`
+        + ` · 前置 ${n(counts.blocked)} · 已完成 ${n(counts.done)}`;
+      const filterChip = (key, label, count, pressed) =>
+        `<button class="quest-chip" type="button" data-quest-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
+        + `${label} ${n(count)}</button>`;
+      const summary = `<div class="quest-summary">`
+        + `<div class="quest-summary-top"><b class="quest-title">任务宝可梦</b>`
+        + `<span class="quest-counts">${esc(countsText)}</span></div>`
+        + `</div>`
+        + `<div class="quest-filters quest-status">`
+        + filterChip("all", "全部", cards.length, true)
+        + filterChip("ready", "现在能做", counts.ready, false)
+        + filterChip("conditional", "等条件", counts.conditional, false)
+        + filterChip("blocked", "前置未完成", counts.blocked, false)
+        + filterChip("done", "已完成", counts.done, false)
+        + `</div>`;
+
+      const chipTag = (item) =>
+        `<span class="quest-chip-tag" data-state="${esc(item.state)}">${esc(item.label)}</span>`;
+
+      const metaOf = (location) =>
+        [location.regionName, location.chapterName].filter(Boolean).join(" · ");
+
+      const jumpButton = (location) => {
+        if (!location) return "";
+        if (location.jump) {
+          const label = metaOf(location);
+          return `<button class="quest-jump" type="button" data-dex-jump data-region="${esc(location.jump.regionKey)}"`
+            + ` data-ch="${esc(location.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
+        }
+        if (location.jumpBlocked) {
+          return `<button class="quest-jump" type="button" disabled title="${esc(location.jumpBlocked)}">地图</button>`;
+        }
+        return "";
+      };
+
+      const progressRow = (item) => {
+        if (!item) return "";
+        const current = item.current == null ? 0 : item.current;
+        const total = item.total == null ? 0 : item.total;
+        const started = item.started !== false;
+        const count = started ? `${current}/${total}` : "未开始";
+        return `<div class="quest-progress" data-key="${esc(item.key || "")}">`
+          + `<span class="quest-progress-label">${esc(item.label || "")}</span>`
+          + `<progress class="quest-bar" value="${esc(current)}" max="${esc(total)}"></progress>`
+          + `<span class="quest-progress-count">${esc(count)}</span>`
+          + `</div>`;
+      };
+
+      const missingRow = (missing) => {
+        if (!Array.isArray(missing) || !missing.length) return "";
+        const buttons = missing.map((item) =>
+          `<button class="quest-missing-link" type="button" data-quest-dex="${esc(item.id)}"`
+          + ` data-region="${esc(item.regionKey || "")}" data-name="${esc(item.name)}">${esc(item.name)}</button>`
+        ).join("、");
+        return `<div class="quest-missing">缺：${buttons}</div>`;
+      };
+
+      const locationRow = (location) => {
+        const meta = metaOf(location);
+        return `<li class="quest-location">`
+          + `<span class="quest-location-place">${esc(location.place || "")}</span>`
+          + (meta ? `<span class="quest-location-meta">${esc(meta)}</span>` : "")
+          + `${jumpButton(location)}</li>`;
+      };
+
+      const entryRow = (entry) => {
+        const chips = (entry.chips || []).map(chipTag).join("");
+        const locations = (entry.locations || []).map((location) => {
+          const meta = metaOf(location);
+          return `<div class="quest-location">`
+            + `<span class="quest-location-place">${esc(location.place || "")}</span>`
+            + (meta ? `<span class="quest-location-meta">${esc(meta)}</span>` : "")
+            + `${jumpButton(location)}</div>`;
+        }).join("");
+        return `<li class="quest-entry" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}">`
+          + `<div class="quest-entry-head"><b>${esc(entry.name)}</b>`
+          + `<span class="quest-pill" data-status="${esc(entry.status)}">${esc(entry.statusLabel)}</span></div>`
+          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
+          + (entry.next ? `<div class="quest-next">${esc(entry.next)}</div>` : "")
+          + (locations ? `<div class="quest-locations">${locations}</div>` : "")
+          + `</li>`;
+      };
+
+      const cardHtml = (card) => {
+        const done = card.status === "done";
+        const entries = Array.isArray(card.entries) ? card.entries : [];
+        const locations = Array.isArray(card.locations) ? card.locations : [];
+        const forms = entries.length > 0;
+        const multiLocation = !forms && locations.length > 1;
+        const chips = (card.chips || []).map(chipTag).join("");
+        const progress = done ? "" : (card.progress || []).map(progressRow).join("");
+        const singleJump = !done && !forms && !multiLocation && locations.length === 1
+          ? jumpButton(locations[0]) : "";
+        const formsToggle = !done && forms
+          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
+            + `${esc(card.totalCount || entries.length)} 个形态 ▾</button>`
+            + `<ul class="quest-entries" data-quest-entries="${esc(card.id)}" hidden>`
+            + `${entries.map(entryRow).join("")}</ul>`
+          : "";
+        const locationToggle = !done && multiLocation
+          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
+            + `${esc(locations.length)} 个地点 ▾</button>`
+            + `<ul class="quest-locations" data-quest-entries="${esc(card.id)}" hidden>`
+            + `${locations.map(locationRow).join("")}</ul>`
+          : "";
+        return `<div class="quest-card" data-id="${esc(card.id)}" data-status="${esc(card.status)}">`
+          + `<img class="quest-art" src="${esc(assetUrl("mon", card.artId))}" alt="${esc(card.name)}">`
+          + `<div class="quest-card-main">`
+          + `<div class="quest-card-head"><span class="quest-no">#${esc(card.number)}</span>`
+          + `<b class="quest-name">${esc(card.name)}</b>`
+          + `<span class="quest-pill" data-status="${esc(card.status)}">${esc(card.statusLabel)}</span></div>`
+          + (card.statusReason ? `<div class="quest-reason">${esc(card.statusReason)}</div>` : "")
+          + progress
+          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
+          + (card.detail ? `<div class="quest-detail">${esc(card.detail)}</div>` : "")
+          + (card.next ? `<div class="quest-next">${esc(card.next)}</div>` : "")
+          + missingRow(card.missing)
+          + `</div>`
+          + singleJump
+          + formsToggle
+          + locationToggle
+          + `</div>`;
+      };
+
+      const groups = [
+        { status: "ready", label: "现在能做" },
+        { status: "conditional", label: "等条件" },
+        { status: "blocked", label: "前置未完成" },
+        { status: "done", label: "已完成" },
+      ];
+      const body = groups.map((group) => {
+        const groupCards = cards.filter((card) => card.status === group.status);
+        if (!groupCards.length) return "";
+        return `<section class="quest-group" data-quest-group="${group.status}">`
+          + `<h3 class="quest-group-title">${group.label} <span>${groupCards.length}</span></h3>`
+          + `${groupCards.map(cardHtml).join("")}</section>`;
+      }).join("");
+      const empty = body
+        ? `<p class="quest-empty" hidden>没有符合筛选的任务</p>`
+        : `<p class="quest-empty">这个存档暂时没有任务宝可梦</p>`;
+
+      return `<div class="quest-view">${summary}${body}${empty}</div>`;
+    }
 
     return {
       actionBar,
@@ -462,6 +776,7 @@
       dexChecklist,
       roamPanel,
       huntPanel,
+      questChecklist,
       assetUrl,
     };
   }
