@@ -153,13 +153,17 @@
       return { ...location, status, detail: [...reasons, ...notes].join(" · "), chips };
     }
 
+    function sourcesFor(id, save, now) {
+      return (byId.get(id) || []).map((route) => sourceStatus(route, save, now));
+    }
+
     function missing(save, region, now = Date.now()) {
       const range = regions[region];
       if (!range) return [];
       const rows = [];
       for (let id = range[0]; id <= range[1]; id++) {
         if (save.dex?.[id] || !pokemon[id]) continue;
-        const candidates = (byId.get(id) || []).map((route) => sourceStatus(route, save, now));
+        const candidates = sourcesFor(id, save, now);
         candidates.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
           || SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] || a.index - b.index);
         const unique = new Map();
@@ -172,7 +176,7 @@
       return rows;
     }
 
-    return { missing };
+    return { missing, sourcesFor };
   }
 
   function phaseOf(now, forcedDay) {

@@ -98,3 +98,10 @@ test("季节与潮汐来源带对应 chip", () => {
   const hoenn = at(dex({ dex: {}, adv: { chapter: 39, unlocked: 39 } }, "hoenn"), 361, "冰之间");
   assert.ok(hoenn.chips.some((chip) => chip.kind === "tide"));
 });
+
+test("sourcesFor：返回单只宝可梦的全部已判定来源", () => {
+  const save = { dex: {}, adv: { chapter: 0, unlocked: 0, gifts: {} } };
+  const sources = acquisition.sourcesFor(4, save, DAY);
+  assert.ok(sources.some((s) => s.kind === "gift" && s.status === "ready" && /3 选 1/.test(s.detail)));
+  assert.deepEqual(acquisition.sourcesFor(151, save, DAY), []);
+});
