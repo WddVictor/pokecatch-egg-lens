@@ -604,7 +604,7 @@
 
         let missing = [];
         try {
-          missing = acquisition.missing(save, region, now) || [];
+          missing = acquisition.missing(save, region, now, options.weatherQuery || null) || [];
         } catch (error) {
           missing = [];
           missingError = true;
@@ -627,6 +627,7 @@
           ownedIds,
           roamById,
           weather: options.weather || null,
+          weatherQuery: options.weatherQuery || null,
           questByForm,
           jumpFor: (source) => jumpForSource(source, save),
         };

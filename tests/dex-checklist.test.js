@@ -569,3 +569,30 @@ test("行动清单：家族形态进度按可收集与归属统计", () => {
   // 信息形态不计入分母；已拥有的 102/103/104 计入分子。
   assert.deepEqual(family.familyProgress, { owned: 3, total: 5, unknown: 0 });
 });
+
+test("build：天气查询传给来源与路径", () => {
+  const query = { at() {}, next() {} };
+  let sourceWeather = null;
+  let pathWeather = null;
+  const fakePaths = {
+    prepare: (id, ctx) => {
+      pathWeather = ctx.weatherQuery;
+      return null;
+    },
+    allocate: () => new Set(),
+    finalize: () => ({ status: "unknown", group: "unknown", next: null, paths: [], forms: [] }),
+  };
+  const checklist = make({
+    planner: { analyze: () => emptyPlan() },
+    acquisition: {
+      missing: (save, region, now, weather) => {
+        sourceWeather = weather;
+        return [{ id: 1, name: "妙蛙种子", sources: [] }];
+      },
+    },
+    paths: fakePaths,
+  });
+  checklist.build(makeSave(), NOW, "kanto", { weatherQuery: query });
+  assert.equal(sourceWeather, query);
+  assert.equal(pathWeather, query);
+});

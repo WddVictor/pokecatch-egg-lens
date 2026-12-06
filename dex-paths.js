@@ -561,7 +561,7 @@
     function prepare(id, ctx = {}) {
       const now = ctx.now == null ? Date.now() : ctx.now;
       const sourcesFor = (target) => (acquisition && typeof acquisition.sourcesFor === "function"
-        ? acquisition.sourcesFor(target, ctx.save, now) || []
+        ? acquisition.sourcesFor(target, ctx.save, now, ctx.weatherQuery) || []
         : []);
 
       const directSources = dedupeSources([...sourcesFor(id), ...specialSourcesFor(id)]);
