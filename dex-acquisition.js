@@ -114,20 +114,6 @@
         if (!activePhase(route.phase, phase)) need("phase", `等${CONDITIONS[route.phase]}`);
         else note("phase", `${CONDITIONS[route.phase]}限定`);
       }
-      const canForecast = reasons.length === 0;
-      const forecast = (keys) => (canForecast && weatherQuery && typeof weatherQuery.next === "function"
-        ? weatherQuery.next(route.chapter, keys)
-        : undefined);
-      if (route.skies?.length) {
-        if (!current) {
-          needsWeather = true;
-          need("weather", `需要${labelFor(route.skies)}，请看游戏天气`, "unknown");
-        } else if (!route.skies.includes(current.key)) {
-          need("weather", weatherWaitText(route.skies, current, forecast(route.skies), now), "waiting");
-        } else {
-          note("weather", weatherNowText(current), "active");
-        }
-      }
       if (route.after && !gifts[route.after]) {
         const quest = data.questLocations[route.after];
         need("quest", quest ? `先在${quest.place}取得${quest.name}` : `先完成前置剧情（${route.after}）`);
@@ -152,6 +138,20 @@
         const baseline = adv.questFrom?.[route.key];
         const progress = baseline == null ? 0 : Math.max(0, (save.stats?.hatched || 0) - baseline);
         if (progress < route.eggs) need("eggs", `任务开始后孵化 ${route.eggs} 颗蛋（${progress}/${route.eggs}）`);
+      }
+
+      const forecast = (keys) => (reasons.length === 0 && weatherQuery && typeof weatherQuery.next === "function"
+        ? weatherQuery.next(route.chapter, keys)
+        : undefined);
+      if (route.skies?.length) {
+        if (!current) {
+          needsWeather = true;
+          need("weather", `需要${labelFor(route.skies)}，请看游戏天气`, "unknown");
+        } else if (!route.skies.includes(current.key)) {
+          need("weather", weatherWaitText(route.skies, current, forecast(route.skies), now), "waiting");
+        } else {
+          note("weather", weatherNowText(current), "active");
+        }
       }
 
       const fixedBlockers = reasons.length - Number(needsWeather);
@@ -202,7 +202,7 @@
       return rows;
     }
 
-    return { missing, sourcesFor };
+    return { missing, sourcesFor, sourceStatus };
   }
 
   function phaseOf(now, forcedDay) {

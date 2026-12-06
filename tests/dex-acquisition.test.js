@@ -168,3 +168,18 @@ test("天气查询：时段不满足时不给转天气时间", () => {
   assert.match(source.detail, /需要夜晚/);
   assert.doesNotMatch(source.detail, /预计/);
 });
+
+test("天气查询：后续条件未满足时不给转天气时间", () => {
+  const save = { dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {} };
+  const changeAt = new Date(2026, 11, 1, 14, 0).getTime();
+  const route = {
+    kind: "egg", chapter: 0, place: "测试地点", key: "test-egg", ids: [636],
+    skies: ["rain"], item: "fire-stone", amount: 1,
+  };
+  const source = acquisition.sourceStatus(
+    route, save, DAY, weatherQuery("sun", "model", { at: changeAt, key: "rain" }),
+  );
+  assert.equal(source.status, "blocked");
+  assert.match(source.detail, /缺 1 个fire-stone/);
+  assert.doesNotMatch(source.detail, /预计/);
+});
