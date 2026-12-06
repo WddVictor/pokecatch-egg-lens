@@ -1956,7 +1956,7 @@
           detail.style.outline = "";
         }, 2500);
       }
-      showScreen(null);
+      // 面板保持打开，方便对着地图继续看清单。
       showDexToast(`已定位：${label}`);
       return true;
     } finally {

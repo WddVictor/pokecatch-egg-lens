@@ -316,3 +316,10 @@ test("wiring：dex-weather.js 在 wild-model 之后、content 之前", () => {
   assert.ok(scripts.indexOf("dex-weather.js") > scripts.indexOf("wild-model.js"));
   assert.ok(scripts.indexOf("dex-weather.js") < scripts.indexOf("content.js"));
 });
+
+test("wiring：地图跳转后不自动收起面板", () => {
+  const start = content.indexOf("async function openChapterOnMap");
+  const end = content.indexOf("function startRoam", start);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(content.slice(start, end), /showScreen\(null\)/);
+});

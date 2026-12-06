@@ -264,7 +264,8 @@
       if (way.jump) {
         const label = [way.regionName, way.chapterName].filter(Boolean).join(" · ");
         return `<button class="dex-jump" type="button" data-dex-jump data-region="${esc(way.jump.regionKey)}"`
-          + ` data-ch="${esc(way.jump.chapter)}" data-label="${esc(label)}">地图 ›</button>`;
+          + ` data-ch="${esc(way.jump.chapter)}" data-label="${esc(label)}"`
+          + ` title="地图：${esc(label)}">地图 ›</button>`;
       }
       if (way.jumpBlocked) {
         return `<button class="dex-jump" type="button" disabled title="${esc(way.jumpBlocked)}">地图</button>`;
@@ -461,6 +462,11 @@
             + (next.detail ? `<span class="dex-next-detail">${esc(next.detail)}</span>` : "")
             + `</div>`
           : "";
+        // 推荐的下一步可能是孵蛋/进化（没有地图），仍用可跳转的来源给地图入口。
+        const jumpSource = [next, entry.primary]
+          .find((way) => way && way.jump)
+          || [next, entry.primary].find((way) => way && way.jumpBlocked)
+          || null;
         return `<div class="dex-action" data-dex-action="${esc(key)}"`
           + ` data-status="${esc(group)}" data-forms="${hasForms ? "1" : "0"}"`
           + ` data-search="${esc(entry.search || "")}">`
@@ -474,7 +480,7 @@
           + `</div>`
           + (next
             ? `<div class="dex-next"><span class="dex-next-label">${esc(next.label || "")}</span>`
-              + `${dexJumpButton(next)}${nextExtra}</div>`
+              + `${dexJumpButton(jumpSource)}${nextExtra}</div>`
             : `<div class="dex-next dex-muted">${esc(noNext)}</div>`)
           + pathLine
           + formsBlock(forms, isUnown)

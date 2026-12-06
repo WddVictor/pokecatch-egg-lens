@@ -266,3 +266,16 @@ test("dexActions 集成：真实模型渲染条件、特殊野外候选区域与
   assert.match(burmy, /存档未记录形态归属，需在游戏中确认/);
   assert.doesNotMatch(burmy, /未收录|本地资料暂无获取方式/);
 });
+
+test("dexActions 集成：下一步是孵蛋时仍给出可跳转的来源地图", () => {
+  const save = {
+    dex: {},
+    adv: { chapter: 66, unlocked: 66, badges: [], gifts: { "starter-unova": 495 } },
+    items: {}, travel: { to: ["unova"] },
+  };
+  const html = comp.dexActions(realActionModel(save));
+  const tepig = actionRowOf(html, "species:498");
+  // 推荐下一步是「先获得炒炒猪或炎武王」，但野外来源在合众第 69 章，应能点地图。
+  assert.match(tepig, /先获得炒炒猪或炎武王/);
+  assert.match(tepig, /data-dex-jump data-region="unova" data-ch="69"/);
+});
