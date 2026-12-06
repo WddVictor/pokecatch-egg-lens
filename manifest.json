@@ -29,6 +29,7 @@
         "roam-pacing.js",
         "dex-checklist.js",
         "wild-model.js",
+        "dex-weather.js",
         "hunt.js",
         "hunt-node-history.js",
         "quest.js",

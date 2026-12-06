@@ -305,3 +305,9 @@ test("wiring：面板显示扩展版本号", () => {
   assert.match(content, /class="version"/);
   assert.match(styles, /\.version\{/);
 });
+
+test("wiring：dex-weather.js 在 wild-model 之后、content 之前", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("dex-weather.js") > scripts.indexOf("wild-model.js"));
+  assert.ok(scripts.indexOf("dex-weather.js") < scripts.indexOf("content.js"));
+});
