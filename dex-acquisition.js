@@ -36,7 +36,19 @@
     }
     for (const reward of data.rewards) for (const id of reward.ids) add(id, reward);
 
-    function sourceStatus(route, save, now) {
+    function weatherOf(chapterIndex, query, now) {
+      if (query && typeof query.at === "function") {
+        try {
+          return query.at(chapterIndex);
+        } catch (error) {
+          return undefined;
+        }
+      }
+      const key = localWeather(data.chapters[chapterIndex], now);
+      return key === undefined ? undefined : { key, source: "fixed" };
+    }
+
+    function sourceStatus(route, save, now, weatherQuery) {
       const adv = save.adv || {};
       const gifts = adv.gifts || {};
       const open = new Set(["kanto", data.chapters[adv.chapter]?.region, ...(save.travel?.to || []), save.link?.to, save.link?.from]);
@@ -44,7 +56,7 @@
       const chapter = data.chapters[route.chapter];
       const season = seasonOf(now);
       const phase = phaseOf(now, chapter.day && unlocked <= route.chapter);
-      const weather = localWeather(chapter, now);
+      const current = weatherOf(route.chapter, weatherQuery, now);
       const region = REGION_NAMES[chapter.region];
       const location = { type: TYPES[route.kind], place: route.place, chapter: chapter.name, region, regionKey: chapter.region, regionOpen: open.has(chapter.region), kind: route.kind, index: route.chapter, resource: resourceOf(route) };
       const reasons = [];
@@ -102,13 +114,19 @@
         if (!activePhase(route.phase, phase)) need("phase", `等${CONDITIONS[route.phase]}`);
         else note("phase", `${CONDITIONS[route.phase]}限定`);
       }
+      const canForecast = reasons.length === 0;
+      const forecast = (keys) => (canForecast && weatherQuery && typeof weatherQuery.next === "function"
+        ? weatherQuery.next(route.chapter, keys)
+        : undefined);
       if (route.skies?.length) {
-        const text = `需要${labelFor(route.skies)}`;
-        if (weather === undefined) {
+        if (!current) {
           needsWeather = true;
-          need("weather", `${text}，请看游戏天气`, "unknown");
-        } else if (!route.skies.includes(weather)) need("weather", text);
-        else note("weather", text);
+          need("weather", `需要${labelFor(route.skies)}，请看游戏天气`, "unknown");
+        } else if (!route.skies.includes(current.key)) {
+          need("weather", weatherWaitText(route.skies, current, forecast(route.skies), now), "waiting");
+        } else {
+          note("weather", weatherNowText(current), "active");
+        }
       }
       if (route.after && !gifts[route.after]) {
         const quest = data.questLocations[route.after];
@@ -139,7 +157,7 @@
       const fixedBlockers = reasons.length - Number(needsWeather);
       let status = fixedBlockers ? "blocked" : needsWeather ? "conditional" : "ready";
       if (route.conditions) {
-        const availability = wildConditions(route.conditions, gifts, phase, season, weather);
+        const availability = wildConditions(route.conditions, gifts, phase, season, current, forecast, now);
         if (availability.status === "blocked" || !fixedBlockers) status = availability.status;
         if (availability.message) {
           if (availability.status === "ready") {
@@ -161,17 +179,17 @@
       return { ...location, status, detail: [...reasons, ...notes].join(" · "), chips };
     }
 
-    function sourcesFor(id, save, now) {
-      return (byId.get(id) || []).map((route) => sourceStatus(route, save, now));
+    function sourcesFor(id, save, now, weatherQuery) {
+      return (byId.get(id) || []).map((route) => sourceStatus(route, save, now, weatherQuery));
     }
 
-    function missing(save, region, now = Date.now()) {
+    function missing(save, region, now = Date.now(), weatherQuery) {
       const range = regions[region];
       if (!range) return [];
       const rows = [];
       for (let id = range[0]; id <= range[1]; id++) {
         if (save.dex?.[id] || !pokemon[id]) continue;
-        const candidates = sourcesFor(id, save, now);
+        const candidates = sourcesFor(id, save, now, weatherQuery);
         candidates.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
           || SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] || a.index - b.index);
         const unique = new Map();
@@ -206,6 +224,29 @@
     return fixed;
   }
 
+  function formatChangeTime(at, now) {
+    const date = new Date(at);
+    const base = new Date(now);
+    const sameDay = date.getFullYear() === base.getFullYear()
+      && date.getMonth() === base.getMonth()
+      && date.getDate() === base.getDate();
+    return `${sameDay ? "" : "明天"}${String(date.getHours()).padStart(2, "0")}:00`;
+  }
+
+  function weatherNowText(info) {
+    const prefix = info.source === "live" ? "现在" : info.source === "model" ? "推算" : "当前";
+    const name = info.key ? (CONDITIONS[info.key] || info.key) : "无天气";
+    return `${prefix}：${name}`;
+  }
+
+  function weatherWaitText(keys, info, next, now) {
+    const need = labelFor(keys);
+    const nowText = weatherNowText(info);
+    if (next === undefined) return `需要${need} · ${nowText}`;
+    if (!next) return `${nowText} · 24小时内无${need}`;
+    return `${nowText} · 预计${formatChangeTime(next.at, now)}转${need}`;
+  }
+
   function activePhase(condition, phase) {
     return phase === condition || (phase === "morning" && condition === "day");
   }
@@ -222,7 +263,7 @@
     return "habitat";
   }
 
-  function wildConditions(table, gifts, phase, season, weather) {
+  function wildConditions(table, gifts, phase, season, current, forecast, now) {
     const unfinished = Object.keys(table).find((key) => key.startsWith("quest:") && !gifts[key.slice(6)]);
     if (unfinished) {
       const quest = data.rewards.find(({ key }) => key === unfinished.slice(6));
@@ -238,19 +279,29 @@
     let present = table.base || 0;
     // Habitat entries are applied in client order when their condition is active.
     for (const [condition, weight] of Object.entries(table)) {
-      if (condition !== "base" && (activePhase(condition, phase) || condition === season || condition === weather)) present = weight;
+      if (condition !== "base" && (activePhase(condition, phase) || condition === season || condition === current?.key)) present = weight;
     }
     if (present) {
       const timeLimited = allowedPhases.includes(phase) && allowedPhases.length < phaseKeys.length;
+      const weatherOnly = weatherKeys.length > 0 && !!current
+        && weatherKeys.includes(current.key) && !allowedPhases.includes(phase);
       const only = seasons.length ? seasons : timeLimited
         ? allowedPhases.filter((key) => key !== "morning" || !allowedPhases.includes("day"))
-        : weatherKeys.includes(weather) && !allowedPhases.includes(phase) ? [weather] : [];
-      return { status: "ready", message: only.length ? `${labelFor(only)}可遇见` : "" };
+        : weatherOnly ? [current.key] : [];
+      const message = only.length
+        ? (weatherOnly ? weatherNowText(current) : `${labelFor(only)}可遇见`)
+        : "";
+      return { status: "ready", message };
     }
-    if (weatherKeys.length && weather === undefined) {
+    if (weatherKeys.length && !current) {
       return { status: "conditional", message: `需要${labelFor(weatherKeys)}，请看游戏天气` };
     }
-    const needed = [...allowedPhases.filter((key) => key !== "morning" || !allowedPhases.includes("day")), ...weatherKeys];
+    const unmetWeather = weatherKeys.filter((key) => !current || key !== current.key);
+    if (unmetWeather.length && current) {
+      const text = weatherWaitText(unmetWeather, current, forecast(unmetWeather), now);
+      return { status: "blocked", message: allowedPhases.length ? `需要${labelFor(allowedPhases)} · ${text}` : text };
+    }
+    const needed = [...allowedPhases.filter((key) => key !== "morning" || !allowedPhases.includes("day")), ...unmetWeather];
     return { status: "blocked", message: needed.length ? `需要${labelFor(needed)}` : "当前时段无法遇见" };
   }
 

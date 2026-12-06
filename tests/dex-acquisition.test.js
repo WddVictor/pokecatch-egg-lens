@@ -9,7 +9,8 @@ runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
 const acquisition = create(scope.self.PokecatchEggData.pokemon);
 const DAY = new Date(2026, 11, 1, 12).getTime();
 const NIGHT = new Date(2026, 11, 1, 23).getTime();
-const dex = (save, region = "kanto", now = DAY) => acquisition.missing(save, region, now);
+const dex = (save, region = "kanto", now = DAY, weather) =>
+  acquisition.missing(save, region, now, weather);
 const entry = (rows, id) => rows.find((row) => row.id === id);
 const at = (rows, id, where, kind) => entry(rows, id).sources.find((source) =>
   source.place === where && (!kind || source.kind === kind));
@@ -112,4 +113,49 @@ test("来源带资源键：三选一礼物共享同一个 gift 资源", () => {
   const char = acquisition.sourcesFor(1, save, DAY).find((s) => s.kind === "gift");
   assert.equal(bulba.resource, "gift:starter");
   assert.equal(char.resource, "gift:starter");
+});
+
+const weatherQuery = (key, source, next) => ({
+  at: () => ({ key, source }),
+  next: () => next,
+});
+
+test("天气查询：实测匹配、转天气时间与未知回退", () => {
+  const save = { dex: {}, adv: { chapter: 1, unlocked: 1 } };
+  const rainy = at(dex(save, "kanto", DAY, weatherQuery("rain", "live", undefined)), 7, "1号道路");
+  assert.equal(rainy.status, "ready");
+  assert.match(rainy.detail, /现在：雨天/);
+
+  const changeAt = new Date(2026, 11, 1, 14, 0).getTime();
+  const wrong = at(dex(save, "kanto", DAY, weatherQuery("sun", "model", { at: changeAt, key: "rain" })), 7, "1号道路");
+  assert.equal(wrong.status, "blocked");
+  assert.match(wrong.detail, /推算：晴天 · 预计14:00转雨天/);
+
+  const none = at(dex(save, "kanto", DAY, weatherQuery("sun", "live", null)), 7, "1号道路");
+  assert.match(none.detail, /现在：晴天 · 24小时内无雨天/);
+
+  const unknown = at(dex(save, "kanto", DAY, { at: () => undefined, next: () => undefined }), 7, "1号道路");
+  assert.equal(unknown.status, "conditional");
+  assert.match(unknown.detail, /请看游戏天气/);
+});
+
+test("天气查询：未解锁章节不显示转天气时间，跨天与多天气文案正确", () => {
+  const changeAt = new Date(2026, 11, 1, 14, 0).getTime();
+  const locked = at(
+    dex({ dex: {}, adv: { chapter: 0, unlocked: 0 } }, "kanto", DAY,
+      weatherQuery("sun", "model", { at: changeAt, key: "rain" })),
+    60, "5号道路",
+  );
+  assert.match(locked.detail, /推进/);
+  assert.match(locked.detail, /需要雨天/);
+  assert.doesNotMatch(locked.detail, /预计/);
+
+  const tomorrow = new Date(2026, 11, 2, 3, 0).getTime();
+  const overnight = at(dex({ dex: {}, adv: { chapter: 1, unlocked: 1 } }, "kanto", DAY,
+    weatherQuery("sun", "model", { at: tomorrow, key: "rain" })), 7, "1号道路");
+  assert.match(overnight.detail, /明天03:00转雨天/);
+
+  const multi = at(dex({ dex: {}, adv: { chapter: 6, unlocked: 6 } }, "kanto", DAY,
+    weatherQuery("sun", "model", { at: changeAt, key: "storm" })), 54, "6号道路");
+  assert.match(multi.detail, /预计14:00转雨天或雷雨/);
 });
