@@ -136,17 +136,11 @@
       if (ok(key)) return key;
       return (W.TRANSLATE?.[key] || []).find(ok) || null;
     };
-    const weatherAtSlot = (node, slot) => {
-      const base = climateOf(node);
-      if (!base || indoorNode(node)) return null;
-      const chapter = node?.ch ?? save.adv?.chapter;
-      const key = chapter != null && chapters[chapter] && node.name !== "Parc de la pension" ? "ch" + chapter : node?.name;
-      const climate = key === node?.name ? base : chapterClimate(chapter) || base;
+    const weatherFromClimate = (key, climate, slot, night) => {
       const chance = (value) => hash(key + "|" + value) < (W.CHANCE || 0.54);
       let streak = 0;
       while (streak < 64 && chance(slot - streak)) streak++;
       if (streak % 2 === 0) return null;
-      const night = slot === slotOf(now) ? phase() === "night" : phaseIndex(new Date(slot * (W.SLOT_MS || HOUR))) === 2;
       const entries = Object.entries(climate).filter(([name]) => !(night && W.TYPES?.[name]?.daylight));
       if (!entries.length) return null;
       const total = entries.reduce((sum, [, value]) => sum + value, 0);
@@ -156,6 +150,25 @@
         if ((roll -= value) <= 0) { pick = name; break; }
       }
       return translateWeather(pick, climate, night);
+    };
+    const weatherAtSlot = (node, slot) => {
+      const base = climateOf(node);
+      if (!base || indoorNode(node)) return null;
+      const chapter = node?.ch ?? save.adv?.chapter;
+      const key = chapter != null && chapters[chapter] && node.name !== "Parc de la pension" ? "ch" + chapter : node?.name;
+      const climate = key === node?.name ? base : chapterClimate(chapter) || base;
+      const night = slot === slotOf(now) ? phase() === "night" : phaseIndex(new Date(slot * (W.SLOT_MS || HOUR))) === 2;
+      return weatherFromClimate(key, climate, slot, night);
+    };
+    const chapterWeatherAt = (chapter, time) => {
+      const entry = chapters[chapter];
+      if (!entry) return undefined;
+      const slot = slotOf(time);
+      const fixed = entry.weather;
+      if (fixed) return Array.isArray(fixed) ? fixed[slot % fixed.length] : fixed;
+      const climate = chapterClimate(chapter);
+      if (!climate) return null;
+      return weatherFromClimate("ch" + chapter, climate, slot, phaseIndex(new Date(time)) === 2);
     };
     const chapterFixed = (node, slot) => {
       const weather = chapters[node?.ch ?? save.adv?.chapter]?.weather;
@@ -181,7 +194,7 @@
       if (!type) return 1;
       return (DEX[id]?.types || []).reduce((mult, name) => mult * (type.encounters?.[name] ?? 1), 1);
     };
-    const WEATHER = { current: weatherCurrent, encounterMult: weatherMult, climateOf, TYPES: W.TYPES, SLOT_MS: W.SLOT_MS, CHANCE: W.CHANCE };
+    const WEATHER = { current: weatherCurrent, chapterAt: chapterWeatherAt, encounterMult: weatherMult, climateOf, TYPES: W.TYPES, SLOT_MS: W.SLOT_MS, CHANCE: W.CHANCE };
     const baseOf = (id) => formMap[id]?.base ?? id;
     const isForm = (id) => !!formMap[id];
     const seasonOf = (id) => formMap[id]?.season ?? (forms.some((form) => form.base === id && form.season) ? "spring" : null);

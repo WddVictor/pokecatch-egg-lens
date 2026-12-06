@@ -163,3 +163,11 @@ test("wild model：rare/dex buff 按进化线期望倍率缩放池权重", () =>
   // 265 -> 266 -> 267 中 267 是 rare：0.7 + 0.25 + 0.05 * 2 = 1.05
   assert.equal(weights[265], 26.25);
 });
+
+test("wild model：按章节和时间取任意天气", () => {
+  const model = makeModel(saveFor(0), null);
+  const fixedSlot = Math.floor(NOW / 3600000) % 2;
+  assert.equal(model.weather.chapterAt(40, NOW), ["storm", "sun"][fixedSlot]);
+  assert.equal(model.weather.chapterAt(0, NOW), model.weather.current({ ch: 0, bg: "forest" }));
+  assert.equal(model.weather.chapterAt(999, NOW), undefined);
+});
