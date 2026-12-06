@@ -53,5 +53,10 @@
     return { at, next };
   }
 
-  return { create };
+  function pickConditions({ snapshot, snapshotChapter, chapter } = {}) {
+    if (!snapshot || !Object.keys(snapshot).length) return {};
+    return snapshotChapter === chapter ? snapshot : {};
+  }
+
+  return { create, pickConditions };
 });

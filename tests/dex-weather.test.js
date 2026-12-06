@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { create } = require("../dex-weather.js");
+const { create, pickConditions } = require("../dex-weather.js");
 
 const HOUR = 3600000;
 const NOW = new Date(2026, 11, 6, 10, 30).getTime();
@@ -42,4 +42,10 @@ test("dex weather：模型缺章节数据时仍是未知", () => {
   const q = create({ model: model({}), now: NOW, live: null });
   assert.equal(q.at(0), undefined);
   assert.equal(q.next(0, ["rain"]), undefined);
+});
+
+test("dex weather：丢弃其它章节的天气快照", () => {
+  assert.deepEqual(pickConditions({ snapshot: { weather: "rain" }, snapshotChapter: 5, chapter: 7 }), {});
+  assert.deepEqual(pickConditions({ snapshot: { weather: "rain" }, snapshotChapter: 7, chapter: 7 }), { weather: "rain" });
+  assert.deepEqual(pickConditions({ snapshot: null, snapshotChapter: null, chapter: 7 }), {});
 });

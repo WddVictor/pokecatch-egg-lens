@@ -296,9 +296,12 @@
     if (weatherKeys.length && !current) {
       return { status: "conditional", message: `需要${labelFor(weatherKeys)}，请看游戏天气` };
     }
+    const phaseReady = allowedPhases.length === 0
+      || allowedPhases.includes(phase)
+      || (phase === "morning" && allowedPhases.includes("day"));
     const unmetWeather = weatherKeys.filter((key) => !current || key !== current.key);
     if (unmetWeather.length && current) {
-      const text = weatherWaitText(unmetWeather, current, forecast(unmetWeather), now);
+      const text = weatherWaitText(unmetWeather, current, phaseReady ? forecast(unmetWeather) : undefined, now);
       return { status: "blocked", message: allowedPhases.length ? `需要${labelFor(allowedPhases)} · ${text}` : text };
     }
     const needed = [...allowedPhases.filter((key) => key !== "morning" || !allowedPhases.includes("day")), ...unmetWeather];

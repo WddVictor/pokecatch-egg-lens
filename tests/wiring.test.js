@@ -217,6 +217,8 @@ test("wiring：content.js 接入 wild-model 与游戏条件", () => {
   assert.match(content, /PokecatchWildModel/);
   assert.match(content, /PokecatchWildData/);
   assert.match(content, /readGameConditions/);
+  assert.match(content, /lastGameConditionsChapter/);
+  assert.match(content, /pickConditions\(\{/);
   assert.match(content, /\[data-cond\]/);
   const scripts = manifest.content_scripts[0].js;
   assert.ok(scripts.indexOf("dex-wild-data.js") >= 0);

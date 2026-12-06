@@ -687,9 +687,7 @@
     const arena = document.querySelector("#arena");
     const arenaKey = arena && arena.dataset ? arena.dataset.weather : null;
     const zone = document.querySelector("#zone-panel");
-    const seen = !!zone || !!arena
-      || Object.keys(conditions).length > 0
-      || !!(lastGameConditions && Object.keys(lastGameConditions).length);
+    const seen = !!zone || !!arenaKey || Object.keys(conditions).length > 0;
     let key;
     if (Object.prototype.hasOwnProperty.call(conditions, "weather")) key = conditions.weather || null;
     else if (arenaKey) key = arenaKey;
@@ -1250,7 +1248,8 @@
   // The game's zone panel marks the current phase/weather with 现在; the
   // current weather can also appear in the forecast line ("下雨 持续到2:00").
   let lastGameConditions = null;
-  function readGameConditions() {
+  let lastGameConditionsChapter = null;
+  function parseGameConditions() {
     const active = new Set();
     for (const el of document.querySelectorAll("[data-cond]")) {
       const cond = el.getAttribute("data-cond");
@@ -1293,10 +1292,28 @@
     if (phase) result.phase = phase;
     if (weather) result.weather = weather;
     if (season) result.season = season;
+    return result;
+  }
+
+  function readGameConditions() {
+    const fresh = parseGameConditions();
+    const save = readSave();
+    const chapter = save && save.adv ? save.adv.chapter : null;
+    if (Object.keys(fresh).length) {
+      lastGameConditions = fresh;
+      lastGameConditionsChapter = chapter;
+    }
     // The zone panel is hidden during battle; keep the last known snapshot so
     // the current battle and its follow-ups do not fall back to the forecast.
-    if (Object.keys(result).length) lastGameConditions = result;
-    return Object.keys(result).length ? result : lastGameConditions;
+    // Snapshots from another chapter are stale and must not be relabeled.
+    const snapshot = self.PokecatchDexWeather && typeof self.PokecatchDexWeather.pickConditions === "function"
+      ? self.PokecatchDexWeather.pickConditions({
+        snapshot: lastGameConditions,
+        snapshotChapter: lastGameConditionsChapter,
+        chapter,
+      })
+      : (lastGameConditions || {});
+    return Object.keys(fresh).length ? fresh : snapshot;
   }
 
   function huntModel(save) {

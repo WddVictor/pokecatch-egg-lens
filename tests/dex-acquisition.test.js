@@ -159,3 +159,12 @@ test("天气查询：未解锁章节不显示转天气时间，跨天与多天�
     weatherQuery("sun", "model", { at: changeAt, key: "storm" })), 54, "6号道路");
   assert.match(multi.detail, /预计14:00转雨天或雷雨/);
 });
+
+test("天气查询：时段不满足时不给转天气时间", () => {
+  const save = { dex: {}, adv: { chapter: 6, unlocked: 6 } };
+  const changeAt = new Date(2026, 11, 1, 14, 0).getTime();
+  const source = at(dex(save, "kanto", DAY, weatherQuery("sun", "model", { at: changeAt, key: "rain" })), 88, "8号道路");
+  assert.equal(source.status, "blocked");
+  assert.match(source.detail, /需要夜晚/);
+  assert.doesNotMatch(source.detail, /预计/);
+});
