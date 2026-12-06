@@ -258,7 +258,7 @@ test("wiring：content 接入形态与路径模块，图鉴默认为行动视图
   assert.match(content, /PokecatchDexForms/);
   assert.match(content, /PokecatchDexPaths/);
   assert.match(content, /dexView = "action"/);
-  assert.match(content, /readSceneWeather\(\)/);
+  assert.match(content, /readSceneWeather\(save\)/);
 });
 
 test("wiring：图鉴行动视图接线徽章、等条件筛选、路线重置与形态展开", () => {
@@ -272,7 +272,10 @@ test("wiring：图鉴行动视图接线徽章、等条件筛选、路线重置�
   assert.match(content, /if \(dexView === "route"\) dexStatus = "all";/);
   assert.match(content, /data-dex-form-ways/);
   assert.match(content, /form:\$\{/);
-  assert.match(content, /dexModel\.build\(save, now\.getTime\(\), region\.value \|\| undefined, \{ weather: readSceneWeather\(\) \}\)/);
+  assert.match(content, /const liveWeather = readSceneWeather\(save\);/);
+  assert.match(content, /const weatherQuery = dexWeatherQuery\(save, now\.getTime\(\), liveWeather\);/);
+  assert.match(content, /dexModel\.build\(save, now\.getTime\(\), region\.value \|\| undefined, \{ weather: liveWeather, weatherQuery \}\)/);
+  assert.match(content, /self\.PokecatchDexWeather\.create/);
   assert.match(styles, /\.dex-form-ways\{[^}]*flex-basis:100%/);
   assert.match(styles, /\.dex-step-notes/);
 });

@@ -585,8 +585,10 @@
     lastDexMinute = `${now.getHours()}:${now.getMinutes()}`;
     let model = null;
     const region = shadow.querySelector(".dex-filter-region");
+    const liveWeather = readSceneWeather(save);
+    const weatherQuery = dexWeatherQuery(save, now.getTime(), liveWeather);
     try {
-      model = dexModel.build(save, now.getTime(), region.value || undefined, { weather: readSceneWeather() });
+      model = dexModel.build(save, now.getTime(), region.value || undefined, { weather: liveWeather, weatherQuery });
     } catch (error) {
       // 保留入口，让存档恢复或升级格式后可以重新计算。
     }
@@ -679,19 +681,51 @@
     }
   }
 
-  function readSceneWeather() {
+  function readSceneWeather(save) {
+    const chapter = save && save.adv ? save.adv.chapter : null;
+    const conditions = readGameConditions() || {};
     const arena = document.querySelector("#arena");
-    const key = arena && arena.dataset ? arena.dataset.weather : null;
-    if (!key) return null;
-    const save = readSave();
-    return { key, chapter: save && save.adv ? save.adv.chapter : null };
+    const arenaKey = arena && arena.dataset ? arena.dataset.weather : null;
+    const zone = document.querySelector("#zone-panel");
+    const seen = !!zone || !!arena
+      || Object.keys(conditions).length > 0
+      || !!(lastGameConditions && Object.keys(lastGameConditions).length);
+    let key;
+    if (Object.prototype.hasOwnProperty.call(conditions, "weather")) key = conditions.weather || null;
+    else if (arenaKey) key = arenaKey;
+    else if (seen) key = null;
+    else key = undefined;
+    return { key, chapter, valid: seen };
+  }
+
+  function dexWeatherQuery(save, now, live) {
+    if (!save || !self.PokecatchDexWeather || typeof self.PokecatchDexWeather.create !== "function") return null;
+    let model = null;
+    try {
+      model = self.PokecatchWildModel.create({
+        wild: self.PokecatchWildData,
+        habitat: self.PokecatchHabitatData,
+        pokemon: pokemonData,
+        evolutions: self.PokecatchEggData.evolutions,
+        regions: self.PokecatchEggEngine.REGIONS,
+        save,
+        now,
+      });
+    } catch (error) {
+      model = null;
+    }
+    try {
+      return self.PokecatchDexWeather.create({ model, now, live });
+    } catch (error) {
+      return null;
+    }
   }
 
   function renderQuest(save) {
     const now = Date.now();
     const date = new Date(now);
     lastQuestMinute = `${date.getHours()}:${date.getMinutes()}`;
-    const model = quest.build(save, now, { weather: readSceneWeather() });
+    const model = quest.build(save, now, { weather: readSceneWeather(save) });
     const badge = shadow.querySelector(".quest-badge");
     const valid = model.hasSave && model.hasData;
     badge.hidden = !valid;
