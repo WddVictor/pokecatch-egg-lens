@@ -47,6 +47,8 @@
         stats: save.stats || {},
         gifts: adv.gifts || {},
         badges: Array.isArray(adv.badges) ? adv.badges : [],
+        chapter: Number.isInteger(adv.chapter) ? adv.chapter : null,
+        nodes: Array.isArray(adv.nodes) ? adv.nodes : [],
         chapterList,
         chapterOpen: (chapter) => typeof chapter === "number" && unlocked >= chapter,
         nameOf,
@@ -60,7 +62,8 @@
       const speciesId = Array.isArray(entry.species) ? entry.species[0] : undefined;
       const progress = buildProgress(entry, ctx);
       const missing = buildMissing(entry, ctx);
-      const { status, reason } = entryStatus(entry, ctx, progress, missing);
+      const nodeState = staticNodeState(entry, ctx);
+      const { status, reason } = entryStatus(entry, ctx, progress, missing, nodeState);
       return {
         id,
         card: cardKey,
@@ -73,8 +76,9 @@
         statusLabel: STATUS_LABELS[status],
         statusReason: reason,
         progress,
-        chips: buildChips(entry, ctx, status),
-        next: nextText(entry, status, progress, missing),
+        chips: buildChips(entry, ctx, status, nodeState),
+        next: nextText(entry, status, progress, missing, nodeState),
+        nodeState,
         detail: entry.text || "",
         locations: buildLocations(entry, ctx),
         missing,
@@ -101,6 +105,8 @@
         : models[0].progress;
       const reasonEntry = models.find((model) => model.status === status);
       const missing = multi ? dedupeMissing(models.flatMap((model) => model.missing)) : models[0].missing;
+      const activeNames = models.filter((model) => model.nodeState === "active").map((model) => model.name);
+      const hasReroll = models.some((model) => model.nodeState === "absent" && model.status === "ready");
       return {
         id: cardKey,
         card: cardKey,
@@ -117,7 +123,11 @@
         next: multi
           ? (missing.some((item) => item.id === 479)
             ? "先抓基础洛托姆 #479；之后每个形态还要对应天气。"
-            : "展开后按各形态的天气/时段逐个前往。")
+            : activeNames.length
+              ? `本关已生成：${activeNames.join("、")}。`
+              : hasReroll
+                ? "本关没刷出对应形态，重新进章重掷。"
+                : "展开后按各形态的天气/时段逐个前往。")
           : models[0].next,
         detail: multi ? "" : models[0].detail,
         locations: multi ? dedupeLocations(models.flatMap((model) => model.locations)) : models[0].locations,
@@ -189,7 +199,7 @@
       });
     }
 
-    function entryStatus(entry, ctx, progress, missing) {
+    function entryStatus(entry, ctx, progress, missing, nodeState) {
       if (ctx.gifts[entry.gift]) return { status: "done", reason: "已完成" };
 
       const requires = entry.requires || {};
@@ -203,7 +213,20 @@
         return { status: "blocked", reason: `需要徽章：${requires.badgeKey}` };
       }
 
-      if (entry.id === "axew-nest") return { status: "ready", reason: "去刷碎牙" };
+      if (entry.id === "axew-nest") {
+        const fang = progress.find((item) => item.key === "axew-fang");
+        if (fang && !fang.done) return { status: "ready", reason: "去刷碎牙" };
+      }
+      if (entry.id === "spiritomb") {
+        const soul = progress.find((item) => item.key === "soul");
+        if (soul && !soul.done) return { status: "ready", reason: "去刷灵魂" };
+      }
+
+      if (nodeState === "active") {
+        return { status: "ready", reason: `本关已生成 · 去${entry.place || "地点"}` };
+      }
+      if (nodeState === "absent") return absentStatus(entry, ctx);
+
       if (entry.id === "rotom-tv") {
         return ctx.now.phase === "night"
           ? { status: "ready", reason: "去森之洋馆" }
@@ -216,8 +239,6 @@
           : { status: "conditional", reason: weatherWaitReason(state) };
       }
       if (entry.id === "spiritomb") {
-        const soul = progress.find((item) => item.key === "soul");
-        if (!soul.done) return { status: "ready", reason: "去刷灵魂" };
         return ctx.now.phase === "night"
           ? { status: "ready", reason: "现在可以唤醒" }
           : { status: "conditional", reason: "等到夜晚" };
@@ -255,6 +276,40 @@
     function entryChapter(entry) {
       if (typeof entry.chapter === "number") return entry.chapter;
       return entry.locations?.[0]?.chapter ?? null;
+    }
+
+    // 固定遭遇的节点是在进入章节时生成的（天气与概率那时已判定）。
+    // 节点存在 = 本关一定会遇到；节点不存在 = 这关没刷出，需重新进章。
+    function staticNodeOf(entry, ctx) {
+      const gift = entry.gift || entry.id;
+      return ctx.nodes.find((node) => node && node.type === "static"
+        && ((gift && node.once === gift) || (entry.art != null && node.id === entry.art))) || null;
+    }
+
+    function staticNodeState(entry, ctx) {
+      if ((entry.kind || "static") !== "static") return null;
+      const chapter = entryChapter(entry);
+      if (chapter == null || ctx.chapter == null || !ctx.nodes.length) return null;
+      if (ctx.chapter !== chapter) return "elsewhere";
+      return staticNodeOf(entry, ctx) ? "active" : "absent";
+    }
+
+    function absentStatus(entry, ctx) {
+      if (entry.phase && !phaseReady(entry, ctx)) {
+        const wait = entry.phase === "night" ? "夜晚" : "白天";
+        return { status: "conditional", reason: `等到${wait}后重新进章` };
+      }
+      const state = weatherState(entry, ctx);
+      if (state && (!state.known || !state.match)) {
+        const reason = state.known
+          ? `等天气：${state.keys.map(weatherName).join("/")}后重新进章`
+          : "看游戏天气，合适时重新进章";
+        return { status: "conditional", reason };
+      }
+      return {
+        status: "ready",
+        reason: entry.chance ? "本关没刷出 · 重新进章重掷" : "本关没生成 · 重新进章",
+      };
     }
 
     function weatherState(entry, ctx) {
@@ -323,10 +378,15 @@
       return { status: "ready", reason: "去培育屋领取" };
     }
 
-    function buildChips(entry, ctx, status) {
+    function buildChips(entry, ctx, status, nodeState) {
       const chips = [];
       if (entry.shiny) chips.push({ kind: "shiny", label: "异色", state: "met" });
       if (status === "done") return chips;
+      if (status !== "blocked" && nodeState === "active") {
+        chips.push({ kind: "node", label: "本关：已生成", state: "active" });
+      } else if (status !== "blocked" && nodeState === "absent") {
+        chips.push({ kind: "node", label: "本关：未生成", state: "waiting" });
+      }
       if (entry.phase) {
         const name = entry.phase === "night" ? "夜晚" : "白天";
         const active = status !== "done" && phaseReady(entry, ctx);
@@ -355,7 +415,7 @@
       return chips;
     }
 
-    function nextText(entry, status, progress, missing) {
+    function nextText(entry, status, progress, missing, nodeState) {
       if (status === "done") return `${entry.name}已完成。`;
       if (status === "blocked") {
         if (missing.length) return `先在图鉴登记：${missing.map((item) => item.name).join("、")}。`;
@@ -365,11 +425,22 @@
       }
       if (entry.id === "axew-nest") {
         const fang = progress.find((item) => item.key === "axew-fang");
-        return fang.done ? "进洞会遇到牙牙。" : `集满 ${fang.total} 个碎牙后进洞会遇到牙牙。`;
+        if (!fang.done) return `集满 ${fang.total} 个碎牙后进洞会遇到牙牙。`;
       }
       if (entry.id === "spiritomb") {
         const soul = progress.find((item) => item.key === "soul");
-        return soul.done ? "夜晚去灵魂之塔唤醒花岩怪。" : `集满 ${soul.total} 个灵魂后，夜晚去灵魂之塔。`;
+        if (!soul.done) return `集满 ${soul.total} 个灵魂后，夜晚去灵魂之塔。`;
+      }
+      if (nodeState === "active") {
+        if (entry.id === "axew-nest") return "进洞会遇到牙牙。";
+        if (entry.id === "spiritomb") return "夜晚去灵魂之塔唤醒花岩怪。";
+        return `本关已生成，去${entry.place || "地点"}。`;
+      }
+      if (nodeState === "absent") {
+        if (status === "ready") {
+          return entry.chance ? "本关没刷出，重新进章重掷。" : "本关没生成，重新进章。";
+        }
+        return "条件满足后重新进章。";
       }
       if (entry.kind === "egg") {
         const egg = progress.find((item) => item.key === "egg");

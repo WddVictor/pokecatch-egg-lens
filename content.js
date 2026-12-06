@@ -1182,6 +1182,11 @@
     if (typeof hunt.nameOf === "function") return hunt.nameOf(id);
     return pokemonData[id] ? pokemonData[id].name : "—";
   };
+  // 任务数据里有中文形态名；static 节点带的 once 可以直接对上。
+  const questEntryOf = (once) => {
+    const list = (self.PokecatchQuestData && self.PokecatchQuestData.quests) || [];
+    return list.find((entry) => entry && (entry.gift === once || entry.id === once)) || null;
+  };
   const huntBaseOf = (id) => (typeof hunt.baseOf === "function" ? hunt.baseOf(id) : +id);
   const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
     .filter((stage) => stage && stage.id != null)
@@ -1579,8 +1584,12 @@
         main = "谜题";
         if (place) detail.push(`地点：${place}`);
       } else if (type === "static") {
-        main = "定点";
+        const questEntry = node.once ? questEntryOf(node.once) : null;
+        const named = questEntry?.name || (node.id != null ? huntName(node.id) : null);
+        main = named && named !== "—" ? named : "定点";
+        sub = "定点";
         if (place) detail.push(`地点：${place}`);
+        detail.push(node.once ? "本关定点 · 已生成" : "定点遭遇");
       } else if (type === "event") {
         main = "活动";
         if (place) detail.push(`地点：${place}`);

@@ -70,6 +70,12 @@ test("wiring：content.js 有巡猎入口与渲染分支", () => {
   assert.match(content, /HUNT_REFRESH_MS/);
 });
 
+test("wiring：巡猎 static 节点显示任务中文形态名", () => {
+  assert.match(content, /type === "static"/);
+  assert.match(content, /questEntryOf\(node\.once\)/);
+  assert.match(content, /本关定点 · 已生成/);
+});
+
 test("wiring：styles.js 有巡猎样式且无动画", () => {
   assert.match(styles, /\.hunt-view/);
   assert.match(styles, /\.hunt-next/);

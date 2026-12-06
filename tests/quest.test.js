@@ -173,6 +173,43 @@ test("quest：抓到基础洛托姆后形态按天气/时段判定", () => {
   assert.equal(forms.status, "ready");
 });
 
+test("quest：本关已生成定点时直接去地点", () => {
+  const save = makeSave();
+  save.dex[479] = 1;
+  save.adv.chapter = 49;
+  save.adv.nodes = [{ type: "static", id: 47904, once: "rotom-fan", name: "Les Éoliennes" }];
+  const forms = build(save, { weather: { key: "storm", chapter: 49 } })
+    .cards.find((c) => c.id === "rotom-forms");
+  const fan = forms.entries.find((e) => e.id === "rotom-fan");
+  assert.equal(fan.status, "ready");
+  assert.equal(fan.nodeState, "active");
+  assert.match(fan.statusReason, /本关已生成/);
+  assert.ok(fan.chips.some((c) => c.kind === "node" && c.state === "active"));
+  assert.match(forms.next, /本关已生成：旋转洛托姆/);
+});
+
+test("quest：本关没刷出定点时提示重新进章，条件不足则先等条件", () => {
+  const save = makeSave();
+  save.dex[479] = 1;
+  save.adv.chapter = 49;
+  save.adv.nodes = [{ type: "wild" }];
+  const stormForms = build(save, { weather: { key: "storm", chapter: 49 } })
+    .cards.find((c) => c.id === "rotom-forms");
+  const fan = stormForms.entries.find((e) => e.id === "rotom-fan");
+  assert.equal(fan.status, "ready");
+  assert.equal(fan.nodeState, "absent");
+  assert.match(fan.statusReason, /重新进章重掷/);
+  assert.match(fan.next, /重新进章重掷/);
+  assert.ok(fan.chips.some((c) => c.kind === "node" && c.state === "waiting"));
+
+  const dryForms = build(save, { weather: { key: "sun", chapter: 49 } })
+    .cards.find((c) => c.id === "rotom-forms");
+  const dryFan = dryForms.entries.find((e) => e.id === "rotom-fan");
+  assert.equal(dryFan.status, "conditional");
+  assert.match(dryFan.statusReason, /等天气：雷雨后重新进章/);
+  assert.equal(dryFan.next, "条件满足后重新进章。");
+});
+
 test("quest：天气只在当前章节匹配时采信", () => {
   const save = makeSave();
   save.dex[479] = 1;
