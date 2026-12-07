@@ -79,6 +79,10 @@ galleries 在补徽章前曾差 1 个回合（旧池下第 100 层，真实和�
 07:18 复核：`updatedAt` 到 `23:14:49Z`，`adv.battle.turn` 仍 1，
 `stats.battles` 仍 144734，地下槽位仍是 1 个。
 
+07:26 复核：`updatedAt` 到 `23:24:49Z`，`adv.battle.turn` 仍 1，
+`adv.paused=false`、`speed=4`（没有暂停、速度最快），但 `lastTick` 已 87 分钟没动，
+说明是 `document.hidden` 断言卡在 `Go()` 里，离线补算也不会推进地下/主线。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
