@@ -64,11 +64,23 @@
   });
   const recommendController = self.PokecatchRecommendController.create({
     compute: async (context) => {
-      if (!context || context.blockedReason) {
-        return { ok: false, reason: context?.blockedReason || "no-day" };
+      if (!context?.save) {
+        return {
+          candy: { ok: false, reason: "no-day" },
+          bloc: { ok: false, reason: "no-day" },
+        };
       }
-      if (context.tab === "bloc") return recommender.bloc(context.save, context);
-      return recommender.candy(context.save, context);
+      const candyContext = context.candy || { blockedReason: "no-day" };
+      const blocContext = context.bloc || { blockedReason: "no-day" };
+      const [candy, bloc] = await Promise.all([
+        candyContext.actionable
+          ? recommender.candy(context.save, candyContext)
+          : Promise.resolve({ ok: false, reason: candyContext.blockedReason || "no-day" }),
+        blocContext.actionable
+          ? recommender.bloc(context.save, blocContext)
+          : Promise.resolve({ ok: false, reason: blocContext.blockedReason || "no-day" }),
+      ]);
+      return { candy, bloc };
     },
     signature: recommendSignature,
   });
@@ -166,7 +178,13 @@
   let shadow = null;
   let screen = null;
   let recommendTab = "candy";
+  let recommendReading = false;
   let recommendSpinnerTimer = 0;
+  let currentRecommend = null;
+  let currentRecommendKey = "";
+  let currentRecommendStatus = "idle";
+  let fillConfirm = null;
+  let fillStatus = null;
   let lastSaveText = "";
   let lastSave = null;
   let lastSaveKey = "";
@@ -2630,23 +2648,26 @@
     }
   }
 
-  function readRecommendContext(save) {
-    const base = { tab: recommendTab, save, actionable: false, blockedReason: null };
+  function readCandyContext(save) {
+    const base = { save, actionable: false, blockedReason: null };
     if (!save) return { ...base, blockedReason: "no-day" };
-    if (recommendTab === "candy") {
-      const run = save.candy?.run;
-      if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
-      const pageRoot = document.querySelector("#candy-root");
-      const banner = document.querySelector("#screen-raid .rh-hb.candy") || document.querySelector(".rh-hb.candy");
-      const root = pageRoot || banner;
-      const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
-      const day = pageRoot?.dataset?.day || localDayKey();
-      const type = typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type || null;
-      if (save.candy?.played === day) return { ...base, day, type, floor: 1, blockedReason: "played" };
-      if (!type) return { ...base, day, blockedReason: "no-day" };
-      writeRecommendCache(day, { candy: { type } });
-      return { ...base, day, type, floor: 1, actionable: true };
-    }
+    const run = save.candy?.run;
+    if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
+    const pageRoot = document.querySelector("#candy-root");
+    const banner = document.querySelector("#screen-raid .rh-hb.candy") || document.querySelector(".rh-hb.candy");
+    const root = pageRoot || banner;
+    const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
+    const day = pageRoot?.dataset?.day || localDayKey();
+    const type = typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type || null;
+    if (save.candy?.played === day) return { ...base, day, type, floor: 1, blockedReason: "played" };
+    if (!type) return { ...base, day, blockedReason: "no-day" };
+    writeRecommendCache(day, { candy: { type } });
+    return { ...base, day, type, floor: 1, actionable: true };
+  }
+
+  function readBlocContext(save) {
+    const base = { save, actionable: false, blockedReason: null };
+    if (!save) return { ...base, blockedReason: "no-day" };
     const day = localDayKey();
     const last = save.bloc?.last;
     const dom = last?.day === day ? { boss: last.boss, taste: last.taste } : readBossDom();
@@ -2666,13 +2687,18 @@
     return { ...base, day, boss: dom.boss, taste: dom.taste, actionable: true };
   }
 
+  function readRecommendContext(save) {
+    return { save, candy: readCandyContext(save), bloc: readBlocContext(save) };
+  }
+
   function recommendSignature(context) {
     const mons = (context?.save?.mons || []).map((mon) => JSON.stringify([
       mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
       mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
     ])).join("|");
     return [
-      context?.tab, context?.day, context?.type, context?.floor, context?.boss, context?.taste,
+      context?.candy?.day, context?.candy?.type, context?.candy?.floor,
+      context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, mons,
     ].join(";");
@@ -2682,17 +2708,20 @@
     const context = readRecommendContext(save);
     recommendController.updateContext(context);
     const snapshot = recommendController.snapshot();
-    const blocked = context.blockedReason ? { ok: false, reason: context.blockedReason } : null;
-    const result = blocked || (snapshot.result?.context?.tab === recommendTab ? snapshot.result : null);
     return {
       tab: recommendTab,
-      status: snapshot.status,
-      result,
+      status: recommendReading ? "computing" : snapshot.status,
+      result: snapshot.result,
       at: snapshot.at,
       error: snapshot.error,
       stale: snapshot.stale,
       context,
-      actionable: context.actionable,
+      actionable: context.candy.actionable || context.bloc.actionable,
+      current: currentRecommend,
+      currentStatus: currentRecommendStatus,
+      currentStale: !!currentRecommend && currentRecommendKey !== recommendSignature(context),
+      fillConfirm,
+      fillStatus,
     };
   }
 
@@ -2727,18 +2756,284 @@
     else stopRecommendSpinner();
   }
 
-  function refreshRecommend() {
+  function openGameTab(name) {
+    const tab = document.querySelector(`#tabs [data-screen="${name}"]`);
+    if (!tab) return false;
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      tab.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, button: 0, isPrimary: true,
+      }));
+    }
+    tab.click();
+    return true;
+  }
+
+  async function openRaidHomeForRecommend() {
+    if (!document.querySelector("#screen-raid.active") && !openGameTab("raid")) return false;
+    const ready = !!(await waitFor(() => {
+      if (!document.querySelector("#screen-raid.active")) return null;
+      const candy = document.querySelector(".rh-hb.candy [data-type]");
+      const banner = document.querySelector(".rh-hb.bloc");
+      return candy && banner && bossFromText(banner.textContent || "") &&
+        tasteFromDom(banner, banner) ? true : null;
+    }, 8000));
+    if (ready) await delay(250);
+    return ready;
+  }
+
+  function refreshCurrent(force = true) {
     const save = readSave();
     const context = readRecommendContext(save);
-    recommendController.updateContext(context);
-    if (!context.actionable) {
-      renderRecommend(save);
+    const key = recommendSignature(context);
+    if (!force && key === currentRecommendKey && currentRecommend) return;
+    currentRecommendStatus = "computing";
+    renderRecommend(save);
+    currentRecommend = recommender.current(save, context);
+    currentRecommendKey = key;
+    currentRecommendStatus = "ready";
+    renderRecommend(save);
+  }
+
+  let fillPointerId = 1;
+
+  function pointerActivate(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const pointerId = fillPointerId++;
+    const init = {
+      bubbles: true, cancelable: true, button: 0, pointerId,
+      isPrimary: true, pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+    };
+    el.dispatchEvent(new PointerEvent("pointerdown", init));
+    document.dispatchEvent(new PointerEvent("pointerup", init));
+    el.click();
+    return true;
+  }
+
+  function pickerTeam() {
+    return [...document.querySelectorAll("#evt-team .slot.filled[data-uid]")]
+      .map((slot) => slot.dataset.uid);
+  }
+
+  async function clearPickerTeam() {
+    let left = pickerTeam().length;
+    while (left > 0) {
+      const slot = document.querySelector("#evt-team .slot.filled[data-uid]");
+      if (!slot) throw new Error("找不到要移除的队伍槽");
+      pointerActivate(slot);
+      const next = await waitFor(() => {
+        const count = pickerTeam().length;
+        return count < left ? { count } : null;
+      }, 2500);
+      if (!next) throw new Error("移除队伍成员失败");
+      left = next.count;
+    }
+  }
+
+  async function pickerCell(uid, mon) {
+    const direct = document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`);
+    if (direct) return direct;
+    const input = document.querySelector("#evt-search");
+    if (!input) return null;
+    const entry = mon?.id != null ? self.PokecatchBattleData?.pokemon?.[mon.id] : null;
+    const base = mon?.base ?? entry?.base ?? entry?.num;
+    const queries = [
+      mon?.name,
+      mon?.id != null ? String(mon.id) : "",
+      base != null ? String(base) : "",
+      String(uid),
+    ].filter(Boolean);
+    for (const query of queries) {
+      input.value = query;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const cell = await waitFor(() =>
+        document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`), 1800);
+      if (cell) return cell;
+    }
+    return null;
+  }
+
+  async function addPickerTeam(target, monOf) {
+    for (const uid of target) {
+      const mon = monOf(uid);
+      const cell = await pickerCell(uid, mon);
+      if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}`);
+      if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
+      pointerActivate(cell);
+      const added = await waitFor(() =>
+        document.querySelector(`#evt-team .slot.filled[data-uid="${uid}"]`), 2500);
+      if (!added) throw new Error(`填入 ${mon?.name || uid} 失败`);
+    }
+  }
+
+  async function closeTeamPicker() {
+    const close = document.querySelector("#evt-pick [data-evt-close]");
+    if (close) close.click();
+    await waitFor(() => !document.querySelector("#evt-pick.open"), 1200);
+  }
+
+  async function openTeamPicker(kind) {
+    if (document.querySelector("#evt-pick.open")) await closeTeamPicker();
+    const selector = kind === "candy" ? "[data-cr-team]" : "[data-bb-team]";
+    if (!document.querySelector(selector)) {
+      if (!document.querySelector("#screen-raid.active")) {
+        openGameTab("raid");
+      }
+      let banner = document.querySelector(kind === "candy" ? ".rh-hb.candy" : ".rh-hb.bloc");
+      if (!banner) {
+        const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
+        if (back) {
+          pointerActivate(back);
+          await waitFor(() =>
+            document.querySelector(".rh-hb.candy") || document.querySelector(".rh-hb.bloc"), 3000);
+        }
+        banner = document.querySelector(kind === "candy" ? ".rh-hb.candy" : ".rh-hb.bloc");
+      }
+      if (!banner) throw new Error("找不到 Raid 首页里的对应入口");
+      pointerActivate(banner);
+      await waitFor(() => document.querySelector(selector), 5000);
+    }
+    const button = document.querySelector(selector);
+    if (!button) throw new Error("找不到打开队伍选择器的按钮");
+    pointerActivate(button);
+    const open = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
+    if (!open) throw new Error("队伍选择器没有打开");
+  }
+
+  function fillPlanMessage(plan) {
+    if (!plan) return "推荐队伍不可用";
+    if (plan.reason === "count") return `推荐只有 ${plan.actual} 只，需要 ${plan.expected} 只，未填入`;
+    if (plan.reason === "missing") return `推荐里有 ${plan.missing.length} 只不在当前可选盒子，未填入`;
+    if (plan.reason === "duplicate" || plan.reason === "duplicate-key") return "推荐里有重复个体，未填入";
+    if (plan.reason === "conflict") return "推荐里有不能同队的个体，未填入";
+    return "推荐队伍不可用";
+  }
+
+  async function runTeamFill(kind, result) {
+    const target = Array.isArray(result.order) ? result.order : [];
+    const capacity = kind === "candy" ? 6 : 10;
+    const save = readSave();
+    const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
+    for (const mon of result.team || []) byUid.set(mon.uid, { ...byUid.get(mon.uid), ...mon });
+    const monOf = (uid) => byUid.get(uid) || null;
+    const available = new Set(byUid.keys());
+    await openTeamPicker(kind);
+    const original = pickerTeam();
+    let restored = false;
+    try {
+      const plan = self.PokecatchTeamFill.plan({
+        target,
+        current: original,
+        capacity,
+        available,
+        keyOf: (uid) => {
+          const mon = byUid.get(uid);
+          return mon ? recommender.keyOf(mon) : uid;
+        },
+      });
+      if (!plan.ok) {
+        await closeTeamPicker();
+        throw new Error(fillPlanMessage(plan));
+      }
+      if (plan.unchanged) {
+        await closeTeamPicker();
+        return { ok: true, unchanged: true, count: target.length };
+      }
+      try {
+        const inTeam = new Set(original);
+        for (const uid of target) {
+          if (inTeam.has(uid)) continue;
+          const mon = monOf(uid);
+          const cell = await pickerCell(uid, mon);
+          if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}`);
+          if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
+        }
+        await clearPickerTeam();
+        await addPickerTeam(target, monOf);
+        if (pickerTeam().join("|") !== target.join("|")) {
+          throw new Error("选择器内的顺序与推荐顺序不一致");
+        }
+        await closeTeamPicker();
+        const verified = await waitFor(() => {
+          const current = readSave();
+          const ids = current?.eventTeams?.[kind] || [];
+          return ids.join("|") === target.join("|") ? true : null;
+        }, 4000);
+        if (!verified) throw new Error("存档里的 eventTeams 与推荐顺序不一致");
+        return { ok: true, count: target.length };
+      } catch (error) {
+        try {
+          if (!document.querySelector("#evt-pick.open")) await openTeamPicker(kind);
+          await clearPickerTeam();
+          await addPickerTeam(original, monOf);
+          await closeTeamPicker();
+          const current = readSave();
+          restored = (current?.eventTeams?.[kind] || []).join("|") === original.join("|");
+        } catch (rollbackError) {
+          restored = false;
+        }
+        throw new Error(`${error.message}${restored ? "；已恢复原队伍" : "；恢复原队伍失败，请手动检查"}`);
+      }
+    } finally {
+      if (document.querySelector("#evt-pick.open")) await closeTeamPicker().catch(() => {});
+    }
+  }
+
+  async function fillRecommendedTeam(kind) {
+    const snapshot = recommendController.snapshot();
+    const result = snapshot.result?.[kind];
+    const context = readRecommendContext(readSave())[kind];
+    const capacity = kind === "candy" ? 6 : 10;
+    if (!result?.ok || result.team.length !== capacity || !context.actionable) {
+      fillConfirm = null;
+      fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
+      renderRecommend(readSave());
       return;
     }
+    fillConfirm = null;
+    fillStatus = { kind, status: "filling", text: "正在填入游戏原生队伍…" };
+    renderRecommend(readSave());
+    try {
+      const outcome = await runTeamFill(kind, result);
+      fillStatus = {
+        kind,
+        status: "done",
+        text: outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`,
+      };
+      refreshCurrent(true);
+    } catch (error) {
+      fillStatus = { kind, status: "error", text: error?.message || "填入失败" };
+      renderRecommend(readSave());
+    }
+  }
+
+  async function refreshRecommend() {
+    let save = readSave();
+    let context = readRecommendContext(save);
+    recommendController.updateContext(context);
+    const busy = context.candy.blockedReason === "run-active";
+    const needNavigation = !busy &&
+      (context.candy.blockedReason === "no-day" || context.bloc.blockedReason === "no-day");
+    if (needNavigation) {
+      recommendReading = true;
+      renderRecommend(save);
+      await openRaidHomeForRecommend();
+      recommendReading = false;
+      save = readSave();
+      context = readRecommendContext(save);
+      recommendController.updateContext(context);
+      renderRecommend(save);
+    }
+    if (!context.candy.actionable && !context.bloc.actionable) return;
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {
-      if (screen === "recommend") renderRecommend(readSave());
+      if (screen === "recommend") {
+        refreshCurrent(true);
+        renderRecommend(readSave());
+      }
     });
   }
 
@@ -3185,8 +3480,30 @@
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
         recommendTab = recTab.dataset.recTab === "bloc" ? "bloc" : "candy";
-        recommendController.cancel();
         renderRecommend(readSave());
+        return;
+      }
+      const recFill = target.closest("[data-rec-fill]");
+      if (recFill) {
+        fillConfirm = recFill.dataset.recFill === "bloc" ? "bloc" : "candy";
+        fillStatus = null;
+        renderRecommend(readSave());
+        return;
+      }
+      const recFillCancel = target.closest("[data-rec-fill-cancel]");
+      if (recFillCancel) {
+        fillConfirm = null;
+        renderRecommend(readSave());
+        return;
+      }
+      const recFillConfirm = target.closest("[data-rec-fill-confirm]");
+      if (recFillConfirm) {
+        fillRecommendedTeam(recFillConfirm.dataset.recFillConfirm);
+        return;
+      }
+      const recCurrent = target.closest("[data-rec-current-refresh]");
+      if (recCurrent) {
+        refreshCurrent(true);
         return;
       }
       const recRefresh = target.closest("[data-rec-refresh]");

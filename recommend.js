@@ -69,6 +69,37 @@
       };
     }
 
+    function currentTeam(save, key) {
+      if (key === "candy" && save?.candy?.run?.mons?.length) {
+        return save.candy.run.mons.map((mon) => ({ ...mon, uid: mon.src || mon.uid }));
+      }
+      const uids = key === "candy" ? save?.eventTeams?.candy : save?.eventTeams?.bloc;
+      const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
+      return (Array.isArray(uids) ? uids : []).map((uid) => byUid.get(uid)).filter(Boolean);
+    }
+
+    function candyFloors(save, context) {
+      const cap = maxDex(save);
+      const floors = [];
+      for (let offset = 0; offset < CANDY_FLOORS; offset++) {
+        const number = (Number(context.floor) || 1) + offset;
+        if (number % (data.candyRun?.STEP || 5) === 0) continue;
+        const floor = battle.candyFloor(context.day, context.type, number, cap);
+        if (!floor.team.length) continue;
+        const weight = 1 / (1 + offset * 0.18);
+        for (const id of floor.team) {
+          const entry = dex[id];
+          if (!entry) continue;
+          floors.push({
+            mon: { id, level: floor.level, rank: floor.rank, statMult: floor.statMult },
+            types: entry.types,
+            weight,
+          });
+        }
+      }
+      return floors;
+    }
+
     function matchupScore(mon, enemy) {
       const enemyMon = enemy.mon;
       const enemyTypes = enemy.types || dex[enemyMon.id]?.types || [];
@@ -197,6 +228,9 @@
           : index === 0 ? "首发" : "模拟评分";
         return { ...candidateInfo(row.source), score: row.score, reason };
       });
+      const finalPlan = chosen.length
+        ? battle.blocBossPlan(chosen.map((row) => row.source), context.boss, context.taste, context.day)
+        : null;
       return {
         ok: true,
         team,
@@ -204,6 +238,7 @@
         warnings,
         candidates: pool.length,
         context: { ...context },
+        prediction: makePrediction(finalPlan, context),
       };
     }
 
@@ -223,24 +258,7 @@
       }
 
       const size = data.candyRun?.TEAM || CANDY_SIZE;
-      const cap = maxDex(save);
-      const floors = [];
-      for (let offset = 0; offset < CANDY_FLOORS; offset++) {
-        const number = (Number(context.floor) || 1) + offset;
-        if (number % (data.candyRun?.STEP || 5) === 0) continue;
-        const floor = battle.candyFloor(context.day, context.type, number, cap);
-        if (!floor.team.length) continue;
-        const weight = 1 / (1 + offset * 0.18);
-        for (const id of floor.team) {
-          const entry = dex[id];
-          if (!entry) continue;
-          floors.push({
-            mon: { id, level: floor.level, rank: floor.rank, statMult: floor.statMult },
-            types: entry.types,
-            weight,
-          });
-        }
-      }
+      const floors = candyFloors(save, context);
 
       const scored = pool.map((mon) => {
         const score = floors.reduce((total, enemy) =>
@@ -273,9 +291,66 @@
         ok: true,
         team: team.map(({ source, ...row }) => row),
         order: team.map((row) => row.uid),
+        score: team.reduce((total, row) => total + row.score, 0),
         warnings,
         candidates: scored.length,
         context: { ...context, floor: Number(context.floor) || 1 },
+      };
+    }
+
+    function currentCandy(save, context) {
+      if (!context?.day || !context.type) return { ok: false, reason: "no-day" };
+      const team = currentTeam(save, "candy");
+      if (!team.length) return { ok: false, reason: "no-team", team: [], score: 0 };
+      const floors = candyFloors(save, context);
+      const rows = team.map((mon) => ({
+        ...candidateInfo(mon),
+        score: floors.reduce((total, enemy) => total + matchupScore(mon, enemy) * enemy.weight, 0),
+      }));
+      return {
+        ok: true,
+        team: rows,
+        order: rows.map((row) => row.uid),
+        score: rows.reduce((total, row) => total + row.score, 0),
+      };
+    }
+
+    function makePrediction(plan, context) {
+      if (!plan) return null;
+      const steps = context.taste === (data.blocBoss?.MULTI?.TASTE || "all")
+        ? data.blocBoss.MULTI.STEPS
+        : data.blocBoss.STEPS;
+      const stage = steps[Math.min(plan.step, steps.length - 1)];
+      const roman = stage?.r ? ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"][stage.r] : "";
+      return {
+        step: plan.step,
+        pct: Math.round(plan.pct * 100),
+        allKo: plan.allKo,
+        label: stage ? (stage.r ? `阶${roman}` : `Lv.${stage.lv}`) : "",
+        items: plan.items || {},
+      };
+    }
+
+    function currentBloc(save, context) {
+      if (!context?.day || !context.boss) return { ok: false, reason: "no-day" };
+      if (save?.bloc?.played === context.day) return { ok: false, reason: "played" };
+      if (!dex[context.boss] || !battle.bossAt) return { ok: false, reason: "no-day" };
+      const team = currentTeam(save, "bloc");
+      if (!team.length) return { ok: false, reason: "no-team", team: [] };
+      const plan = battle.blocBossPlan(team, context.boss, context.taste, context.day);
+      return {
+        ok: true,
+        team: team.map(candidateInfo),
+        order: team.map((mon) => mon.uid),
+        prediction: makePrediction(plan, context),
+      };
+    }
+
+    function current(save, context) {
+      if (!context) return { candy: { ok: false, reason: "no-day" }, bloc: { ok: false, reason: "no-day" } };
+      return {
+        candy: currentCandy(save, context.candy || {}),
+        bloc: currentBloc(save, context.bloc || {}),
       };
     }
 
@@ -283,6 +358,8 @@
       eligible,
       candy,
       bloc,
+      current,
+      currentTeam,
       maxDex,
       keyOf,
     };

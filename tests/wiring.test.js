@@ -338,6 +338,8 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.ok(scripts.indexOf("battle-data.js") < scripts.indexOf("battle-model.js"));
   assert.ok(scripts.indexOf("battle-model.js") < scripts.indexOf("recommend.js"));
   assert.ok(scripts.indexOf("recommend-controller.js") < scripts.indexOf("content.js"));
+  assert.ok(scripts.indexOf("team-fill.js") > scripts.indexOf("recommend-controller.js"));
+  assert.ok(scripts.indexOf("team-fill.js") < scripts.indexOf("content.js"));
   assert.match(content, /show-recommend/);
   assert.match(content, /screen === "recommend"/);
   assert.match(content, /data-rec-refresh/);
@@ -348,5 +350,17 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /\.rh-hb\.candy/);
   assert.match(content, /\.rh-hb\.bloc/);
   assert.match(content, /pokecatch-egg-lens-recommend-context/);
+  assert.match(content, /openRaidHomeForRecommend/);
+  assert.match(content, /openGameTab\("raid"\)/);
+  assert.match(content, /#tabs \[data-screen="\$\{name\}"\]/);
+  assert.match(content, /data-rec-current-refresh/);
+  assert.match(content, /recommender\.current/);
+  assert.match(content, /refreshCurrent/);
+  assert.match(content, /data-rec-tab/);
+  assert.match(content, /data-rec-fill/);
+  assert.match(content, /PokecatchTeamFill\.plan/);
+  assert.match(content, /#evt-pick/);
+  assert.match(content, /data-cr-team/);
+  assert.match(content, /data-bb-team/);
   assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
 });

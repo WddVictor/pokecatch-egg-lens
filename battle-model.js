@@ -204,6 +204,47 @@
       return isMulti(taste) ? bloc.MULTI.STEPS : bloc.STEPS;
     }
 
+    function tasteItem(taste) {
+      const stat = favoriteStat(taste);
+      const flavor = cfg.tastes?.FLAVORS?.[stat];
+      return flavor ? `taste-${flavor}` : "mystery-candy";
+    }
+
+    function lootAt(day, taste, step) {
+      const row = stepsOf(taste)[step];
+      if (!row) return [];
+      const loot = [];
+      if (row.g) {
+        if (!isMulti(taste)) {
+          loot.push([tasteItem(taste), row.g]);
+        } else {
+          const prior = stepsOf(taste).slice(1, step)
+            .reduce((sum, item) => sum + (item.g || 0), 0);
+          const offset = hash(`blocall|${day}`) % TASTE_STATS.length;
+          const counts = {};
+          for (let index = 0; index < row.g; index++) {
+            const stat = TASTE_STATS[(offset + prior + index) % TASTE_STATS.length];
+            counts[stat] = (counts[stat] || 0) + 1;
+          }
+          for (const stat of TASTE_STATS) {
+            if (counts[stat]) loot.push([tasteItem(stat), counts[stat]]);
+          }
+        }
+      }
+      if (row.rb) loot.push(["mystery-candy", row.rb]);
+      return loot;
+    }
+
+    function lootTotal(day, taste, step) {
+      const items = {};
+      for (let index = 1; index <= step; index++) {
+        for (const [key, count] of lootAt(day, taste, index)) {
+          items[key] = (items[key] || 0) + count;
+        }
+      }
+      return items;
+    }
+
     function bossAt(boss, index, taste) {
       const entry = entryOf(boss);
       const step = stepsOf(taste)[index];
@@ -347,7 +388,7 @@
         rb,
         allKo,
         dur: allKo ? lastAt : bloc.RIPOSTE_S,
-        items: {},
+        items: lootTotal(day, taste, step),
       };
     }
 

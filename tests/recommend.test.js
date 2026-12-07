@@ -110,6 +110,30 @@ test("keyOf：基础形态与单形态按同一基础去重", () => {
   assert.notEqual(recommend.keyOf({ id: 25 }), recommend.keyOf({ id: 25, shiny: true }));
 });
 
+test("current：读取当前页面队伍并分别给出糖果与首领结果", () => {
+  const mons = Array.from({ length: 12 }, (_, index) => ({
+    uid: `m${index}`,
+    id: [25, 6, 9, 65, 68, 94, 143, 149, 3, 12, 18, 59][index],
+    level: 100,
+    rank: 0,
+  }));
+  const save = {
+    mons,
+    eventTeams: { candy: mons.slice(0, 6).map((mon) => mon.uid), bloc: mons.slice(0, 10).map((mon) => mon.uid) },
+    dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
+  };
+  const result = recommend.current(save, {
+    candy: { day: "2026-12-07", type: "fire", floor: 1 },
+    bloc: { day: "2026-12-07", boss: 143, taste: "spicy" },
+  });
+  assert.equal(result.candy.ok, true);
+  assert.equal(result.candy.team.length, 6);
+  assert.ok(Number.isFinite(result.candy.score));
+  assert.equal(result.bloc.ok, true);
+  assert.equal(result.bloc.team.length, 10);
+  assert.equal(typeof result.bloc.prediction.step, "number");
+});
+
 test("bloc：返回 10 只并给出顺序，同一输入结果一致", async () => {
   const mons = Array.from({ length: 12 }, (_, index) => ({
     uid: `m${index}`,
@@ -124,6 +148,9 @@ test("bloc：返回 10 只并给出顺序，同一输入结果一致", async () 
   assert.equal(a.team.length, 10);
   assert.deepEqual(a.order, b.order);
   assert.equal(new Set(a.order).size, 10);
+  assert.equal(typeof a.prediction.step, "number");
+  assert.match(a.prediction.label, /^(Lv\.|阶)/);
+  if (a.prediction.step > 0) assert.ok(Object.keys(a.prediction.items).length > 0);
 });
 
 test("bloc：候选不足时返回部分队伍并警告", async () => {

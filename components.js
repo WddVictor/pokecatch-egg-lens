@@ -47,6 +47,8 @@
         return `${base}/assets/pokemon/art/shiny/still/${encodeURIComponent(id)}.png`;
       case "berry":
         return `${base}/assets/items/belue-berry.png`;
+      case "item":
+        return `${base}/assets/items/${encodeURIComponent(id)}.png`;
       default:
         return "";
     }
@@ -957,19 +959,27 @@
     }
 
     function recommendPanel(model) {
-      const tab = model?.tab === "bloc" ? "bloc" : "candy";
       const status = model?.status || "idle";
       const result = model?.result || null;
       const error = model?.error || "";
       const stale = !!(result && (model?.stale || result?.stale));
       const context = model?.context || null;
-      const actionable = model?.actionable !== false;
-      const reasonText = {
-        "no-day": "先打开游戏里的对应页面，再点右上角刷新。",
-        "run-active": "今天的挑战进行中，队伍已锁定，结束后才能重新推荐。",
+      const typeNames = {
+        normal: "普通", fire: "火", water: "水", grass: "草", electric: "电", ice: "冰",
+        fighting: "格斗", poison: "毒", ground: "地面", flying: "飞行", psychic: "超能",
+        bug: "虫", rock: "岩石", ghost: "幽灵", dragon: "龙", dark: "恶", steel: "钢", fairy: "妖精",
+      };
+      const reasonText = (reason) => ({
+        "no-day": "没读到当天状态；点刷新会自动切到 Raid 首页读取。",
+        "run-active": "今天的挑战进行中，队伍已锁定。",
         played: "今天已经完成，明天再来。",
         "no-team": "没有可参赛的宝可梦。",
-      }[result?.reason] || error;
+      }[reason] || error || "暂时无法推荐");
+      const tab = model?.tab === "bloc" ? "bloc" : "candy";
+      const sections = [
+        { key: "candy", title: "糖果工厂", size: 6, data: result?.candy, ctx: context?.candy },
+        { key: "bloc", title: "宝可方块首领", size: 10, data: result?.bloc, ctx: context?.bloc },
+      ];
       const tabs = ["candy", "bloc"].map((key) => {
         const label = key === "candy" ? "糖果工厂" : "宝可方块首领";
         return `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${label}</button>`;
@@ -977,38 +987,83 @@
       const refresh = status === "computing"
         ? `<span class="rec-spinner" data-rec-spinner aria-label="计算中"></span>`
         : `<span class="rec-refresh-ic" aria-hidden="true">↻</span>${stale ? '<i class="rec-stale" data-rec-stale></i>' : ""}`;
-      let body = "";
-      if (status === "computing") {
-        body = `<div class="rec-state"><span class="rec-spinner" data-rec-spinner></span>正在计算推荐…</div>`;
-      } else if (status === "error") {
-        body = `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>`;
-      } else if (result?.ok === false) {
-        body = `<div class="rec-state">${esc(reasonText || "暂时无法推荐")}</div>`;
-      } else if (result?.ok) {
-        const team = Array.isArray(result.team) ? result.team : [];
-        const warns = (result.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
-        body = `<div class="rec-summary">`
-          + `<span>推荐 ${team.length} 只</span>`
-          + (context?.type ? `<span>今日属性 ${esc(context.type)}</span>` : "")
-          + (context?.boss ? `<span>首领 #${esc(context.boss)}</span>` : "")
-          + (model?.at ? `<span>更新于 ${esc(clockOf(model.at))}</span>` : "")
-          + `</div>`
-          + (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
-          + `<div class="rec-team">${team.map((mon, index) => `
-              <div class="rec-mon" data-uid="${esc(mon.uid)}">
-                <b class="rec-order">${index + 1}</b>
-                <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
-                <span class="rec-name">${esc(mon.name || `#${mon.id}`)}</span>
-                <span class="rec-meta">Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}</span>
-                <span class="rec-reason">${esc(mon.reason || "")}</span>
-              </div>`).join("")}</div>`;
-      } else {
-        body = `<div class="rec-state">${actionable ? "点击右上角刷新图标获取推荐。" : "当前没有可行动的挑战。"}</div>`;
-      }
+      const itemNames = {
+        "taste-spicy": "红色宝可方块", "taste-sour": "黄色宝可方块", "taste-dry": "蓝色宝可方块",
+        "taste-bitter": "绿色宝可方块", "taste-sweet": "粉红色宝可方块", "mystery-candy": "彩虹宝可方块",
+      };
+      const teamGrid = (team) => `<div class="rec-grid">${(team || []).map((mon, index) => `
+        <span class="rec-mon" data-uid="${esc(mon.uid)}" title="${esc([
+          mon.reason, `Lv.${mon.level}`, mon.rank ? `${mon.rank}阶` : "",
+        ].filter(Boolean).join(" · "))}">
+          <b class="rec-order">${index + 1}</b>
+          <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
+          <span class="rec-name">${esc(mon.name || `#${mon.id}`)}</span>
+          <small class="rec-lv">${esc(mon.level)}${mon.rank ? `·${esc(mon.rank)}` : ""}</small>
+        </span>`).join("")}</div>`;
+      const predictionLine = (prediction) => {
+        if (!prediction) return "";
+        const loot = Object.entries(prediction.items || {}).filter(([, count]) => count > 0);
+        return `<div class="rec-prediction">${prediction.allKo
+          ? `预计打空 ${prediction.step} 条血条后被击倒`
+          : `预计打空 ${prediction.step} 条血条 · 停在 ${esc(prediction.label)} · 剩余 ${prediction.pct}%`}`
+          + `${loot.length ? `<span class="rec-loot-row">预计获得${loot.map(([key, count]) => `
+            <span class="rec-loot" title="${esc(itemNames[key] || key)} ×${count}">
+              <img src="${esc(assetUrl("item", key))}" alt=""><b>×${count}</b>
+            </span>`).join("")}</span>` : ""}`
+          + `</div>`;
+      };
+      const scoreLine = (data, key) => key === "candy" && data?.ok && Number.isFinite(data.score)
+        ? `<div class="rec-score">相对强度 ${Math.round(data.score)}</div>` : "";
+      const sectionHtml = (section) => {
+        const data = section.data;
+        const current = model?.current?.[section.key];
+        const ctx = section.ctx || {};
+        const meta = section.key === "candy"
+          ? (ctx.type ? `今日属性 ${esc(typeNames[ctx.type] || ctx.type)}` : "未读取当天属性")
+          : (ctx.boss ? `首领 #${esc(ctx.boss)}` : "未读取当天首领");
+        const currentBody = current?.ok
+          ? teamGrid(current.team) + predictionLine(current.prediction) + scoreLine(current, section.key)
+          : `<div class="rec-state">${current?.ok === false ? esc(reasonText(current.reason)) : "点击小刷新读取当前队伍。"}</div>`;
+        const currentHead = `<div class="rec-subhead"><b>当前队伍</b>`
+          + `<button class="rec-current-refresh" data-rec-current-refresh type="button" title="刷新当前队伍预测" aria-label="刷新当前队伍预测">`
+          + `${model?.currentStatus === "computing" ? '<span class="rec-spinner" data-rec-spinner></span>' : "↻"}`
+          + `${model?.currentStale ? '<i class="rec-stale" data-rec-current-stale></i>' : ""}</button>`
+          + `<em>${current?.ok ? `${current.team.length}/${section.size}` : ""}</em></div>`;
+        let recommendedBody = "";
+        if (data?.ok === false) {
+          recommendedBody = `<div class="rec-state">${esc(reasonText(data.reason))}</div>`;
+        } else if (data?.ok) {
+          const warns = (data.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
+          recommendedBody = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
+            + teamGrid(data.team) + predictionLine(data.prediction) + scoreLine(data, section.key);
+        } else if (status === "computing") {
+          recommendedBody = `<div class="rec-state">正在计算…</div>`;
+        } else {
+          recommendedBody = `<div class="rec-state">点击刷新图标读取游戏页面。</div>`;
+        }
+        const canFill = data?.ok && data.team.length === section.size && ctx.actionable;
+        const fillButton = canFill
+          ? `<button class="rec-fill" data-rec-fill="${section.key}" type="button">填入</button>` : "";
+        const confirm = model?.fillConfirm === section.key
+          ? `<div class="rec-fill-confirm"><span>将覆盖游戏内当前${section.key === "candy" ? "糖果" : "首领"}队伍，只填队，不开始挑战。</span>`
+            + `<button type="button" data-rec-fill-confirm="${section.key}">确认填入</button>`
+            + `<button type="button" data-rec-fill-cancel>取消</button></div>`
+          : "";
+        const fillNotice = model?.fillStatus?.kind === section.key
+          ? `<div class="rec-fill-status" data-state="${esc(model.fillStatus.status)}">${esc(model.fillStatus.text)}</div>`
+          : "";
+        return `<section class="rec-section" data-rec-section="${section.key}">`
+          + `<div class="rec-section-head"><h3>${section.title}</h3><span>${meta}</span>`
+          + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
+          + currentHead + currentBody
+          + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}${fillNotice}</section>`;
+      };
       return `<div class="recommend-view">`
         + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
         + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
-        + `<div data-rec-view>${body}</div></div>`;
+        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页后即可推荐"}</div>`
+        + (status === "error" ? `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>` : "")
+        + `<div data-rec-view>${sections.filter((section) => section.key === tab).map(sectionHtml).join("")}</div></div>`;
     }
 
     return {
