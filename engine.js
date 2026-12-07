@@ -1,7 +1,7 @@
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.PokecatchEggEngine = factory();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./save-wire.js"));
+  else root.PokecatchEggEngine = factory(root.PokecatchSaveWire);
+})(typeof self !== "undefined" ? self : this, function (saveWire) {
   const REGIONS = {
     kanto: [1, 151],
     johto: [152, 251],
@@ -120,7 +120,10 @@
 
     function readSave(raw) {
       const value = typeof raw === "string" ? JSON.parse(raw) : raw;
-      return value && typeof value === "object" ? value : null;
+      const save = value && typeof value === "object" ? value : null;
+      return save && saveWire && typeof saveWire.unpack === "function"
+        ? saveWire.unpack(save)
+        : save;
     }
 
     // 只看会改变蛋镜输出的字段；存档的时间戳推进、统计等不应触发整盘重绘。

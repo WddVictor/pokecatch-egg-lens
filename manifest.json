@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机和巡猎。",
   "permissions": [
     "debugger"
@@ -15,6 +15,7 @@
         "https://pokecatch-online.app/*"
       ],
       "js": [
+        "save-wire.js",
         "data.js",
         "engine.js",
         "dex-planner.js",

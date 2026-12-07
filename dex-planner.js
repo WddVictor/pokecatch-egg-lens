@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./engine.js").REGIONS);
+    module.exports = factory(require("./engine.js").REGIONS, require("./save-wire.js"));
   } else {
-    root.PokecatchDexPlanner = factory(root.PokecatchEggEngine.REGIONS);
+    root.PokecatchDexPlanner = factory(root.PokecatchEggEngine.REGIONS, root.PokecatchSaveWire);
   }
-})(typeof self !== "undefined" ? self : this, function (regions) {
+})(typeof self !== "undefined" ? self : this, function (regions, saveWire) {
   // 章节编号与 100 级以下的道馆上限取自本地游戏客户端。
   const STORY = {
     kanto: { name: "关都", start: 0, league: [9, 13], caps: [[0, 20], [1, 24], [2, 30], [3, 38], [4, 46], [5, 54], [6, 62], [7, 70], [8, 75], [9, 83], [10, 88], [11, 93], [12, 95]] },
@@ -29,20 +29,19 @@
     "thunder-stone": "雷之石", "up-grade": "升级数据", "water-stone": "水之石",
   };
 
-  function pcMons(save) {
-    if (Array.isArray(save.mons)) return save.mons;
-    if (save.fmt !== 2 || !Array.isArray(save.mz?.m)) return null;
+  function normalize(save) {
+    return save && saveWire && typeof saveWire.unpack === "function"
+      ? saveWire.unpack(save)
+      : save;
+  }
 
-    // 图鉴键和背包在压缩存档中保留原位，只解开筛选所需的个体字段。
-    return save.mz.m.map((entry) => {
-      if (!Array.isArray(entry)) return entry;
-      const [uid, id, level, , region, , , extra] = entry;
-      return { uid, id, level, reg: save.mz.r?.[region], rank: extra?.rank, shiny: extra?.shiny };
-    });
+  function pcMons(save) {
+    return Array.isArray(save?.mons) ? save.mons : null;
   }
 
   // 已拥有的物种：PC、培育屋和地下洞窟都算，蛋与空位忽略。
   function ownedIds(save) {
+    save = normalize(save);
     const ids = new Set();
     if (!save) return ids;
     const add = (mon) => {
@@ -159,6 +158,7 @@
     const nameOf = (id) => data.pokemon[id]?.name || `#${id}`;
 
     function analyze(save, now = Date.now(), regionKey) {
+      save = normalize(save);
       if (!save || !save.dex || typeof save.dex !== "object") return null;
       const pc = pcMons(save);
       if (!pc) return null;

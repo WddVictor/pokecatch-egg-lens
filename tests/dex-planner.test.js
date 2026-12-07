@@ -120,14 +120,22 @@ test("ownedIds：汇总 PC、培育屋与地下洞窟的物种", () => {
   assert.deepEqual([...planner.ownedIds(save)].sort((a, b) => a - b), [25, 132, 133]);
 });
 
-test("从压缩存档读取持有个体并按登记过的图鉴去重", () => {
+test("压缩存档：完整解包的等阶阻止进化且不修改输入", () => {
   const save = {
     fmt: 2,
-    mz: { m: [["seed", 1, 16, 0, 0], ["mouse", 25, 20, 0, 0]], r: ["kanto"], dx: 1 },
-    dex: { 2: [1] },
+    mz: {
+      m: [["00000001", 25, 20, 1234, 0, 0, 500, { rank: 1 }]],
+      r: ["kanto"],
+      w: ["常青森林"],
+    },
+    dex: {},
     items: { "thunder-stone": 1 },
   };
+  const before = JSON.stringify(save);
   const result = planner.analyze(save);
-  assert.equal(result.readyCount, 1);
-  assert.deepEqual(result.ready.map(({ targetId }) => targetId), [26]);
+  assert.equal(result.readyCount, 0);
+  const blocked = result.blocked.find(({ targetId }) => targetId === 26);
+  assert.ok(blocked);
+  assert.ok(blocked.chips.some((chip) => chip.kind === "rank"));
+  assert.equal(JSON.stringify(save), before);
 });

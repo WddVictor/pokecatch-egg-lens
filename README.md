@@ -60,6 +60,7 @@
 - `localStorage["gachamon-save-v1"]`：培育屋、图鉴登记、持有个体、冒险进度和道具库存。
 - `data.js`：从本地游戏 bundle 提取的全国图鉴中文名、进化链、传说/幻兽标记。
 - `engine.js`：复刻游戏的确定性 `Qs/Gn` 随机函数与培育屋规则，预测当前亲本组合的未来蛋并计入待用果。
+- `save-wire.js`：只读解包 `fmt:2` / `mz` 压缩存档，完整恢复 PC 个体、压缩图鉴、已发现编号和 PC 排序；`engine.readSave` 与图鉴共用，不写回存档。
 - `dex-planner.js`：从普通或压缩存档读取持有个体，按本地进化规则和库存计算当前地区的图鉴缺口。
 - `dex-source-data.js`、`dex-acquisition.js`：从本地游戏客户端提取的章节、野外遭遇、固定遭遇和剧情奖励；结合存档中的进度与领取记录计算来源状态。原始客户端和语言包放在 `dev/local/`（已 gitignore，不入库），更新流程见 `dev/README.md`；常用命令：`node --expose-internals dev/extract-dex-sources.cjs dev/local/pokecatch-app.js dev/local/pokecatch-lang-zh.js > dex-source-data.js`。
 - `dex-habitat-data.js`：从本地游戏客户端提取的野外出现池，按 areas 组合保存基础/夜晚/天气/季节权重，供巡猎计算每个野外节点确定的基础形态与等级。更新数据时可用 `node --expose-internals dev/extract-habitat-data.cjs dev/local/pokecatch-app.js > dex-habitat-data.js` 重新提取。

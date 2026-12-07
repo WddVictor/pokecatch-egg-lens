@@ -323,3 +323,11 @@ test("wiring：地图跳转后不自动收起面板", () => {
   assert.ok(start >= 0 && end > start);
   assert.doesNotMatch(content.slice(start, end), /showScreen\(null\)/);
 });
+
+test("wiring：save-wire.js 在 engine 和 dex-planner 之前加载", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const wire = scripts.indexOf("save-wire.js");
+  assert.ok(wire >= 0, "manifest 应包含 save-wire.js");
+  assert.ok(wire < scripts.indexOf("engine.js"));
+  assert.ok(wire < scripts.indexOf("dex-planner.js"));
+});

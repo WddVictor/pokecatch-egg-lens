@@ -109,3 +109,22 @@ test("当前亲本的后续蛋只向已开放地区回溯", () => {
   const opened = eng.analyze({ ...save, travel: { to: ["johto"] } }, NOW, { lookahead: 1 });
   assert.equal(opened.timeline[0].natural.speciesName, "皮丘");
 });
+
+test("readSave：压缩存档完整解包 PC 个体", () => {
+  const packed = {
+    ...makeSave(),
+    fmt: 2,
+    mz: {
+      m: [["00000001", 25, 20, 1234, 0, 0, 500, { rank: 1, tries: 4 }]],
+      r: ["kanto"],
+      w: ["常青森林"],
+    },
+  };
+  const save = eng.readSave(JSON.stringify(packed));
+  assert.equal(save.fmt, undefined);
+  assert.equal(save.mz, undefined);
+  assert.deepEqual(save.mons[0], {
+    uid: "00000001", id: 25, level: 20, xp: 1234, reg: "kanto", where: "常青森林",
+    caughtAt: 501, shiny: false, rank: 1, tries: 4,
+  });
+});
