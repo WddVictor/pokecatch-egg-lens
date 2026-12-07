@@ -47,25 +47,14 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 3. **调整输入**：如果只要大致层数，优先选择能稳定速通的队伍；
    3 只满级幻兽的随机越少，预测越稳。
 
-### 目前卡在哪
+### 可用会话
 
-2026-12-08 05:2x（Asia/Shanghai）检查了三个调试会话：
-
-- 主 Chrome（CDP 9222，`/tmp/chrome-dbg2`）：存档停在 `updatedAt 18:12:44Z`，`volcanic` 99。
+- 主 Chrome（CDP 9222，`/tmp/chrome-dbg2`）：正在玩主线，存档会持续写回。
 - 9224（`/tmp/chrome-game`）：没有 `gachamon-save-v1`。
-- 9225（`/tmp/chrome-oracle-2`，复制 profile）：存档同样停在 `18:12:44Z`。
+- 9225（`/tmp/chrome-oracle-2`，复制 profile）：只读副本，`updatedAt` 不前进。
 
-所以当前没有“新出发后写回”的真实数据。客户端只在主标签存活时前进
-（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），关掉标签不会产生离线推进。
-下一次短出发后要保留该标签并刷新，parity 才能继续往 `galleries -1` 对齐。
-
-### 2026-12-08 05:45 追加核查
-
-- 9222 / 9225 的 `updatedAt` 仍是 `1796667164786`（18:12:44Z），没有新出发。
-- 两个会话显示的队伍仍是 `mwq928xspocr9z / mxaycbnbp5g3wg / mxbdubcd2pdu8t`，
-  没有新增地下槽位。
-- `under.slots[0].mons`（484 / 245 / 646）在 `mons` 里找不到对应 uid，但 `res.hp`
-  的键就是这三个 uid，说明存档本身还是同一份旧记录，不能据此推断“现在”的图鉴状态。
+客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
+关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
 ### 2026-12-08 06:02 CST 新存档
 
