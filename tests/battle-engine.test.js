@@ -128,6 +128,16 @@ test("battle-engine：选上场只看对战快照，与当前 HP 无关（Jt 缓
   assert.equal(full.uid, hurt.uid);
 });
 
+test("battle-engine：survival 不读当前 HP（Jt 只看 maxHp）", () => {
+  // The client scores a Jt leg from a copy whose HP is irrelevant, so the move
+  // picked for a nearly-fainted ally must equal the move picked at full HP.
+  const foe = { uid: "e", id: 94, level: 63, statMult: 1 };
+  const ally = { uid: "a", id: 248, level: 100 };
+  const healthy = engine.survival(ally, foe, 500, false);
+  const fainted = engine.survival({ ...ally, hp: 1 }, foe, 500, false);
+  assert.ok(Math.abs(healthy - fainted) < 1e-9, `${healthy} vs ${fainted}`);
+});
+
 test("battle-engine：地下道野怪使用 ENEMY_DAMAGE.wild", () => {
   // Guards / wild foes hit at 0.85 in the tunnel; only trainers use 0.9.
   const team = [{ uid: "tank", id: 208, level: 100 }];

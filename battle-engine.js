@@ -397,10 +397,22 @@
       return best;
     }
 
+    // Jt is HP-independent: the client keys the memo on uid|id|level|rank|foe
+    // (no HP) and scores `maxHp / estimate`. `snap` mirrors the client's
+    // `qa => qa.status ? {...qa, status:null} : qa` copy, with HP stripped so a
+    // damaged ally cannot pick a different move than the client would.
+    function scoreSnapshot(mon) {
+      const copy = mon?.status ? { ...mon, status: null } : { ...mon };
+      copy.hp = null;
+      return copy;
+    }
+
     // The client's tn() only applies TYPE_CHART effectiveness and never the
     // night multiplier; attack() still applies it on real hits. Jt swaps to
     // An() for the foe -> ally leg, but the ally -> foe leg uses tn().
     function survival(attacker, target, targetMaxHp, foeLeg = false) {
+      attacker = scoreSnapshot(attacker);
+      target = scoreSnapshot(target);
       const move = (foeLeg ? animaPick(attacker, [target]) : null) ||
         killMove(attacker, target, "enemy", false, decisionCache, false) ||
         bestScoredMove(attacker, target, false, false);
@@ -706,6 +718,7 @@
       tickStatus,
       chooseMove,
       chooseActive,
+      survival,
       effectiveAttacker,
       attack,
       simulateAdventure,
