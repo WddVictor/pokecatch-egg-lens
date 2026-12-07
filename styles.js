@@ -38,6 +38,7 @@
 .panel-resize:focus-visible{outline:2px solid var(--gold);outline-offset:-3px;border-radius:4px}
 .panel[data-resizable="true"] .panel-resize{display:block}
 .panel[data-resizable="true"] .hunt-view{padding-bottom:30px}
+.panel[data-resizable="true"] .recommend-slot{padding-bottom:30px}
 .panel [hidden]{display:none}
 
 .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);
@@ -435,6 +436,14 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .roam-toast[hidden],.dex-toast[hidden]{display:none}
 
 .hunt-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark;padding:14px}
+.recommend-slot{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark;padding:12px}
+.rec-toast{position:absolute;left:10px;right:10px;bottom:10px;z-index:4;display:flex;align-items:center;gap:8px;
+  padding:9px 10px;border:1px solid rgba(159,179,217,.55);border-radius:9px;background:rgba(16,18,24,.97);
+  color:#dbe6ff;font-size:11px;line-height:1.4;box-shadow:0 12px 34px rgba(0,0,0,.55)}
+.rec-toast[data-state="done"]{border-color:rgba(143,213,166,.6);color:#c9f0d6}
+.rec-toast[data-state="error"]{border-color:rgba(255,155,143,.6);color:#ffd1ca}
+.rec-toast span{flex:1;min-width:0}
+.rec-toast button{flex:none;width:20px;height:20px;padding:0;border:0;border-radius:50%;background:#2a3140;color:#cfd2db;font:12px/1 system-ui;cursor:pointer}
 .hunt{display:flex;flex-direction:column;gap:10px;color:var(--text)}
 .hunt-empty{margin:0;color:var(--muted);font-size:12px}
 .hunt-chapter{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted)}
@@ -676,9 +685,6 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-fill-confirm span{flex:1 1 100%;line-height:1.35}
 .rec-fill-confirm button{padding:3px 7px;border:1px solid var(--line);border-radius:5px;background:#181c25;color:#e8ecf4;font:inherit;font-size:9.5px;cursor:pointer}
 .rec-fill-confirm button:first-of-type{border-color:#e9b85f;color:#f5ddb0}
-.rec-fill-status{margin-top:5px;color:#9fb3d9;font-size:10px}
-.rec-fill-status[data-state="error"]{color:#ff9b8f}
-.rec-fill-status[data-state="done"]{color:#8fd5a6}
 .rec-prediction{margin:0 0 3px;color:#e9c77f;font-size:10px}
 .rec-score{margin:0 0 3px;color:#9fb3d9;font-size:10px}
 .rec-loot-row{display:inline-flex;align-items:center;gap:4px;margin-left:6px;color:var(--dim)}

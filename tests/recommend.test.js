@@ -141,9 +141,15 @@ test("bloc：返回 10 只并给出顺序，同一输入结果一致", async () 
     level: 100,
     rank: 0,
   }));
-  const save = { mons, dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {} };
-  const a = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
-  const b = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
+  const save = {
+    mons,
+    eventTeams: { bloc: mons.slice(0, 10).map((mon) => mon.uid) },
+    dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
+  };
+  const context = { day: "2026-12-07", boss: 143, taste: "spicy" };
+  const current = recommend.current(save, { candy: null, bloc: context }).bloc;
+  const a = await recommend.bloc(save, context);
+  const b = await recommend.bloc(save, context);
   assert.equal(a.ok, true);
   assert.equal(a.team.length, 10);
   assert.deepEqual(a.order, b.order);
@@ -151,6 +157,10 @@ test("bloc：返回 10 只并给出顺序，同一输入结果一致", async () 
   assert.equal(typeof a.prediction.step, "number");
   assert.match(a.prediction.label, /^(Lv\.|阶)/);
   if (a.prediction.step > 0) assert.ok(Object.keys(a.prediction.items).length > 0);
+  assert.ok(a.prediction.step >= current.prediction.step);
+  if (a.prediction.step === current.prediction.step) {
+    assert.ok(a.prediction.pct <= current.prediction.pct);
+  }
 });
 
 test("bloc：候选不足时返回部分队伍并警告", async () => {

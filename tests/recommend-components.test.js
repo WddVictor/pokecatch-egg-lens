@@ -68,11 +68,9 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
     result,
     current: null,
     fillConfirm: "candy",
-    fillStatus: { kind: "candy", status: "error", text: "填入失败" },
     at: 1000,
   });
   assert.match(fill, /data-rec-fill="candy"/);
   assert.match(fill, /data-rec-fill-confirm="candy"/);
   assert.match(fill, /只填队，不开始挑战/);
-  assert.match(fill, /填入失败/);
 });

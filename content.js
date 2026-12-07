@@ -185,6 +185,7 @@
   let currentRecommendStatus = "idle";
   let fillConfirm = null;
   let fillStatus = null;
+  let recommendToastTimer = 0;
   let lastSaveText = "";
   let lastSave = null;
   let lastSaveKey = "";
@@ -2580,11 +2581,18 @@
         `${root.textContent || ""} ${banner?.textContent || ""}`) ||
       !!banner?.querySelector(".bb-chip img[src*='mystery-candy']");
     if (multi) return "all";
-    for (const img of root.querySelectorAll("img")) {
-      const found = /assets\/items\/(taste-(spicy|sour|dry|bitter|sweet)|mystery-candy)\.png/
+    const scoped = [
+      ...root.querySelectorAll(".bb-got img"),
+      ...root.querySelectorAll(".bb-chip img"),
+      ...root.querySelectorAll(".mp-items img"),
+    ];
+    for (const img of scoped) {
+      const found = /assets\/items\/(taste-(spicy|sour|dry|bitter|sweet))\.png/
         .exec(img.getAttribute("src") || "");
-      if (!found) continue;
-      return found[1] === "mystery-candy" ? "all" : found[2];
+      if (found) return found[2];
+    }
+    for (const img of scoped) {
+      if (/assets\/items\/mystery-candy\.png/.test(img.getAttribute("src") || "")) return "all";
     }
     const text = root.textContent || "";
     if (/辣味|Épicé/.test(text)) return "spicy";
@@ -2628,7 +2636,7 @@
 
   function readRecommendCache(day) {
     try {
-      const stored = JSON.parse(localStorage.getItem("pokecatch-egg-lens-recommend-context") || "null");
+      const stored = JSON.parse(localStorage.getItem("pokecatch-egg-lens-recommend-context-v2") || "null");
       return stored?.day === day ? stored : null;
     } catch (error) {
       return null;
@@ -2638,7 +2646,7 @@
   function writeRecommendCache(day, patch) {
     try {
       const current = readRecommendCache(day) || { day };
-      localStorage.setItem("pokecatch-egg-lens-recommend-context", JSON.stringify({
+      localStorage.setItem("pokecatch-egg-lens-recommend-context-v2", JSON.stringify({
         ...current,
         ...patch,
         day,
@@ -2723,6 +2731,27 @@
       fillConfirm,
       fillStatus,
     };
+  }
+
+  function showRecommendToast(text, state = "info", duration = 8000) {
+    const el = shadow?.querySelector("#recommend-toast");
+    if (!el) return;
+    el.dataset.state = state;
+    el.innerHTML = `<span>${esc(text)}</span><button type="button" data-rec-toast-close aria-label="关闭">×</button>`;
+    el.hidden = false;
+    if (recommendToastTimer) clearTimeout(recommendToastTimer);
+    recommendToastTimer = duration
+      ? setTimeout(() => { el.hidden = true; }, duration)
+      : 0;
+  }
+
+  function hideRecommendToast() {
+    if (recommendToastTimer) {
+      clearTimeout(recommendToastTimer);
+      recommendToastTimer = 0;
+    }
+    const el = shadow?.querySelector("#recommend-toast");
+    if (el) el.hidden = true;
   }
 
   function stopRecommendSpinner() {
@@ -2989,11 +3018,13 @@
     if (!result?.ok || result.team.length !== capacity || !context.actionable) {
       fillConfirm = null;
       fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
+      showRecommendToast(fillStatus.text, "error");
       renderRecommend(readSave());
       return;
     }
     fillConfirm = null;
     fillStatus = { kind, status: "filling", text: "正在填入游戏原生队伍…" };
+    showRecommendToast(fillStatus.text, "info", 0);
     renderRecommend(readSave());
     try {
       const outcome = await runTeamFill(kind, result);
@@ -3002,9 +3033,11 @@
         status: "done",
         text: outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`,
       };
+      showRecommendToast(fillStatus.text, "done");
       refreshCurrent(true);
     } catch (error) {
       fillStatus = { kind, status: "error", text: error?.message || "填入失败" };
+      showRecommendToast(fillStatus.text, "error");
       renderRecommend(readSave());
     }
   }
@@ -3248,6 +3281,7 @@
     if (screen === "recommend" && next !== "recommend") {
       recommendController.cancel();
       stopRecommendSpinner();
+      hideRecommendToast();
     }
     unpinAndHide();
     screen = next;
@@ -3370,6 +3404,7 @@
           <div class="hunt-results"></div>
         </div>
         <div class="recommend-slot" hidden></div>
+        <div class="rec-toast" id="recommend-toast" hidden></div>
         <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
@@ -3481,6 +3516,10 @@
       if (recTab) {
         recommendTab = recTab.dataset.recTab === "bloc" ? "bloc" : "candy";
         renderRecommend(readSave());
+        return;
+      }
+      if (target.closest("[data-rec-toast-close]")) {
+        hideRecommendToast();
         return;
       }
       const recFill = target.closest("[data-rec-fill]");

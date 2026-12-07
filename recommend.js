@@ -154,6 +154,102 @@
       return `${plan.step}|${plan.pct}|${plan.dmg}`;
     }
 
+    const BOSS_SIZE = data.blocBoss?.TEAM || 10;
+    const BOSS_CANDIDATES = 80;
+    const BOSS_BEAM = 8;
+
+    function validTeam(mons) {
+      const keys = new Set();
+      for (let index = 0; index < mons.length; index++) {
+        const key = keyOf(mons[index]);
+        if (keys.has(key)) return false;
+        keys.add(key);
+        for (let previous = 0; previous < index; previous++) {
+          if (apart(mons[index], mons[previous])) return false;
+        }
+      }
+      return true;
+    }
+
+    function planOf(mons, context) {
+      return battle.blocBossPlan(mons, context.boss, context.taste, context.day);
+    }
+
+    async function optimizeOrder(mons, context) {
+      let best = { mons: mons.slice(), plan: planOf(mons, context) };
+      let improved = true;
+      for (let pass = 0; improved && pass < 6; pass++) {
+        improved = false;
+        for (let left = 0; left < best.mons.length; left++) {
+          for (let right = left + 1; right < best.mons.length; right++) {
+            const next = best.mons.slice();
+            [next[left], next[right]] = [next[right], next[left]];
+            const plan = planOf(next, context);
+            if (betterPlan(plan, best.plan)) {
+              best = { mons: next, plan };
+              improved = true;
+            }
+            if ((left + right) % 8 === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+          }
+        }
+      }
+      return best;
+    }
+
+    async function optimizeRoster(startMons, context, candidates) {
+      let best = await optimizeOrder(startMons, context);
+      for (let round = 0; round < 3; round++) {
+        let improved = false;
+        for (let slot = 0; slot < best.mons.length; slot++) {
+          const used = new Set(best.mons.map((mon) => mon.uid));
+          for (let index = 0; index < candidates.length; index++) {
+            const row = candidates[index];
+            if (used.has(row.uid)) continue;
+            const next = best.mons.slice();
+            next[slot] = row;
+            if (!validTeam(next)) continue;
+            const plan = planOf(next, context);
+            if (betterPlan(plan, best.plan)) {
+              best = await optimizeOrder(next, context);
+              improved = true;
+            }
+            if (index % 12 === 11) await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        if (!improved) break;
+      }
+      return best;
+    }
+
+    async function beamTeams(candidates, context) {
+      let beam = [{ mons: [], plan: null }];
+      for (let depth = 0; depth < BOSS_SIZE; depth++) {
+        const next = [];
+        for (const state of beam) {
+          const used = new Set(state.mons.map((mon) => mon.uid));
+          for (const row of candidates) {
+            if (used.has(row.uid)) continue;
+            const mons = [...state.mons, row];
+            if (!validTeam(mons)) continue;
+            next.push({ mons, plan: planOf(mons, context) });
+            if (next.length % 48 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        const unique = new Map();
+        for (const state of next) {
+          const key = state.mons.map((mon) => mon.uid).sort().join("|");
+          const previous = unique.get(key);
+          if (!previous || betterPlan(state.plan, previous.plan)) unique.set(key, state);
+        }
+        beam = [...unique.values()]
+          .sort((left, right) => betterPlan(left.plan, right.plan) ? -1 : 1)
+          .slice(0, BOSS_BEAM);
+      }
+      return beam.map((state) => state.mons);
+    }
+
     async function bloc(save, context) {
       if (!context || !context.day || !context.boss) {
         return { ok: false, reason: "no-day" };
@@ -169,76 +265,66 @@
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
       }
 
-      const preselected = pool.map((mon) => ({
-        ...candidateInfo(mon),
-        score: bossCounter(mon, context.boss),
+      const candidates = pool.map((mon) => ({
         source: mon,
-      })).sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid)).slice(0, 24);
+        score: bossCounter(mon, context.boss),
+      })).sort((a, b) => b.score - a.score || a.source.uid.localeCompare(b.source.uid))
+        .slice(0, BOSS_CANDIDATES)
+        .map((row) => row.source);
+      const byUid = new Map(pool.map((mon) => [mon.uid, mon]));
+      const currentUids = currentTeam(save, "bloc");
+      const seeds = [];
+      if (currentUids.length && currentUids.every((uid) => byUid.has(uid))) {
+        seeds.push(currentUids.map((uid) => byUid.get(uid)));
+      }
+      const counterSeed = candidates.slice(0, BOSS_SIZE);
+      if (counterSeed.length) seeds.push(counterSeed);
+      seeds.push(...await beamTeams(candidates, context));
 
-      const chosen = [];
-      while (chosen.length < 10) {
-        let best = null;
-        let bestPlan = null;
-        for (let index = 0; index < preselected.length; index++) {
-          const row = preselected[index];
-          if (chosen.some((picked) => keyOf(picked.source) === keyOf(row.source))) continue;
-          if (chosen.some((picked) => apart(picked.source, row.source))) continue;
-          const plan = battle.blocBossPlan([...chosen.map((picked) => picked.source), row.source],
-            context.boss, context.taste, context.day);
-          if (betterPlan(plan, bestPlan) ||
-              (bestPlan && planKey(plan) === planKey(bestPlan) && (!best || row.uid < best.uid))) {
-            best = row;
-            bestPlan = plan;
-          }
-          if (index % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 0));
-        }
-        if (!best || !bestPlan) break;
-        chosen.push(best);
+      const initial = seeds
+        .filter((mons) => mons.length && validTeam(mons))
+        .map((mons) => ({ mons, plan: planOf(mons, context), key: mons.map((mon) => mon.uid).sort().join("|") }));
+      const unique = new Map();
+      for (const seed of initial) {
+        const previous = unique.get(seed.key);
+        if (!previous || betterPlan(seed.plan, previous.plan)) unique.set(seed.key, seed);
+      }
+      const ranked = [...unique.values()]
+        .sort((left, right) => betterPlan(left.plan, right.plan) ? -1 : 1)
+        .slice(0, 5);
+      let best = null;
+      for (const seed of ranked) {
+        const optimized = await optimizeRoster(seed.mons, context, candidates);
+        if (!best || betterPlan(optimized.plan, best.plan)) best = optimized;
+      }
+      if (!best) {
+        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
       }
 
-      let improved = true;
-      for (let pass = 0; improved && pass < 2; pass++) {
-        improved = false;
-        for (let left = 0; left < chosen.length; left++) {
-          for (let right = left + 1; right < chosen.length; right++) {
-            const current = chosen.map((row) => row.source);
-            const currentPlan = battle.blocBossPlan(current, context.boss, context.taste, context.day);
-            [chosen[left], chosen[right]] = [chosen[right], chosen[left]];
-            const swappedPlan = battle.blocBossPlan(chosen.map((row) => row.source),
-              context.boss, context.taste, context.day);
-            if (betterPlan(swappedPlan, currentPlan)) {
-              improved = true;
-            } else {
-              [chosen[left], chosen[right]] = [chosen[right], chosen[left]];
-            }
-            if ((left + right) % 6 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
-          }
-        }
-      }
-
-      const warnings = [];
-      if (chosen.length < 10) {
-        warnings.push(`资格不足：只有 ${chosen.length} 只可参赛，需要 10 只`);
-      }
       const bossName = dex[context.boss]?.name || "首领";
-      const team = chosen.map((row, index) => {
-        const attack = battle.bestMoveAgainst(row.source, dex[context.boss].types);
-        const reason = battle.typeMultiplier(attack.type, dex[context.boss].types) > 1
+      const reasonOf = (mon, index) => {
+        const attack = battle.bestMoveAgainst(mon, dex[context.boss].types);
+        return battle.typeMultiplier(attack.type, dex[context.boss].types) > 1
           ? `克制${bossName}`
           : index === 0 ? "首发" : "模拟评分";
-        return { ...candidateInfo(row.source), score: row.score, reason };
-      });
-      const finalPlan = chosen.length
-        ? battle.blocBossPlan(chosen.map((row) => row.source), context.boss, context.taste, context.day)
-        : null;
+      };
+      const finalTeam = best.mons.map((mon, index) => ({
+        ...candidateInfo(mon),
+        score: bossCounter(mon, context.boss),
+        reason: reasonOf(mon, index),
+      }));
+      const warnings = [];
+      if (finalTeam.length < BOSS_SIZE) {
+        warnings.push(`资格不足：只有 ${finalTeam.length} 只可参赛，需要 ${BOSS_SIZE} 只`);
+      }
       return {
         ok: true,
-        team,
-        order: team.map((row) => row.uid),
+        team: finalTeam,
+        order: finalTeam.map((row) => row.uid),
         warnings,
         candidates: pool.length,
         context: { ...context },
-        prediction: makePrediction(finalPlan, context),
+        prediction: makePrediction(best.plan, context),
       };
     }
 

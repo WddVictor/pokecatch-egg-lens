@@ -1005,7 +1005,7 @@
         const loot = Object.entries(prediction.items || {}).filter(([, count]) => count > 0);
         return `<div class="rec-prediction">${prediction.allKo
           ? `预计打空 ${prediction.step} 条血条后被击倒`
-          : `预计打空 ${prediction.step} 条血条 · 停在 ${esc(prediction.label)} · 剩余 ${prediction.pct}%`}`
+          : `预计打空 ${prediction.step} 条血条 · 停在首领${esc(prediction.label)} · 剩余 ${prediction.pct}%`}`
           + `${loot.length ? `<span class="rec-loot-row">预计获得${loot.map(([key, count]) => `
             <span class="rec-loot" title="${esc(itemNames[key] || key)} ×${count}">
               <img src="${esc(assetUrl("item", key))}" alt=""><b>×${count}</b>
@@ -1049,14 +1049,11 @@
             + `<button type="button" data-rec-fill-confirm="${section.key}">确认填入</button>`
             + `<button type="button" data-rec-fill-cancel>取消</button></div>`
           : "";
-        const fillNotice = model?.fillStatus?.kind === section.key
-          ? `<div class="rec-fill-status" data-state="${esc(model.fillStatus.status)}">${esc(model.fillStatus.text)}</div>`
-          : "";
         return `<section class="rec-section" data-rec-section="${section.key}">`
           + `<div class="rec-section-head"><h3>${section.title}</h3><span>${meta}</span>`
           + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
           + currentHead + currentBody
-          + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}${fillNotice}</section>`;
+          + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}</section>`;
       };
       return `<div class="recommend-view">`
         + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`

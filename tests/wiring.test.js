@@ -349,7 +349,8 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /#d9a8ff/);
   assert.match(content, /\.rh-hb\.candy/);
   assert.match(content, /\.rh-hb\.bloc/);
-  assert.match(content, /pokecatch-egg-lens-recommend-context/);
+  assert.match(content, /pokecatch-egg-lens-recommend-context-v2/);
+  assert.match(content, /\.bb-got img/);
   assert.match(content, /openRaidHomeForRecommend/);
   assert.match(content, /openGameTab\("raid"\)/);
   assert.match(content, /#tabs \[data-screen="\$\{name\}"\]/);
@@ -362,5 +363,9 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /#evt-pick/);
   assert.match(content, /data-cr-team/);
   assert.match(content, /data-bb-team/);
+  assert.match(content, /#recommend-toast/);
+  assert.match(content, /showRecommendToast/);
+  assert.match(styles, /\.recommend-slot\{[^}]*overflow-y:auto/);
+  assert.match(styles, /\.rec-toast\{/);
   assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
 });
