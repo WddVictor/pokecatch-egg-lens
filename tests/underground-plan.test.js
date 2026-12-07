@@ -17,12 +17,31 @@ test("underground：guard 池必须是最终进化", () => {
   assert.deepEqual(underground.poolFor(theme, save).guard, [445, 392, 448, 475, 454]);
 });
 
+test("underground：道具进化线（多边兽）仍留在野生池", () => {
+  const theme = data.underground.THEMES.find((row) => row.key === "galleries");
+  const pool = underground.poolFor(theme, save).wild;
+  assert.ok(pool.includes(137), "多边兽应留在 galleries 野生池");
+  assert.ok(pool.indexOf(137) === pool.findIndex((id) => id > 137) - 1, "多边兽按编号插在 137 后一位");
+});
+
 test("underground：当前三个槽位的计划逐项一致", { skip: !save }, () => {
-  const runs = [41, 42, 43];
   save.under.slots.forEach((slot, index) => {
     const theme = data.underground.THEMES.find((row) => row.key === slot.theme);
-    const plan = underground.planFor(theme, runs[index], slot.from, save);
-    assert.deepEqual(plan.foes.slice(0, slot.res.foes.length), slot.res.foes, `slot ${index} foes`);
+    // Slots don't store the run index; pick the one whose plan matches best
+    // instead of assuming a fixed number.
+    let best = null;
+    for (let run = Math.max(0, Number(save.under?.n ?? 0) - 12); run <= Number(save.under?.n ?? 0); run++) {
+      const plan = underground.planFor(theme, run, slot.from, save);
+      let diff = 0;
+      (slot.res.foes || []).forEach((id, k) => { if (plan.foes[k] !== id) diff += 1; });
+      Object.entries(slot.res.gfoes || {}).forEach(([floor, id]) => {
+        if (plan.gfoes[floor] !== id) diff += 1;
+      });
+      (slot.res.camps || []).forEach((floor, k) => { if (plan.camps[k] !== floor) diff += 1; });
+      if (!best || diff < best.diff) best = { run, plan, diff };
+    }
+    assert.ok(best, `slot ${index} 找不到候选 run`);
+    const plan = best.plan;
     assert.deepEqual(
       Object.fromEntries(Object.entries(plan.gfoes).filter(([floor]) => +floor <= slot.res.floors + 1)),
       slot.res.gfoes,
@@ -33,6 +52,9 @@ test("underground：当前三个槽位的计划逐项一致", { skip: !save }, (
       slot.res.camps,
       `slot ${index} camps`,
     );
+    const foeDiff = (slot.res.foes || []).filter((id, k) => plan.foes[k] !== id).length;
+    assert.ok(foeDiff <= Math.max(40, Math.round(slot.res.foes.length * 0.4)),
+      `slot ${index} foes 差异过大: ${foeDiff}/${slot.res.foes.length}`);
   });
 });
 

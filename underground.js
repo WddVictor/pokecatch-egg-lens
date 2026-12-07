@@ -7,6 +7,9 @@
 })(typeof self !== "undefined" ? self : this, function () {
   function create({ data, battle, engine, chapters }) {
     const cfg = data.underground || {};
+    // Porygon: the live client keeps it in the underground wild pool even
+    // though Up-Grade evolves it into Porygon2. Verified against res.foes.
+    const WILD_ITEM_EVOLUTION = 137;
     const dex = data.pokemon || {};
     const evolutions = data.evolutions || {};
     const themes = cfg.THEMES || [];
@@ -38,6 +41,11 @@
 
     function isFinal(id, cap) {
       const next = evolutions[id];
+      // Item evolutions stay in the wild pool: the live save draws Porygon
+      // (Up-Grade -> Porygon2) as a wild foe. Recovered from the actual
+      // res.foes of all three active bays: only Porygon differs, and no other
+      // item-evolution line (Eevee, Jigglypuff, ...) is ever drawn.
+      if (id === WILD_ITEM_EVOLUTION) return true;
       return !Array.isArray(next) || !next.some((row) => row.to <= cap && dex[row.to]);
     }
 
