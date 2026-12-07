@@ -70,7 +70,139 @@
       return battle.movePower(key);
     }
 
-    return { awayDice, fixedRoll, damage, hitPowers, minPower };
+    function typesOf(mon) {
+      return data.pokemon?.[mon?.id]?.types || [];
+    }
+
+    function makeState(mon) {
+      return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
+    }
+
+    function shuffle(states, random) {
+      for (let index = states.length - 1; index > 0; index--) {
+        const pick = Math.floor(random() * (index + 1));
+        [states[index], states[pick]] = [states[pick], states[index]];
+      }
+    }
+
+    function makeEnemy(node, counter, random) {
+      random(); // makeMon uid draw
+      const mon = { uid: `e${counter}`, id: node.id, level: node.level, statMult: node.statMult || 1 };
+      return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
+    }
+
+    function order(active, enemy, random) {
+      const allySpeed = battle.statsOf(active.mon).spe;
+      const enemySpeed = battle.statsOf(enemy.mon).spe;
+      if (allySpeed === enemySpeed) return random() < 0.5 ? ["ally", "enemy"] : ["enemy", "ally"];
+      return allySpeed > enemySpeed ? ["ally", "enemy"] : ["enemy", "ally"];
+    }
+
+    function simpleAttack(attacker, defender, random, enemySide) {
+      const move = battle.bestMoveAgainst(attacker.mon, typesOf(defender.mon));
+      if (random() * 100 > (move.acc ?? 100)) return 0;
+      const own = battle.statsOf(attacker.mon);
+      const foe = battle.statsOf(defender.mon);
+      const effectiveness = Math.min(cfg.typeEffMax ?? 4, Math.max(cfg.typeEffMin ?? 0,
+        battle.typeMultiplier(move.type, typesOf(defender.mon))));
+      if (!effectiveness) return 0;
+      const attack = move.cat === "phys" ? own.atk : own.spa;
+      const defense = move.cat === "phys" ? foe.def : foe.spd;
+      const stab = typesOf(attacker.mon).includes(move.type) ? 1.5 : 1;
+      const critical = random() < (cfg.critChance ?? 1 / 24) ? (cfg.critMult ?? 1.5) : 1;
+      const variation = 0.85 + 0.15 * random();
+      let amount = damage({
+        level: attacker.mon.level,
+        power: move.power,
+        attack,
+        defense,
+        stab,
+        effectiveness,
+        levelGap: (cfg.levelGap ?? 1.06) ** (attacker.mon.level - defender.mon.level),
+        critical,
+        variation,
+      });
+      if (enemySide) amount = Math.max(1, Math.round(amount * (cfg.enemyDamage?.trainer ?? 1)));
+      defender.hp = Math.max(0, defender.hp - amount);
+      return amount;
+    }
+
+    function simulateAdventure({ save, team, nodes, floorAt, camps, run, night = false, casinoUnlocked = false, rng }) {
+      const random = rng || awayDice(save, `under|${run}|fight`);
+      const states = team.map(makeState);
+      const maxFloor = floorAt.length ? floorAt[floorAt.length - 1] : 0;
+      let nodeIndex = 0;
+      let floors = 0;
+      let guards = 0;
+      let lost = null;
+      let steps = 0;
+      let enemyCounter = 0;
+
+      const syncFloor = () => {
+        floors = nodeIndex < floorAt.length ? floorAt[nodeIndex] - 1 : maxFloor;
+      };
+
+      while (nodeIndex < nodes.length) {
+        shuffle(states, random);
+        const node = nodes[nodeIndex];
+        steps += 1;
+        if (node.type === "heal") {
+          for (const state of states) {
+            state.hp = battle.maxHp(state.mon);
+            state.status = null;
+            state.sleep = 0;
+            state.bit = 0;
+            state.confused = 0;
+          }
+          nodeIndex += 1;
+          syncFloor();
+          continue;
+        }
+
+        const enemy = makeEnemy(node, enemyCounter++, random);
+        let active = states.find((state) => state.hp > 0) || null;
+        let queue = [];
+        let won = false;
+        let rounds = 0;
+        while (enemy.hp > 0 && states.some((state) => state.hp > 0) && rounds++ < (cfg.maxRounds ?? 200)) {
+          steps += 1;
+          if (!active || active.hp <= 0) {
+            active = states.find((state) => state.hp > 0) || null;
+            queue = [];
+          }
+          if (!active) break;
+          if (!queue.length) queue = order(active, enemy, random);
+          const side = queue.shift();
+          if (side === "ally") simpleAttack(active, enemy, random, false);
+          else simpleAttack(enemy, active, random, true);
+          if (enemy.hp <= 0) {
+            won = true;
+            break;
+          }
+          if (active.hp <= 0) {
+            active = null;
+            queue = [];
+          }
+        }
+        if (!won) {
+          lost = node.type === "guard" ? "guard" : "wild";
+          break;
+        }
+        if (node.type === "guard") guards += 1;
+        nodeIndex += 1;
+        syncFloor();
+      }
+
+      return {
+        floors,
+        guards,
+        camps: camps.filter((floor) => floor <= floors + 1),
+        lost,
+        steps,
+      };
+    }
+
+    return { awayDice, fixedRoll, damage, hitPowers, minPower, simulateAdventure };
   }
 
   return { create };

@@ -27,3 +27,39 @@ test("battle-engine：伤害公式、最低 1、连击段数与最低威力", ()
   assert.equal(engine.hitPowers("tackle", () => 0), null);
   assert.equal(engine.minPower("fury-attack"), 30);
 });
+
+const team = [{ uid: "a", id: 6, level: 100 }, { uid: "b", id: 9, level: 100 }, { uid: "c", id: 65, level: 100 }];
+const wild = { type: "wild", id: 1, level: 1, statMult: 1, floor: 1 };
+const heal = { type: "heal", floor: 1 };
+const wildStrong = { type: "wild", id: 445, level: 100, statMult: 50, floor: 1 };
+const guard = { type: "guard", id: 445, level: 100, statMult: 50, floor: 1 };
+
+test("battle-engine：野生胜利后推进到第 1 层", () => {
+  const result = engine.simulateAdventure({
+    save, team: [team[0]], nodes: [wild], floorAt: [1], camps: [], run: 0,
+    rng: () => 0.5,
+  });
+  assert.equal(result.floors, 1);
+  assert.equal(result.guards, 0);
+  assert.equal(result.lost, null);
+  assert.deepEqual(result.camps, []);
+});
+
+test("battle-engine：输给守卫时停在前一层，lost 为 guard", () => {
+  const result = engine.simulateAdventure({
+    save, team: [team[0]], nodes: [wild, heal, guard], floorAt: [1, 1, 1], camps: [], run: 0,
+    rng: () => 0.5,
+  });
+  assert.equal(result.floors, 0);
+  assert.equal(result.guards, 0);
+  assert.equal(result.lost, "guard");
+});
+
+test("battle-engine：输给野怪时 lost 为 wild", () => {
+  const result = engine.simulateAdventure({
+    save, team: [{ uid: "weak", id: 129, level: 100 }], nodes: [wildStrong], floorAt: [1], camps: [], run: 0,
+    rng: () => 0.5,
+  });
+  assert.equal(result.floors, 0);
+  assert.equal(result.lost, "wild");
+});
