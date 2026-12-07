@@ -155,6 +155,10 @@
         run,
         night,
         casinoUnlocked: casinoUnlocked(save),
+        trace: options.trace || null,
+        captureMode: options.captureMode || "none",
+        captureTrace: options.captureTrace || null,
+        captureTeam: !!options.captureTeam,
       });
       const out = {
         floor: result.floors,
@@ -165,7 +169,7 @@
         theme: theme.key,
         start,
       };
-      if (options.trace) out.trace = [];
+      if (options.trace) out.trace = result.trace || [];
       return out;
     }
 

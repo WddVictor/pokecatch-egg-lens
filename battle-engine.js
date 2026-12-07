@@ -334,7 +334,7 @@
     }
 
     function survival(attacker, target, targetMaxHp, night) {
-      const move = bestScoredMove(attacker, target, night);
+      const move = killMove(attacker, target, "enemy", night) || bestScoredMove(attacker, target, night);
       if (!move) return 1000;
       const eff = clampEff(battle.typeMultiplier(move.type, typesOf(target)));
       if (!eff) return 1000;
@@ -355,21 +355,22 @@
       return amount > 0 ? Math.max(1, targetMaxHp / amount) : 1000;
     }
 
-    function chooseActive(team, enemy, night = false) {
+    function chooseActive(team, enemy, night = false, stickyUid = null) {
       const clean = (mon) => mon?.status ? { ...mon, status: null } : mon;
       const cleanEnemy = clean(enemy);
       const scored = team.map((mon, index) => {
         const cleanMon = clean(mon);
-        const ratio = survival(cleanEnemy, cleanMon, battle.maxHp(cleanMon), night) /
+        const ratio = survival(cleanEnemy, cleanMon, battle.curHp(cleanMon), night) /
           survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy), night);
-        return { mon, index, score: Math.log2(ratio) };
+        return { mon, index, score: Math.log2(ratio) + (stickyUid != null && mon.uid === stickyUid ? 0.1 : 0) };
       });
       scored.sort((left, right) => right.score - left.score || left.index - right.index);
       return scored[0]?.mon || null;
     }
 
     function makeState(mon) {
-      return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
+      const copy = { ...mon };
+      return { mon: copy, hp: battle.maxHp(copy), status: null, sleep: 0, bit: 0, confused: 0 };
     }
 
     function shuffle(states, random) {
@@ -391,13 +392,15 @@
     }
 
     function order(active, enemy, random) {
-      const allySpeed = speedOf(active);
-      const enemySpeed = speedOf(enemy);
-      if (allySpeed === enemySpeed) return random() < 0.5 ? ["ally", "enemy"] : ["enemy", "ally"];
-      return allySpeed > enemySpeed ? ["ally", "enemy"] : ["enemy", "ally"];
+      const entries = [
+        { side: "ally", spe: speedOf(active) },
+        { side: "enemy", spe: speedOf(enemy) },
+      ];
+      entries.sort((left, right) => right.spe - left.spe || random() - 0.5);
+      return entries.map((entry) => entry.side);
     }
 
-    function simulateAdventure({ save, team, nodes, floorAt, camps, run, night = false, casinoUnlocked = false, rng }) {
+    function simulateAdventure({ save, team, nodes, floorAt, camps, run, night = false, casinoUnlocked = false, rng, trace = null, captureMode = "none", captureTrace = null, captureTeam = false }) {
       const random = rng || awayDice(save, `under|${run}|fight`);
       const states = team.map(makeState);
       const maxFloor = floorAt.length ? floorAt[floorAt.length - 1] : 0;
@@ -407,15 +410,32 @@
       let lost = null;
       let steps = 0;
       let enemyCounter = 0;
+      let road = null;
+      let lastActive = null;
+      const captured = new Set(team.map((mon) => mon.id));
 
       const syncFloor = () => {
+        const previous = floors;
         floors = nodeIndex < floorAt.length ? floorAt[nodeIndex] - 1 : maxFloor;
+        if (trace && floors !== previous) {
+          trace.push({
+            floor: floors,
+            hp: Object.fromEntries(states.map((state) => [
+              state.mon.uid,
+              Math.round(state.hp / Math.max(1, battle.maxHp(state.mon)) * 100) / 100,
+            ])),
+            active: lastActive,
+          });
+        }
       };
       const alive = () => states.filter((state) => state.hp > 0);
 
       while (nodeIndex < nodes.length) {
-        shuffle(states, random);
         const node = nodes[nodeIndex];
+        if (node.type !== "heal") {
+          shuffle(states, random);
+          if (Array.isArray(road)) shuffle(road, random);
+        }
         steps += 1;
         if (node.type === "heal") {
           for (const state of states) {
@@ -425,14 +445,17 @@
             state.bit = 0;
             state.confused = 0;
           }
+          road = states.map((state) => state.mon.uid);
           nodeIndex += 1;
           syncFloor();
           continue;
         }
 
         const enemy = makeEnemy(node, enemyCounter++, random);
+        // Ts() builds a fresh battle with allies:[], so the first picker of a battle gets no sticky bonus.
         const starting = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
         let active = states.find((state) => state.mon.uid === starting?.uid) || null;
+        lastActive = active?.mon.uid || null;
         let queue = [];
         let won = false;
         let stalledFlee = false;
@@ -444,12 +467,19 @@
           if (!active || active.hp <= 0) {
             const next = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
             active = states.find((state) => state.mon.uid === next?.uid) || null;
+            lastActive = active?.mon.uid || null;
             queue = [];
           }
           if (!active) break;
           if (!queue.length) {
+            const sticky = chooseActive(alive().map((state) => state.mon), enemy.mon, night, active.mon.uid);
+            if (sticky && sticky.uid !== active.mon.uid) {
+              active = states.find((state) => state.mon.uid === sticky.uid) || active;
+              lastActive = active?.mon.uid || null;
+              continue;
+            }
             turn += 1;
-            calm += 1;
+            calm = 0;
             if (calm > (cfg.stallRounds ?? 8) || turn > (cfg.maxRounds ?? 200)) {
               const playerHp = states.reduce((sum, state) => sum + state.hp, 0);
               const playerMax = states.reduce((sum, state) => sum + battle.maxHp(state.mon), 0);
@@ -530,7 +560,28 @@
           lost = node.type === "guard" ? "guard" : "wild";
           break;
         }
-        if (casinoUnlocked && !stalledFlee) random();
+        if (captureMode !== "none") {
+          const owned = captureMode === "tracked" ? captured.has(enemy.mon.id)
+            : save?.dex?.[enemy.mon.id] ||
+              (Array.isArray(save?.dexIds) && save.dexIds.some((value) => Number(value) === enemy.mon.id));
+          if (captureMode === "all" || !owned) {
+            const rate = data.pokemon?.[enemy.mon.id]?.captureRate || 0;
+            const prob = Math.min(cfg.captureMax ?? 0.6, rate * (cfg.captureBonus ?? 0.6) / 255);
+            const qa = Math.pow(prob, 0.25);
+            let shakes = 0;
+            for (; shakes < 4 && random() < qa; shakes++) {}
+            if (shakes === 4) {
+              captured.add(enemy.mon.id);
+              if (captureTeam && states.length < 6) {
+                states.push(makeState({ uid: enemy.mon.uid, id: enemy.mon.id, level: enemy.mon.level }));
+                if (Array.isArray(road) && road.length < 6 && !road.includes(enemy.mon.uid)) road.push(enemy.mon.uid);
+              }
+            }
+            if (captureTrace) captureTrace.push({ floor: floors, id: enemy.mon.id, shakes, success: shakes === 4 });
+          }
+        }
+        // The client only rolls coins on trainer wins, not on wild/guard battles in the tunnel.
+        if (casinoUnlocked && !stalledFlee && node.type === "trainer") random();
         if (node.type === "guard") guards += 1;
         nodeIndex += 1;
         syncFloor();
@@ -542,6 +593,8 @@
         camps: camps.filter((floor) => floor <= floors + 1),
         lost,
         steps,
+        trace,
+        captureTrace,
       };
     }
 
