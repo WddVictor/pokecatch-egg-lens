@@ -74,6 +74,8 @@
   });
   const recommendController = self.PokecatchRecommendController.create({
     compute: async (context) => {
+      const remote = await runRecommendInWorker(context);
+      if (remote) return remote;
       if (!context?.save) {
         return {
           candy: { ok: false, reason: "no-day" },
@@ -99,6 +101,77 @@
     },
     signature: recommendSignature,
   });
+
+  // The underground search simulates hundreds of runs; keep it off the page's
+  // main thread. If the worker cannot start (e.g. a restricted test page) the
+  // inline path above still runs.
+  let recommendWorker = null;
+  let recommendWorkerSeq = 0;
+  let recommendWorkerBroken = false;
+  let recommendProgress = null;
+
+  function recommendWorkerReady() {
+    if (recommendWorkerBroken || typeof Worker !== "function") return null;
+    if (recommendWorker) return recommendWorker;
+    try {
+      const url = (self.PokecatchEggWorkerUrl && self.PokecatchEggWorkerUrl())
+        || new URL("recommend-worker.js", components.assetUrl("egg")).href;
+      recommendWorker = new Worker(url);
+      recommendWorker.onerror = () => {
+        recommendWorkerBroken = true;
+        recommendWorker?.terminate();
+        recommendWorker = null;
+      };
+      return recommendWorker;
+    } catch {
+      recommendWorkerBroken = true;
+      return null;
+    }
+  }
+
+  function runRecommendInWorker(context) {
+    const worker = recommendWorkerReady();
+    if (!worker || !context?.save) return Promise.resolve(null);
+    const id = ++recommendWorkerSeq;
+    recommendProgress = null;
+    return new Promise((resolve) => {
+      // Without underground work there is nothing heavy to offload.
+      if (!context?.under?.actionable) {
+        resolve(null);
+        return;
+      }
+      const onMessage = (event) => {
+        const message = event.data || {};
+        if (message.id !== id) return;
+        if (message.type === "progress") {
+          recommendProgress = { done: Number(message.done) || 0, total: Number(message.total) || 0 };
+          paintRecommendProgress();
+          return;
+        }
+        worker.removeEventListener("message", onMessage);
+        if (message.type === "result") resolve(message.result);
+        else resolve(null);
+      };
+      worker.addEventListener("message", onMessage);
+      try {
+        worker.postMessage({
+          id,
+          save: context.save,
+          context: { candy: context.candy, bloc: context.bloc, under: context.under },
+        });
+      } catch {
+        worker.removeEventListener("message", onMessage);
+        resolve(null);
+      }
+    });
+  }
+
+  function paintRecommendProgress() {
+    if (!shadow || !recommendProgress) return;
+    const text = `${recommendProgress.done}/${recommendProgress.total}`;
+    for (const el of shadow.querySelectorAll("[data-rec-progress]")) el.textContent = text;
+  }
+
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
   const SAVE_KEY = window.POKECATCH_EGG_LENS_TEST_SAVE_KEY || "gachamon-save-v1";
@@ -2802,6 +2875,7 @@
       tab: recommendTab,
       underBay,
       status: recommendReading ? "computing" : snapshot.status,
+      progress: snapshot.status === "computing" ? recommendProgress : null,
       result: snapshot.result,
       at: snapshot.at,
       error: snapshot.error,
@@ -2864,6 +2938,7 @@
     const top = slot.scrollTop;
     slot.innerHTML = components.recommendPanel(model);
     slot.scrollTop = top;
+    paintRecommendProgress();
     if (model.status === "computing") startRecommendSpinner();
     else stopRecommendSpinner();
   }
@@ -3269,7 +3344,15 @@
     if (!context.candy.actionable && !context.bloc.actionable && !context.under.actionable) return;
     const pending = recommendController.refresh();
     renderRecommend(save);
+    const progressTimer = setInterval(() => {
+      if (screen !== "recommend" || recommendController.snapshot().status !== "computing") {
+        clearInterval(progressTimer);
+        return;
+      }
+      paintRecommendProgress();
+    }, 200);
     pending.then(() => {
+      clearInterval(progressTimer);
       if (screen === "recommend") {
         refreshCurrent(true);
         renderRecommend(readSave());

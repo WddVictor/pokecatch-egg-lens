@@ -1040,7 +1040,7 @@
           recommendedBody = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
             + teamGrid(data.team) + predictionLine(data.prediction) + scoreLine(data, section.key);
         } else if (status === "computing") {
-          recommendedBody = `<div class="rec-state">正在计算…</div>`;
+        recommendedBody = `<div class="rec-state">正在计算…${model?.progress?.total ? ` <b data-rec-progress>${model.progress.done}/${model.progress.total}</b>` : ""}</div>`;
         } else {
           recommendedBody = `<div class="rec-state">点击刷新图标读取游戏页面。</div>`;
         }
@@ -1099,7 +1099,7 @@
         underRecommended = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
           + teamGrid(underData.team) + underPredictionLine(underData.prediction);
       } else if (status === "computing") {
-        underRecommended = `<div class="rec-state">正在计算…</div>`;
+        underRecommended = `<div class="rec-state">正在计算…${model?.progress?.total ? ` <b data-rec-progress>${model.progress.done}/${model.progress.total}</b>` : ""}</div>`;
       } else {
         underRecommended = `<div class="rec-state">点击刷新图标读取地下通道。</div>`;
       }
@@ -1116,10 +1116,14 @@
           ? teamGrid(underCurrent.team) + underPredictionLine(underCurrent.prediction)
           : `<div class="rec-state">${underCurrent?.ok === false ? esc(reasonText(underCurrent.reason)) : "点击小刷新读取当前地下通道队伍。"}</div>`)
         + `<div class="rec-subhead"><b>推荐队伍</b>${underFill}</div>${underRecommended}${underConfirm}</section>`;
+      const progressText = status === "computing" && model?.progress?.total
+        ? `${model.progress.done}/${model.progress.total}`
+        : "";
       return `<div class="recommend-view">`
         + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
         + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
-        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页或地下通道后即可推荐"}</div>`
+        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页或地下通道后即可推荐"}`
+        + `${progressText ? `<span class="rec-progress" data-rec-progress>${esc(progressText)}</span>` : (status === "computing" ? `<span class="rec-progress" data-rec-progress></span>` : "")}</div>`
         + (status === "error" ? `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>` : "")
         + `<div data-rec-view>${tab === "under" ? underHtml : sections.filter((section) => section.key === tab).map(sectionHtml).join("")}</div></div>`;
     }

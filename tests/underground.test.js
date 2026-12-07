@@ -84,6 +84,19 @@ test("underground：推荐搜索有固定上限，不再全量穷举", () => {
   assert.ok(stats.simulations <= 120, `应少于 120 次模拟，实际 ${stats.simulations}`);
 });
 
+test("underground：进度总数与实际模拟次数一致", () => {
+  const stats = underground.recommendStats(save, context);
+  assert.ok(stats.total > 0);
+  assert.equal(stats.done, stats.simulations);
+  assert.ok(Math.abs(stats.total - stats.simulations) <= 6, `total ${stats.total} 应接近实际 ${stats.simulations}`);
+});
+
+test("underground：recover 进度在中途可见", () => {
+  const seen = [];
+  underground.recommendAllWithStats(save, [context], (row) => seen.push(row));
+  assert.ok(seen.some((row) => row.done > 0 && row.done < row.total), "应出现 0<done<total 的中途进度");
+});
+
 test("underground：分层搜索能找到一眼更强的队伍", () => {
   const roster = [
     { uid: "ice", id: 131, level: 100 },

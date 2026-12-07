@@ -666,6 +666,7 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-under-bay{flex:1;min-width:82px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:#181c25;color:var(--dim);font:inherit;font-size:10px;cursor:pointer}
 .rec-under-bay[aria-pressed="true"]{border-color:#e9b85f;color:#f5ddb0;background:#2a2418}
 .rec-updated{color:var(--dim);font-size:10px}
+.rec-progress{color:#e9b85f;font-weight:700;margin-left:8px}
 .rec-refresh{position:relative;width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#181c25;color:#cfd2db;font:15px/1 system-ui,sans-serif;cursor:pointer}
 .rec-refresh:disabled{opacity:.55;cursor:default}
 .rec-refresh-ic{display:block}

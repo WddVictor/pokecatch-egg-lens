@@ -9,6 +9,25 @@
   "background": {
     "service_worker": "background.js"
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "recommend-worker.js",
+        "save-wire.js",
+        "data.js",
+        "battle-data.js",
+        "engine.js",
+        "battle-model.js",
+        "battle-engine.js",
+        "recommend.js",
+        "underground.js",
+        "dex-source-data.js"
+      ],
+      "matches": [
+        "https://pokecatch-online.app/*"
+      ]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [

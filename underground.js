@@ -298,10 +298,37 @@
         casinoUnlocked: casinoUnlocked(save),
       };
       search.plan = planFor(theme, search.run, search.start, save);
+
+      // Count the work up front so the UI can show "done/total" while the
+      // search runs in a worker.
+      const soloTotal = candidates.length;
+      const leadersCount = Math.min(SEARCH.soloPool, soloTotal);
+      let trioTotal = 0;
+      for (let a = 0; a < leadersCount; a++) {
+        for (let b = a + 1; b < leadersCount; b++) {
+          for (let c = b + 1; c < leadersCount; c++) {
+            if (a >= SEARCH.firstPool) continue;
+            if (b >= SEARCH.secondPool) continue;
+            trioTotal += 1;
+          }
+        }
+      }
+      const orderTotal = Math.min(trioTotal, SEARCH.topTeams) * SEARCH.orderPasses * 2;
       let simulations = 0;
+      if (stats) {
+        stats.total = soloTotal + trioTotal + orderTotal;
+        stats.done = 0;
+      }
+      const step = () => {
+        simulations += 1;
+        if (stats) {
+          stats.done = simulations;
+          if (stats.progress) stats.progress(stats.total);
+        }
+      };
       const evaluate = (team) => {
         if (!team.length || new Set(team.map((mon) => mon.uid)).size !== team.length) return null;
-        simulations += 1;
+        step();
         return simulate(team, search, save);
       };
       const rank = (rows) => rows.sort((left, right) =>
@@ -388,6 +415,32 @@
       });
     }
 
+    // Same as recommendAll, but reports the running simulation totals so a
+    // worker can stream "done/total" progress to the panel.
+    function recommendAllWithStats(save, bayContexts, onProgress = null) {
+      const used = new Set();
+      const bays = [];
+      let done = 0;
+      let total = 0;
+      bayContexts.forEach((context, index) => {
+        // Let the bay report its own counters before and after the search so the
+        // caller can stream progress while the first bay is still running.
+        const stats = {
+          progress(totalKnown) {
+            if (totalKnown) total = Math.max(total, done + Number(totalKnown));
+            if (onProgress) onProgress({ bay: index, done, total });
+          },
+        };
+        const result = recommend(save, { ...context, run: (save?.under?.n ?? 0) + index }, used, stats);
+        for (const uid of result.order || []) used.add(uid);
+        done += Number(stats.done) || 0;
+        total = Math.max(total, done);
+        bays.push(result);
+        if (onProgress) onProgress({ bay: index, done, total });
+      });
+      return { bays, done, total };
+    }
+
     function current(save, context) {
       const team = currentTeam(save, context?.bay);
       if (!team.length) return { ok: false, reason: "empty", team: [] };
@@ -431,6 +484,7 @@
       recommend,
       recommendStats,
       recommendAll,
+      recommendAllWithStats,
       current,
       currentTeam,
       eligible,
