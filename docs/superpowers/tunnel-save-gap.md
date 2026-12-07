@@ -86,6 +86,9 @@ galleries 在补徽章前曾差 1 个回合（旧池下第 100 层，真实和�
 07:29 复核：`updatedAt` 到 `23:28:49Z`，其余完全不变。标签没被用户切回前台之前，
 这段记录不需要再逐分钟追加；下一次变化以新存档或 `visibilityState=visible` 为准。
 
+07:44 复核：`updatedAt` 到 `23:43:49Z`，`lastTick` 仍停在 `22:00:07Z`，
+`adv.battle.turn` 仍 1，地下没有新槽位。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
