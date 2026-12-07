@@ -1074,6 +1074,18 @@
         : "未读取地下通道主题";
       const underPredictionLine = (prediction) => {
         if (!prediction) return "";
+        if (prediction.actual) {
+          const simulated = prediction.simulated;
+          return `<div class="rec-prediction rec-actual">`
+            + `<b>实际 ${esc(prediction.floor)} 层</b>`
+            + `${simulated ? ` · <b>模拟 ${esc(simulated.floor)} 层</b>` : ""}`
+            + `${prediction.guards ? ` · 守卫 ${esc(prediction.guards)}` : ""}`
+            + `${prediction.camps ? ` · 营地 ${esc(prediction.camps)}` : ""}`
+            + `${prediction.allKo ? " · 队伍全灭" : ""}</div>`;
+        }
+        if (prediction.simulated) {
+          return `<div class="rec-prediction">模拟 ${esc(prediction.simulated.floor)} 层</div>`;
+        }
         return `<div class="rec-prediction">预计到达第 ${esc(prediction.floor)} 层`
           + `${prediction.guards ? ` · 守卫 ${esc(prediction.guards)}` : ""}`
           + `${prediction.camps ? ` · 营地 ${esc(prediction.camps)}` : ""}`

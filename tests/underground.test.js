@@ -38,6 +38,53 @@ test("underground：当前队伍可模拟，空栏位返回 empty", () => {
   assert.equal(current.ok, true);
   assert.equal(current.team.length, 3);
   assert.equal(typeof current.prediction.floor, "number");
+  assert.equal(current.prediction.actual, undefined, "仅存档队伍未出发时按模拟展示");
+});
+
+test("underground：已出发时同时给出实际层数和模拟层数", () => {
+  const started = {
+    ...save,
+    under: {
+      ...save.under,
+      slots: [{
+        bay: 0,
+        theme: theme.key,
+        from: 1,
+        start: Date.parse("2026-12-07T09:40:00Z"),
+        team: ["a", "b", "c"],
+        mons: [save.mons[0], save.mons[1], save.mons[2]],
+        res: { floors: 132, guards: 13, camps: [4, 10], lost: "wild", foes: [], gfoes: {} },
+      }],
+    },
+  };
+  const current = underground.current(started, context);
+  assert.equal(current.ok, true);
+  assert.equal(current.prediction.actual, true);
+  assert.equal(current.prediction.floor, 132);
+  assert.equal(typeof current.prediction.simulated.floor, "number");
+});
+
+test("underground：已出发的模拟值使用该栏位的真实 run", () => {
+  const base = { ...save.under, used: {}, day: "2026-12-07" };
+  const slots = [0, 1, 2].map((bay) => ({
+    bay,
+    theme: theme.key,
+    from: 1,
+    start: Date.parse(`2026-12-07T0${bay}:00:00Z`),
+    team: ["a", "b", "c"],
+    mons: [save.mons[0], save.mons[1], save.mons[2]],
+    res: { floors: 100 + bay, guards: 0, camps: [], lost: "wild", foes: [], gfoes: {} },
+  }));
+  const started = { ...save, under: { ...base, n: 44, slots } };
+  const current = underground.current(started, context);
+  const expected = underground.simulate([save.mons[0], save.mons[1], save.mons[2]], {
+    theme,
+    themeKey: theme.key,
+    start: 1,
+    run: 41,
+    sentAt: slots[0].start,
+  }, started);
+  assert.equal(current.prediction.simulated.floor, expected.floor);
 });
 
 test("underground：今天已出征的个体不进入推荐", () => {

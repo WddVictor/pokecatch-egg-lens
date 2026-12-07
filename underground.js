@@ -447,6 +447,27 @@
       const slot = (save?.under?.slots || []).find((row) => row.bay === context?.bay);
       if (slot?.res) {
         const res = slot.res;
+        // The save already holds the finished run. Show it as "actual" but keep
+        // the engine's re-simulation beside it so the modelling gap stays visible.
+        // Slots store no run index. The client increments under.n per send, so
+        // runs in this save were n-slots ... n-1; sort by send time and mirror
+        // that for a stable re-simulation without touching the save.
+        const sentSlots = [...(save?.under?.slots || [])]
+          .filter((row) => row?.res)
+          .sort((left, right) => (Number(left.start) || 0) - (Number(right.start) || 0));
+        const runBase = Number(save?.under?.n);
+        const sentIndex = sentSlots.indexOf(slot);
+        const run = Number.isInteger(runBase) && sentIndex >= 0
+          ? runBase - sentSlots.length + sentIndex
+          : undefined;
+        const simulated = simulate(team, {
+          ...context,
+          theme: context?.theme || themes.find((row) => row.key === slot.theme) || null,
+          themeKey: context?.themeKey || slot.theme,
+          start: Number(slot.from) || context?.start || 1,
+          sentAt: Number(slot.start) || context?.sentAt,
+          ...(run == null ? {} : { run }),
+        }, save);
         return {
           ok: true,
           team: team.map(candidateInfo),
@@ -459,6 +480,7 @@
             theme: slot.theme || context?.themeKey || null,
             start: Number(slot.from) || context?.start || 1,
             actual: true,
+            simulated,
           },
         };
       }
