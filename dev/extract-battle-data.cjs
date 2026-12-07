@@ -54,6 +54,10 @@ const forms = extract(client, "a.FORMS=function(){const h=", {
 const specials = extract(client, "a.SPECIALS=function(){const s=", { offset: "a.SPECIALS=function(){const s=".length });
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
+const underground = extract(client, "UNDERGROUND:", { eval: true });
+const statusMoves = extract(client, "a.STATUS=function(){const s=", {
+  offset: "a.STATUS=function(){const s=".length,
+});
 const tastes = extract(client, "TASTES:{MAX:25", {
   offset: "TASTES:".length,
   eval: true,
@@ -68,6 +72,16 @@ const signaturePower = extract(client, "SIGNATURE_POWER:");
 const moveLevels = extract(client, "MOVE_LEVELS:", { eval: true });
 const moveStep = extract(client, "MOVE_STEP:");
 const moveRecharge = extract(client, "MOVE_RECHARGE:");
+const critChance = extract(client, "CRIT_CHANCE:", { offset: "CRIT_CHANCE:".length, eval: true });
+const enemyDamage = extract(client, "ENEMY_DAMAGE:", { offset: "ENEMY_DAMAGE:".length, eval: true });
+const statusFx = extract(client, "STATUS_FX:", { offset: "STATUS_FX:".length, eval: true });
+const statusResist = extract(client, "STATUS_RESIST:", { offset: "STATUS_RESIST:".length, eval: true });
+const nightDamage = extract(client, "NIGHT_DAMAGE:", { offset: "NIGHT_DAMAGE:".length, eval: true });
+const statusCaps = extract(client, "na={status:75", { offset: "na=".length, eval: true });
+const statusSignature = extract(client, 'K=new Set(["spore"', { offset: "K=new Set(".length });
+const statusImmunities = extract(client, 'h={burn:["fire"]', { offset: "h=".length });
+const casinos = extract(client, "CASINOS:[", { offset: "CASINOS:".length, eval: true })
+  .map(({ regions, after }) => ({ regions, after }));
 const rankStatMatch = /RANK_STAT:([0-9.]+)/.exec(client);
 const rankMaxMatch = /RANK_MAX:([0-9.]+)/.exec(client);
 if (!rankStatMatch || !rankMaxMatch) throw new Error("Missing RANK_STAT or RANK_MAX");
@@ -95,6 +109,19 @@ const config = {
   rankMax: Number(rankMaxMatch[1]),
   teamApart,
   tastes,
+  critChance,
+  critMult: number(client, "CRIT_MULT:"),
+  levelGap: number(client, "LEVEL_GAP:"),
+  enemyDamage,
+  statusFx,
+  statusResist,
+  fullParaChance: number(client, "FULL_PARA_CHANCE:"),
+  thawChance: number(client, "THAW_CHANCE:"),
+  confusionSelfHit: number(client, "CONFUSION_SELF_HIT:"),
+  statusMoveChance: number(client, "STATUS_MOVE_CHANCE:"),
+  maxRounds: number(client, "MAX_ROUNDS:"),
+  stallRounds: number(client, "STALL_ROUNDS:"),
+  coinsTrainerChance: extract(client, "COINS:{trainerChance:", { offset: "COINS:{trainerChance:".length }),
 };
 
 const byBase = new Map(pokemonList.map((entry) => [entry.id, entry]));
@@ -338,6 +365,11 @@ const output = {
   config,
   candyRun,
   blocBoss,
+  underground,
+  statusMoves,
+  statusMeta: { caps: statusCaps, signature: statusSignature, immunities: statusImmunities },
+  nightDamage,
+  casinos,
   evolutions,
 };
 
