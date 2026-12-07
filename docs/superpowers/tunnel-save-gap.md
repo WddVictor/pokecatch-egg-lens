@@ -94,6 +94,11 @@ visibilitychange`，标签进入后台后整条战斗循环挂起。主 Chrome�
 `visibilityState=hidden`，即使 `Page.bringToFront` 和 `osascript activate` 都没能把它
 切回可见；所以不是游戏 bug，也不影响地下数据。
 
+06:40 又核对了一次：`osascript` 报告活动标签是 719648992（我通过 CDP 新建的那个），
+9222 里唯一的游戏页仍是原来的 `60087ED1`，`visibilityState` 依旧 `hidden`。
+新标签与旧标签共用同一个 `/tmp/chrome-dbg2` profile，但 CDP 列表里看不到新标签，
+说明它被同一 profile 的进程复用掉、没有真正变成第二个可观察页面。
+
 ## 不能做的事
 
 - 不要把 README 或面板上的“模拟 xxx”说成“已确定到达 xxx”。
