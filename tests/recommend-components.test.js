@@ -73,4 +73,33 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
   assert.match(fill, /data-rec-fill="candy"/);
   assert.match(fill, /data-rec-fill-confirm="candy"/);
   assert.match(fill, /只填队，不开始挑战/);
+
+  const underTeam = Array.from({ length: 3 }, (_, i) => ({ uid: `u${i}`, id: 9, name: "水箭龟", level: 100 }));
+  const under = components.recommendPanel({
+    tab: "under",
+    underBay: 0,
+    status: "ready",
+    context: {
+      under: { actionable: true, bays: [
+        { bay: 0, theme: { key: "volcanic", name: "火山" }, start: 25, actionable: true },
+        { bay: 1, theme: { key: "flooded", name: "水淹" }, start: 1, actionable: true },
+      ] },
+    },
+    result: {
+      under: { ok: true, bays: [
+        { ok: true, team: underTeam, warnings: [], prediction: { floor: 42, guards: 4, camps: 2 } },
+        { ok: true, team: underTeam, warnings: [], prediction: { floor: 18, guards: 1, camps: 0 } },
+      ] },
+    },
+    current: { under: { ok: true, bays: [{ ok: false, reason: "empty" }] } },
+    fillConfirm: "under:0",
+    at: 1000,
+  });
+  assert.match(under, /data-rec-tab="under"/);
+  assert.match(under, /data-rec-under-bay="1"/);
+  assert.match(under, /火山 · 起点第 25 层/);
+  assert.match(under, /预计到达第 42 层/);
+  assert.match(under, /data-rec-fill="under"/);
+  assert.match(under, /data-rec-fill-confirm="under"/);
+  assert.match(under, /只填队，不出发/);
 });

@@ -50,7 +50,7 @@
 
     function eligible(save) {
       return (Array.isArray(save?.mons) ? save.mons : []).filter((mon) => {
-        if (!mon || mon.egg || !Number.isFinite(Number(mon.level)) || !dex[mon.id]) return false;
+        if (!mon || !Number.isFinite(Number(mon.level)) || !dex[mon.id]) return false;
         if (save.link && groupOf(save, mon.reg || "kanto") === "to") return false;
         return true;
       });

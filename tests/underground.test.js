@@ -54,3 +54,25 @@ test("underground：egg 标记的成品可以进入候选", () => {
   };
   assert.ok(underground.eligible(hatched).some((mon) => mon.uid === "hatched"));
 });
+
+test("underground：推荐只包含 100 级个体", () => {
+  const rows = underground.eligible({
+    mons: [
+      { uid: "max", id: 9, level: 100 },
+      { uid: "low", id: 9, level: 99 },
+    ],
+  });
+  assert.deepEqual(rows.map((mon) => mon.uid), ["max"]);
+});
+
+test("underground：simulate 输出 UI 需要的字段", () => {
+  const result = underground.simulate([{ uid: "a", id: 6, level: 100 }], {
+    ...context,
+    run: 0,
+    sentAt: Date.parse("2026-12-07T04:00:00Z"),
+  }, save);
+  assert.equal(typeof result.floor, "number");
+  assert.equal(typeof result.guards, "number");
+  assert.equal(typeof result.camps, "number");
+  assert.equal(typeof result.allKo, "boolean");
+});

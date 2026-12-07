@@ -66,6 +66,13 @@ test("eligible：地区连接会排除不能参赛的一侧", () => {
   assert.deepEqual(linked.map((mon) => mon.uid), ["here"]);
 });
 
+test("eligible：已孵化的 egg 来源个体仍可参赛", () => {
+  const rows = recommend.eligible({
+    mons: [{ uid: "hatched", id: 289, level: 100, egg: true }],
+  });
+  assert.deepEqual(rows.map((mon) => mon.uid), ["hatched"]);
+});
+
 test("candy：评分传入候选与敌人的属性", async () => {
   const calls = [];
   const fakeBattle = {

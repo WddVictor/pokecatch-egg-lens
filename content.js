@@ -57,10 +57,20 @@
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const battleModel = self.PokecatchBattleModel.create(self.PokecatchBattleData);
+  const battleEngine = self.PokecatchBattleEngine.create({
+    data: self.PokecatchBattleData,
+    battle: battleModel,
+  });
   const recommender = self.PokecatchRecommend.create({
     data: self.PokecatchBattleData,
     battle: battleModel,
     regions: self.PokecatchEggEngine.REGIONS,
+  });
+  const undergroundModel = self.PokecatchUnderground.create({
+    data: self.PokecatchBattleData,
+    battle: battleModel,
+    engine: battleEngine,
+    chapters: self.PokecatchDexSourceData?.chapters,
   });
   const recommendController = self.PokecatchRecommendController.create({
     compute: async (context) => {
@@ -68,10 +78,12 @@
         return {
           candy: { ok: false, reason: "no-day" },
           bloc: { ok: false, reason: "no-day" },
+          under: { ok: false, reason: "no-day" },
         };
       }
       const candyContext = context.candy || { blockedReason: "no-day" };
       const blocContext = context.bloc || { blockedReason: "no-day" };
+      const underContext = context.under || { blockedReason: "no-day", bays: [] };
       const [candy, bloc] = await Promise.all([
         candyContext.actionable
           ? recommender.candy(context.save, candyContext)
@@ -80,7 +92,10 @@
           ? recommender.bloc(context.save, blocContext)
           : Promise.resolve({ ok: false, reason: blocContext.blockedReason || "no-day" }),
       ]);
-      return { candy, bloc };
+      const under = underContext.actionable
+        ? { ok: true, bays: await undergroundModel.recommendAll(context.save, underContext.bays) }
+        : { ok: false, reason: underContext.blockedReason || "no-day", bays: [] };
+      return { candy, bloc, under };
     },
     signature: recommendSignature,
   });
@@ -178,6 +193,8 @@
   let shadow = null;
   let screen = null;
   let recommendTab = "candy";
+  let underBay = 0;
+  const underSelections = Object.create(null);
   let recommendReading = false;
   let recommendSpinnerTimer = 0;
   let currentRecommend = null;
@@ -2695,8 +2712,66 @@
     return { ...base, day, boss: dom.boss, taste: dom.taste, actionable: true };
   }
 
+  function readUnderDomTeam(bay) {
+    const root = document.querySelector(`.ug-bay[data-bay="${bay}"]`);
+    return [...(root?.querySelectorAll(".ug-team .ally[data-uid]") || [])]
+      .map((row) => row.dataset.uid).filter(Boolean);
+  }
+
+  function readUnderContext(save) {
+    const base = { save, actionable: false, blockedReason: null, bays: [] };
+    const under = save?.under;
+    const cfg = self.PokecatchBattleData?.underground;
+    if (!under || !cfg) return { ...base, blockedReason: "no-day" };
+    const day = localDayKey();
+    const sameDay = under.day === day;
+    const sent = sameDay ? Number(under.sent) || 0 : 0;
+    const extra = Math.min(Math.max(0, Number(under.extra) || 0), (cfg.SLOT_BUY || []).length);
+    const perDay = (cfg.PER_DAY || 8) +
+      (cfg.PER_BOUGHT || []).slice(0, extra).reduce((sum, value) => sum + value, 0);
+    const attemptsLeft = Math.max(0, perDay - sent);
+    const slots = Array.isArray(under.slots) ? under.slots : [];
+    const next = under.next || {};
+    const themes = cfg.THEMES || [];
+    const bays = [];
+    for (let bay = 0; bay < 3; bay++) {
+      const slot = slots.find((row) => row.bay === bay) || null;
+      const themeKey = slot?.theme || next[bay] || themes[0]?.key || null;
+      const theme = themes.find((row) => row.key === themeKey) || null;
+      const select = document.querySelector(`[data-ug-from="${bay}"]`);
+      const start = Number(select?.value) || Number(slot?.from) || 1;
+      const domTeam = readUnderDomTeam(bay);
+      bays.push({
+        bay,
+        themeKey,
+        theme,
+        start,
+        active: !!slot,
+        currentUids: domTeam.length ? domTeam : (underSelections[bay] || []),
+        actionable: !slot && !!theme && attemptsLeft > 0,
+        slot,
+      });
+    }
+    const actionable = bays.some((row) => row.actionable);
+    const blockedReason = attemptsLeft > 0 ? null : "played";
+    return {
+      ...base,
+      day,
+      attemptsLeft,
+      perDay,
+      actionable,
+      blockedReason: actionable ? null : (blockedReason || "no-day"),
+      bays,
+    };
+  }
+
   function readRecommendContext(save) {
-    return { save, candy: readCandyContext(save), bloc: readBlocContext(save) };
+    return {
+      save,
+      candy: readCandyContext(save),
+      bloc: readBlocContext(save),
+      under: readUnderContext(save),
+    };
   }
 
   function recommendSignature(context) {
@@ -2707,6 +2782,13 @@
     return [
       context?.candy?.day, context?.candy?.type, context?.candy?.floor,
       context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
+      context?.under?.day, context?.under?.attemptsLeft,
+      JSON.stringify((context?.under?.bays || []).map((bay) => [
+        bay.bay, bay.themeKey, bay.start, bay.active ? 1 : 0,
+        (bay.currentUids || []).join(","),
+      ])),
+      JSON.stringify(context?.save?.under?.used || {}),
+      JSON.stringify(context?.save?.under?.slots || []),
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, mons,
     ].join(";");
@@ -2718,13 +2800,14 @@
     const snapshot = recommendController.snapshot();
     return {
       tab: recommendTab,
+      underBay,
       status: recommendReading ? "computing" : snapshot.status,
       result: snapshot.result,
       at: snapshot.at,
       error: snapshot.error,
       stale: snapshot.stale,
       context,
-      actionable: context.candy.actionable || context.bloc.actionable,
+      actionable: context.candy.actionable || context.bloc.actionable || context.under.actionable,
       current: currentRecommend,
       currentStatus: currentRecommendStatus,
       currentStale: !!currentRecommend && currentRecommendKey !== recommendSignature(context),
@@ -2817,7 +2900,27 @@
     if (!force && key === currentRecommendKey && currentRecommend) return;
     currentRecommendStatus = "computing";
     renderRecommend(save);
-    currentRecommend = recommender.current(save, context);
+    const current = recommender.current(save, context);
+    const savedSlots = Array.isArray(save?.under?.slots) ? save.under.slots : [];
+    const extraSlots = [];
+    for (const bay of context.under?.bays || []) {
+      if (savedSlots.some((slot) => slot.bay === bay.bay)) continue;
+      const mons = bay.currentUids?.length ? bay.currentUids : underSelections[bay.bay];
+      if (mons?.length) extraSlots.push({ bay: bay.bay, mons: [...mons] });
+    }
+    const underSave = extraSlots.length
+      ? { ...save, under: { ...save.under, slots: [...savedSlots, ...extraSlots] } }
+      : save;
+    const under = context.under?.bays?.length
+      ? {
+          ok: true,
+          bays: context.under.bays.map((bay) => undergroundModel.current(underSave, {
+            ...bay,
+            day: context.under.day,
+          })),
+        }
+      : null;
+    currentRecommend = { ...current, under };
     currentRecommendKey = key;
     currentRecommendStatus = "ready";
     renderRecommend(save);
@@ -3010,6 +3113,110 @@
     }
   }
 
+  async function openUnderPicker(bay) {
+    if (document.querySelector("#evt-pick.open")) await closeTeamPicker();
+    if (!document.querySelector("#screen-underground.active")) {
+      const tab = document.querySelector('[data-screen="underground"]');
+      if (!tab) throw new Error("找不到地下通道入口");
+      pointerActivate(tab);
+      await waitFor(() => document.querySelector("#screen-underground.active"), 3000);
+    }
+    const slot = document.querySelector(`[data-ug-slot="${bay}.0"]`);
+    if (!slot) throw new Error("找不到地下通道队伍槽");
+    pointerActivate(slot);
+    const open = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
+    if (!open) throw new Error("地下通道队伍选择器没有打开");
+  }
+
+  async function runUnderFill(bay, result) {
+    const target = Array.isArray(result.order) ? result.order : [];
+    const save = readSave();
+    const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
+    for (const mon of result.team || []) byUid.set(mon.uid, { ...byUid.get(mon.uid), ...mon });
+    const monOf = (uid) => byUid.get(uid) || null;
+    const available = new Set(byUid.keys());
+    await openUnderPicker(bay);
+    const original = pickerTeam();
+    try {
+      const plan = self.PokecatchTeamFill.plan({
+        target,
+        current: original,
+        capacity: 3,
+        available,
+        keyOf: (uid) => {
+          const mon = byUid.get(uid);
+          return mon ? recommender.keyOf(mon) : uid;
+        },
+      });
+      if (!plan.ok) throw new Error(fillPlanMessage(plan));
+      if (plan.unchanged) {
+        await closeTeamPicker();
+        return { ok: true, unchanged: true, count: target.length };
+      }
+      try {
+        const inTeam = new Set(original);
+        for (const uid of target) {
+          if (inTeam.has(uid)) continue;
+          const mon = monOf(uid);
+          const cell = await pickerCell(uid, mon);
+          if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}`);
+          if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
+        }
+        await clearPickerTeam();
+        await addPickerTeam(target, monOf);
+        if (pickerTeam().join("|") !== target.join("|")) {
+          throw new Error("选择器内的顺序与推荐顺序不一致");
+        }
+        await closeTeamPicker();
+        return { ok: true, count: target.length };
+      } catch (error) {
+        try {
+          if (!document.querySelector("#evt-pick.open")) await openUnderPicker(bay);
+          await clearPickerTeam();
+          await addPickerTeam(original, monOf);
+          await closeTeamPicker();
+        } catch (rollbackError) {
+          throw new Error(`${error.message}；恢复原队伍失败，请手动检查`);
+        }
+        throw new Error(`${error.message}；已恢复原队伍`);
+      }
+    } finally {
+      if (document.querySelector("#evt-pick.open")) await closeTeamPicker().catch(() => {});
+    }
+  }
+
+  async function fillUnderTeam(bay) {
+    const snapshot = recommendController.snapshot();
+    const result = snapshot.result?.under?.bays?.[bay];
+    const context = readRecommendContext(readSave()).under?.bays?.[bay];
+    if (!result?.ok || result.team.length !== 3 || !context?.actionable) {
+      fillConfirm = null;
+      fillStatus = { kind: "under", status: "error", text: "当前推荐或栏位不可用，未填入" };
+      showRecommendToast(fillStatus.text, "error");
+      renderRecommend(readSave());
+      return;
+    }
+    fillConfirm = null;
+    fillStatus = { kind: "under", status: "filling", text: "正在填入地下通道队伍…" };
+    showRecommendToast(fillStatus.text, "info", 0);
+    renderRecommend(readSave());
+    try {
+      const outcome = await runUnderFill(bay, result);
+      underSelections[bay] = [...(result.order || [])];
+      fillStatus = {
+        kind: "under",
+        status: "done",
+        text: outcome.unchanged ? "地下通道队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未出发`,
+      };
+      showRecommendToast(fillStatus.text, "done");
+      refreshCurrent(true);
+    } catch (error) {
+      fillStatus = { kind: "under", status: "error", text: error?.message || "填入失败" };
+      showRecommendToast(fillStatus.text, "error");
+      renderRecommend(readSave());
+    }
+  }
+
   async function fillRecommendedTeam(kind) {
     const snapshot = recommendController.snapshot();
     const result = snapshot.result?.[kind];
@@ -3059,7 +3266,7 @@
       recommendController.updateContext(context);
       renderRecommend(save);
     }
-    if (!context.candy.actionable && !context.bloc.actionable) return;
+    if (!context.candy.actionable && !context.bloc.actionable && !context.under.actionable) return;
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {
@@ -3514,7 +3721,15 @@
       }
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
-        recommendTab = recTab.dataset.recTab === "bloc" ? "bloc" : "candy";
+        recommendTab = ["candy", "bloc", "under"].includes(recTab.dataset.recTab)
+          ? recTab.dataset.recTab : "candy";
+        renderRecommend(readSave());
+        return;
+      }
+      const underTab = target.closest("[data-rec-under-bay]");
+      if (underTab) {
+        underBay = Number(underTab.dataset.recUnderBay) || 0;
+        recommendTab = "under";
         renderRecommend(readSave());
         return;
       }
@@ -3524,7 +3739,9 @@
       }
       const recFill = target.closest("[data-rec-fill]");
       if (recFill) {
-        fillConfirm = recFill.dataset.recFill === "bloc" ? "bloc" : "candy";
+        fillConfirm = recFill.dataset.recFill === "under"
+          ? `under:${Number(recFill.dataset.recBay) || 0}`
+          : (recFill.dataset.recFill === "bloc" ? "bloc" : "candy");
         fillStatus = null;
         renderRecommend(readSave());
         return;
@@ -3537,7 +3754,11 @@
       }
       const recFillConfirm = target.closest("[data-rec-fill-confirm]");
       if (recFillConfirm) {
-        fillRecommendedTeam(recFillConfirm.dataset.recFillConfirm);
+        if (recFillConfirm.dataset.recFillConfirm === "under") {
+          fillUnderTeam(Number(recFillConfirm.dataset.recBay) || 0);
+        } else {
+          fillRecommendedTeam(recFillConfirm.dataset.recFillConfirm);
+        }
         return;
       }
       const recCurrent = target.closest("[data-rec-current-refresh]");
