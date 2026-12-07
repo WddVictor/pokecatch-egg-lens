@@ -8,6 +8,11 @@
   function create({ data, battle }) {
     const cfg = data.config || {};
     const moves = data.moves || {};
+    const statusMoves = data.statusMoves || {};
+    const statusMeta = data.statusMeta || {};
+    const nightDamage = data.nightDamage || {};
+    const enemyDamage = cfg.enemyDamage?.trainer ?? 1;
+    const missed = new WeakSet();
 
     function mlen(text) {
       let left = 1779033703 ^ (24348 << 16 | 41597);
@@ -74,6 +79,240 @@
       return data.pokemon?.[mon?.id]?.types || [];
     }
 
+    function statusMult(mon, stat) {
+      const row = cfg.statusFx?.STAT?.[mon?.status];
+      return row && row[0] === stat ? row[1] : 1;
+    }
+
+    function nightMult(type, night) {
+      if (!night || (type !== "ghost" && type !== "dark")) return 1;
+      return nightDamage[type] ?? 1;
+    }
+
+    function clampEff(value) {
+      return Math.min(cfg.typeEffMax ?? 4, Math.max(cfg.typeEffMin ?? 0, value));
+    }
+
+    function effectiveAttacker(attacker, defender) {
+      return attacker?.id === 132 && defender?.id !== 132 ? { ...attacker, id: defender.id } : attacker;
+    }
+
+    function learnOf(mon) {
+      const all = data.pokemon?.[mon?.id]?.learnAll || [];
+      const banned = Array.isArray(mon?.ban) ? mon.ban : [];
+      if (!banned.length) return all;
+      const filtered = all.filter(([, key]) => !banned.includes(key));
+      const usable = filtered.some(([unlock, key]) =>
+        unlock <= mon.level && moves[key] && !(cfg.moveBlacklist || []).includes(key) && battle.movePower(key, mon) > 0);
+      return usable ? filtered : all;
+    }
+
+    function canApplyStatus(mon, status) {
+      const immune = statusMeta.immunities?.[status] || [];
+      return !typesOf(mon).some((type) => immune.includes(type));
+    }
+
+    function statusEffect(moveKey, rng) {
+      const raw = statusMoves[moveKey];
+      if (!raw) return null;
+      const move = moves[moveKey];
+      const cap = statusMeta.signature?.includes(moveKey) ? (statusMeta.caps?.signature ?? 75)
+        : (move?.power || 0) > 0 ? (statusMeta.caps?.damaging ?? 30) : (statusMeta.caps?.status ?? 75);
+      let status = raw[0];
+      if (status === "tri") status = ["burn", "paralysis", "freeze"][Math.floor(rng() * 3)];
+      return { status, chance: Math.min(raw[1], cap) };
+    }
+
+    function statusResistFactor(sr, status) {
+      if (!(cfg.statusResist?.ON || []).includes(status)) return 1;
+      return Math.max(cfg.statusResist.FLOOR ?? 0.25, (cfg.statusResist.STEP ?? 0.6) ** sr);
+    }
+
+    function statAfterStatus(mon, key) {
+      return battle.statsOf(mon)[key] * statusMult(mon, key);
+    }
+
+    function bestScoredMove(attacker, defender, night) {
+      const source = effectiveAttacker(attacker, defender);
+      const own = battle.statsOf(source);
+      const foe = battle.statsOf(defender);
+      let best = null;
+      let bestScore = -Infinity;
+      for (const [unlock, key] of learnOf(source)) {
+        if (unlock > source.level || (cfg.moveBlacklist || []).includes(key)) continue;
+        const move = moves[key];
+        if (!move) continue;
+        const power = battle.movePower(key, source);
+        if (power <= 0) continue;
+        const eff = clampEff(battle.typeMultiplier(move.type, typesOf(defender)));
+        if (!eff) continue;
+        const attack = statAfterStatus(source, move.cat === "phys" ? "atk" : "spa");
+        const defense = Math.max(1, statAfterStatus(defender, move.cat === "phys" ? "def" : "spd"));
+        const stab = typesOf(source).includes(move.type) ? 1.5 : 1;
+        const acc = battle.moveAcc(key, source);
+        const score = ((2 * source.level / 5 + 2) * power * attack / defense / 50 + 2) *
+          (acc / 100) * stab * eff * nightMult(move.type, night);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { key, type: move.type, cat: move.cat, power, acc };
+        }
+      }
+      return best;
+    }
+
+    function statusMoveFor(attacker, defender) {
+      let candidate = null;
+      for (const [unlock, key] of learnOf(attacker)) {
+        if (unlock > attacker.level || (cfg.moveBlacklist || []).includes(key)) continue;
+        const move = moves[key];
+        if (!move || (move.power || 0) > 0) continue;
+        const raw = statusMoves[key];
+        if (!raw || !canApplyStatus(defender, raw[0])) continue;
+        if (!clampEff(battle.typeMultiplier(move.type, typesOf(defender)))) continue;
+        candidate = {
+          key,
+          type: move.type,
+          cat: move.cat,
+          chance: Math.min(move.acc || raw[1], statusMeta.caps?.status ?? 75),
+        };
+      }
+      return candidate;
+    }
+
+    function killMove(attacker, defender, side, night) {
+      const source = effectiveAttacker(attacker, defender);
+      const own = battle.statsOf(source);
+      const foe = battle.statsOf(defender);
+      let best = null;
+      for (const [unlock, key] of learnOf(source)) {
+        if (unlock > source.level || (cfg.moveBlacklist || []).includes(key)) continue;
+        const move = moves[key];
+        if (!move) continue;
+        const power = battle.movePower(key, source);
+        if (power <= 0) continue;
+        const eff = clampEff(battle.typeMultiplier(move.type, typesOf(defender)));
+        if (!eff) continue;
+        const attack = statAfterStatus(source, move.cat === "phys" ? "atk" : "spa");
+        const defense = Math.max(1, statAfterStatus(defender, move.cat === "phys" ? "def" : "spd"));
+        const stab = typesOf(source).includes(move.type) ? 1.5 : 1;
+        const amount = damage({
+          level: source.level,
+          power: minPower(key),
+          attack,
+          defense,
+          stab,
+          effectiveness: eff * nightMult(move.type, night),
+          levelGap: (cfg.levelGap ?? 1.06) ** (source.level - defender.level),
+          critical: 1,
+          variation: 0.85,
+        });
+        const projected = side === "enemy" ? Math.max(1, Math.round(amount * enemyDamage)) : amount;
+        if (projected < battle.curHp(defender)) continue;
+        const acc = battle.moveAcc(key, source);
+        if (!best || acc > best.acc || (acc === best.acc && power > best.power)) {
+          best = { key, type: move.type, cat: move.cat, power, acc };
+        }
+      }
+      return best;
+    }
+
+    function chooseMove(attacker, defender, { side = "player", rng, night = false } = {}) {
+      const source = effectiveAttacker(attacker, defender);
+      const kill = killMove(source, defender, side, night);
+      if (kill) return { kind: "attack", moveKey: kill.key };
+      const status = statusMoveFor(source, defender);
+      const scored = bestScoredMove(source, defender, night);
+      if (status && (rng() < (cfg.statusMoveChance ?? 0.3) || !scored)) {
+        return { kind: "status", moveKey: status.key };
+      }
+      return { kind: "attack", moveKey: scored?.key || "struggle" };
+    }
+
+    function attack({ attacker, defender, moveKey, rng, enemyMultiplier = 1, night = false }) {
+      const move = moves[moveKey];
+      if (!move) return { move: null, hits: [], damage: 0, crit: false, eff: 1, miss: false, nothing: true };
+      const power = battle.movePower(moveKey, attacker);
+      const info = { key: moveKey, type: move.type, cat: move.cat, power, acc: battle.moveAcc(moveKey, attacker) };
+      if (power <= 0) return { move: info, hits: [], damage: 0, crit: false, eff: 1, miss: false, nothing: true };
+
+      if (missed.has(attacker)) missed.delete(attacker);
+      else if (rng() * 100 > info.acc) {
+        missed.add(attacker);
+        return { move: info, hits: [], damage: 0, crit: false, eff: 1, miss: true, nothing: false };
+      }
+
+      const eff = clampEff(battle.typeMultiplier(move.type, typesOf(defender)));
+      if (!eff) return { move: info, hits: [], damage: 0, crit: false, eff: 0, miss: false, nothing: false };
+
+      const attackStat = statAfterStatus(attacker, move.cat === "phys" ? "atk" : "spa");
+      const defenseStat = Math.max(1, statAfterStatus(defender, move.cat === "phys" ? "def" : "spd"));
+      const stab = typesOf(attacker).includes(move.type) ? 1.5 : 1;
+      const levelGap = (cfg.levelGap ?? 1.06) ** (attacker.level - defender.level);
+      const effective = eff * nightMult(move.type, night);
+      const powers = hitPowers(moveKey, rng);
+      const hits = (powers || [power]).map((hitPower) => {
+        const crit = rng() < (cfg.critChance ?? 1 / 24);
+        const variation = 0.85 + 0.15 * rng();
+        let amount = damage({
+          level: attacker.level,
+          power: hitPower,
+          attack: attackStat,
+          defense: defenseStat,
+          stab,
+          effectiveness: effective,
+          levelGap,
+          critical: crit ? (cfg.critMult ?? 1.5) : 1,
+          variation,
+        });
+        if (enemyMultiplier !== 1) amount = Math.max(1, Math.round(amount * enemyMultiplier));
+        return { d: amount, crit };
+      });
+      return {
+        move: info,
+        hits,
+        damage: hits.reduce((sum, hit) => sum + hit.d, 0),
+        crit: hits.some((hit) => hit.crit),
+        eff,
+        miss: false,
+        nothing: false,
+      };
+    }
+
+    function survival(attacker, target, targetMaxHp, night) {
+      const move = bestScoredMove(attacker, target, night);
+      if (!move) return 1000;
+      const eff = clampEff(battle.typeMultiplier(move.type, typesOf(target)));
+      if (!eff) return 1000;
+      const attackStat = statAfterStatus(attacker, move.cat === "phys" ? "atk" : "spa");
+      const defenseStat = Math.max(1, statAfterStatus(target, move.cat === "phys" ? "def" : "spd"));
+      const stab = typesOf(attacker).includes(move.type) ? 1.5 : 1;
+      const amount = damage({
+        level: attacker.level,
+        power: move.power,
+        attack: attackStat,
+        defense: defenseStat,
+        stab,
+        effectiveness: eff * nightMult(move.type, night),
+        levelGap: (cfg.levelGap ?? 1.06) ** (attacker.level - target.level),
+        critical: 1,
+        variation: 0.925,
+      }) * (move.acc ?? 100) / 100;
+      return amount > 0 ? Math.max(1, targetMaxHp / amount) : 1000;
+    }
+
+    function chooseActive(team, enemy, night = false) {
+      const clean = (mon) => mon?.status ? { ...mon, status: null } : mon;
+      const cleanEnemy = clean(enemy);
+      const scored = team.map((mon, index) => {
+        const cleanMon = clean(mon);
+        const ratio = survival(cleanEnemy, cleanMon, battle.maxHp(cleanMon), night) /
+          survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy), night);
+        return { mon, index, score: Math.log2(ratio) };
+      });
+      scored.sort((left, right) => right.score - left.score || left.index - right.index);
+      return scored[0]?.mon || null;
+    }
+
     function makeState(mon) {
       return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
     }
@@ -91,40 +330,16 @@
       return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
     }
 
-    function order(active, enemy, random) {
-      const allySpeed = battle.statsOf(active.mon).spe;
-      const enemySpeed = battle.statsOf(enemy.mon).spe;
-      if (allySpeed === enemySpeed) return random() < 0.5 ? ["ally", "enemy"] : ["enemy", "ally"];
-      return allySpeed > enemySpeed ? ["ally", "enemy"] : ["enemy", "ally"];
+    function speedOf(state) {
+      const speed = battle.statsOf(state.mon).spe;
+      return state.status === "paralysis" ? speed * 0.25 : speed;
     }
 
-    function simpleAttack(attacker, defender, random, enemySide) {
-      const move = battle.bestMoveAgainst(attacker.mon, typesOf(defender.mon));
-      if (random() * 100 > (move.acc ?? 100)) return 0;
-      const own = battle.statsOf(attacker.mon);
-      const foe = battle.statsOf(defender.mon);
-      const effectiveness = Math.min(cfg.typeEffMax ?? 4, Math.max(cfg.typeEffMin ?? 0,
-        battle.typeMultiplier(move.type, typesOf(defender.mon))));
-      if (!effectiveness) return 0;
-      const attack = move.cat === "phys" ? own.atk : own.spa;
-      const defense = move.cat === "phys" ? foe.def : foe.spd;
-      const stab = typesOf(attacker.mon).includes(move.type) ? 1.5 : 1;
-      const critical = random() < (cfg.critChance ?? 1 / 24) ? (cfg.critMult ?? 1.5) : 1;
-      const variation = 0.85 + 0.15 * random();
-      let amount = damage({
-        level: attacker.mon.level,
-        power: move.power,
-        attack,
-        defense,
-        stab,
-        effectiveness,
-        levelGap: (cfg.levelGap ?? 1.06) ** (attacker.mon.level - defender.mon.level),
-        critical,
-        variation,
-      });
-      if (enemySide) amount = Math.max(1, Math.round(amount * (cfg.enemyDamage?.trainer ?? 1)));
-      defender.hp = Math.max(0, defender.hp - amount);
-      return amount;
+    function order(active, enemy, random) {
+      const allySpeed = speedOf(active);
+      const enemySpeed = speedOf(enemy);
+      if (allySpeed === enemySpeed) return random() < 0.5 ? ["ally", "enemy"] : ["enemy", "ally"];
+      return allySpeed > enemySpeed ? ["ally", "enemy"] : ["enemy", "ally"];
     }
 
     function simulateAdventure({ save, team, nodes, floorAt, camps, run, night = false, casinoUnlocked = false, rng }) {
@@ -141,6 +356,7 @@
       const syncFloor = () => {
         floors = nodeIndex < floorAt.length ? floorAt[nodeIndex] - 1 : maxFloor;
       };
+      const alive = () => states.filter((state) => state.hp > 0);
 
       while (nodeIndex < nodes.length) {
         shuffle(states, random);
@@ -160,21 +376,54 @@
         }
 
         const enemy = makeEnemy(node, enemyCounter++, random);
-        let active = states.find((state) => state.hp > 0) || null;
+        const starting = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
+        let active = states.find((state) => state.mon.uid === starting?.uid) || null;
         let queue = [];
         let won = false;
-        let rounds = 0;
-        while (enemy.hp > 0 && states.some((state) => state.hp > 0) && rounds++ < (cfg.maxRounds ?? 200)) {
+        let stalledFlee = false;
+        let turn = 0;
+        let calm = 0;
+        while (enemy.hp > 0 && alive().length) {
           steps += 1;
           if (!active || active.hp <= 0) {
-            active = states.find((state) => state.hp > 0) || null;
+            const next = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
+            active = states.find((state) => state.mon.uid === next?.uid) || null;
             queue = [];
           }
           if (!active) break;
-          if (!queue.length) queue = order(active, enemy, random);
+          if (!queue.length) {
+            turn += 1;
+            calm += 1;
+            if (calm > (cfg.stallRounds ?? 8) || turn > (cfg.maxRounds ?? 200)) {
+              const playerHp = states.reduce((sum, state) => sum + state.hp, 0);
+              const playerMax = states.reduce((sum, state) => sum + battle.maxHp(state.mon), 0);
+              stalledFlee = !(playerHp / Math.max(1, playerMax) > enemy.hp / Math.max(1, battle.maxHp(enemy.mon)));
+              won = true;
+              break;
+            }
+            queue = order(active, enemy, random);
+          }
           const side = queue.shift();
-          if (side === "ally") simpleAttack(active, enemy, random, false);
-          else simpleAttack(enemy, active, random, true);
+          random(); // An / U target draw before chooseMove
+          const attacker = side === "ally" ? active : enemy;
+          const defender = side === "ally" ? enemy : active;
+          const decision = chooseMove(attacker.mon, defender.mon, { side, rng: random, night });
+          if (decision.kind === "status") {
+            // Task 5 replaces this with the exact status tick/infliction.
+            continue;
+          }
+          const result = attack({
+            attacker: attacker.mon,
+            defender: defender.mon,
+            moveKey: decision.moveKey,
+            rng: random,
+            enemyMultiplier: side === "enemy" ? enemyDamage : 1,
+            night,
+          });
+          if (result.damage) {
+            defender.hp = Math.max(0, defender.hp - result.damage);
+            calm = 0;
+          }
           if (enemy.hp <= 0) {
             won = true;
             break;
@@ -188,6 +437,7 @@
           lost = node.type === "guard" ? "guard" : "wild";
           break;
         }
+        if (casinoUnlocked && !stalledFlee) random();
         if (node.type === "guard") guards += 1;
         nodeIndex += 1;
         syncFloor();
@@ -202,7 +452,20 @@
       };
     }
 
-    return { awayDice, fixedRoll, damage, hitPowers, minPower, simulateAdventure };
+    return {
+      awayDice,
+      fixedRoll,
+      damage,
+      hitPowers,
+      minPower,
+      canApplyStatus,
+      statusEffect,
+      statusResistFactor,
+      chooseMove,
+      chooseActive,
+      attack,
+      simulateAdventure,
+    };
   }
 
   return { create };
