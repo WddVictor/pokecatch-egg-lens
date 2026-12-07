@@ -956,6 +956,61 @@
       return `<div class="quest-view">${summary}${body}${empty}</div>`;
     }
 
+    function recommendPanel(model) {
+      const tab = model?.tab === "bloc" ? "bloc" : "candy";
+      const status = model?.status || "idle";
+      const result = model?.result || null;
+      const error = model?.error || "";
+      const stale = !!(result && (model?.stale || result?.stale));
+      const context = model?.context || null;
+      const actionable = model?.actionable !== false;
+      const reasonText = {
+        "no-day": "先打开游戏里的对应页面，再点右上角刷新。",
+        "run-active": "今天的挑战进行中，队伍已锁定，结束后才能重新推荐。",
+        played: "今天已经完成，明天再来。",
+        "no-team": "没有可参赛的宝可梦。",
+      }[result?.reason] || error;
+      const tabs = ["candy", "bloc"].map((key) => {
+        const label = key === "candy" ? "糖果工厂" : "宝可方块首领";
+        return `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${label}</button>`;
+      }).join("");
+      const refresh = status === "computing"
+        ? `<span class="rec-spinner" data-rec-spinner aria-label="计算中"></span>`
+        : `<span class="rec-refresh-ic" aria-hidden="true">↻</span>${stale ? '<i class="rec-stale" data-rec-stale></i>' : ""}`;
+      let body = "";
+      if (status === "computing") {
+        body = `<div class="rec-state"><span class="rec-spinner" data-rec-spinner></span>正在计算推荐…</div>`;
+      } else if (status === "error") {
+        body = `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>`;
+      } else if (result?.ok === false) {
+        body = `<div class="rec-state">${esc(reasonText || "暂时无法推荐")}</div>`;
+      } else if (result?.ok) {
+        const team = Array.isArray(result.team) ? result.team : [];
+        const warns = (result.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
+        body = `<div class="rec-summary">`
+          + `<span>推荐 ${team.length} 只</span>`
+          + (context?.type ? `<span>今日属性 ${esc(context.type)}</span>` : "")
+          + (context?.boss ? `<span>首领 #${esc(context.boss)}</span>` : "")
+          + (model?.at ? `<span>更新于 ${esc(clockOf(model.at))}</span>` : "")
+          + `</div>`
+          + (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
+          + `<div class="rec-team">${team.map((mon, index) => `
+              <div class="rec-mon" data-uid="${esc(mon.uid)}">
+                <b class="rec-order">${index + 1}</b>
+                <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
+                <span class="rec-name">${esc(mon.name || `#${mon.id}`)}</span>
+                <span class="rec-meta">Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}</span>
+                <span class="rec-reason">${esc(mon.reason || "")}</span>
+              </div>`).join("")}</div>`;
+      } else {
+        body = `<div class="rec-state">${actionable ? "点击右上角刷新图标获取推荐。" : "当前没有可行动的挑战。"}</div>`;
+      }
+      return `<div class="recommend-view">`
+        + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
+        + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" || !actionable ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
+        + `<div data-rec-view>${body}</div></div>`;
+    }
+
     return {
       actionBar,
       eggCell,
@@ -967,6 +1022,7 @@
       roamPanel,
       huntPanel,
       questChecklist,
+      recommendPanel,
       assetUrl,
     };
   }

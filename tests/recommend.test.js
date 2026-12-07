@@ -1,0 +1,153 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const data = require("../battle-data.js");
+const battle = require("../battle-model.js").create(data);
+const recommend = require("../recommend.js").create({ data, battle, regions: { kanto: [1, 151] } });
+
+const save = {
+  mons: [
+    { uid: "water", id: 7, level: 60, rank: 0 },
+    { uid: "fire", id: 4, level: 60, rank: 0 },
+    { uid: "grass", id: 1, level: 60, rank: 0 },
+    { uid: "mouse", id: 25, level: 60, rank: 0 },
+    { uid: "bird", id: 16, level: 60, rank: 0 },
+    { uid: "rat", id: 19, level: 60, rank: 0 },
+    { uid: "cat", id: 52, level: 60, rank: 0 },
+  ],
+  dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
+};
+
+test("candy：返回 6 只合法且不重复的推荐", async () => {
+  const result = await recommend.candy(save, { day: "2026-12-07", type: "fire", floor: 1 });
+  assert.equal(result.ok, true);
+  assert.equal(result.team.length, 6);
+  assert.equal(new Set(result.team.map((mon) => mon.uid)).size, 6);
+  assert.equal(result.order.length, 6);
+  for (const mon of result.team) assert.ok(save.mons.some((row) => row.uid === mon.uid));
+});
+
+test("candy：候选不足时返回部分队伍并警告", async () => {
+  const thin = { ...save, mons: save.mons.slice(0, 3) };
+  const result = await recommend.candy(thin, { day: "2026-12-07", type: "fire", floor: 1 });
+  assert.equal(result.ok, true);
+  assert.equal(result.team.length, 3);
+  assert.ok(result.warnings.some((text) => /3/.test(text)));
+});
+
+test("candy：缺少当天状态时不推荐", async () => {
+  const result = await recommend.candy(save, null);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "no-day");
+});
+
+test("candy：已有进行中的 run 或今天已完成时不推荐", async () => {
+  const running = await recommend.candy(
+    { ...save, candy: { run: { day: "2026-12-07", type: "fire", floor: 3 } } },
+    { day: "2026-12-07", type: "fire", floor: 3 },
+  );
+  assert.equal(running.ok, false);
+  assert.equal(running.reason, "run-active");
+  const played = await recommend.candy(
+    { ...save, candy: { played: "2026-12-07" } },
+    { day: "2026-12-07", type: "fire", floor: 1 },
+  );
+  assert.equal(played.ok, false);
+  assert.equal(played.reason, "played");
+});
+
+test("eligible：地区连接会排除不能参赛的一侧", () => {
+  const linked = recommend.eligible({
+    mons: [
+      { uid: "away", id: 25, level: 50, reg: "johto" },
+      { uid: "here", id: 6, level: 50, reg: "kanto" },
+    ],
+    link: { to: "johto" },
+  });
+  assert.deepEqual(linked.map((mon) => mon.uid), ["here"]);
+});
+
+test("candy：评分传入候选与敌人的属性", async () => {
+  const calls = [];
+  const fakeBattle = {
+    candyFloor: (day, type, floor) => ({ floor, type, level: 50, rank: 0, statMult: 1, team: [2] }),
+    statsOf: () => ({ hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 }),
+    maxHp: () => 100,
+    bestMoveAgainst: (mon, types) => {
+      calls.push({ id: mon.id, types });
+      return { type: mon.id === 1 ? "water" : "normal", power: 50, acc: 100, cat: "phys" };
+    },
+    typeMultiplier: (type, types) => type === "water" && Array.isArray(types) && types.includes("fire") ? 2 : 1,
+  };
+  const fakeData = {
+    config: { teamApart: [] },
+    pokemon: {
+      1: { id: 1, name: "Water", types: ["water"], stats: {} },
+      2: { id: 2, name: "Fire", types: ["fire"], stats: {} },
+    },
+    forms: {},
+    candyRun: { TEAM: 2, STEP: 5 },
+  };
+  const fake = require("../recommend.js").create({ data: fakeData, battle: fakeBattle });
+  const result = await fake.candy(
+    { mons: [{ uid: "w", id: 1, level: 50 }, { uid: "n", id: 2, level: 50 }], adv: {} },
+    { day: "2026-12-07", type: "fire", floor: 1 },
+  );
+  assert.equal(result.ok, true);
+  assert.ok(calls.some((call) => call.id === 1 && call.types.includes("fire")));
+  assert.ok(calls.some((call) => call.id === 2 && call.types.includes("water")));
+});
+
+test("maxDex：按已通关地区取上限", () => {
+  assert.equal(recommend.maxDex({ adv: { unlocked: 14 } }), 151);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 31 } }), 251);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 48 } }), 386);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 66 } }), 493);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 83 } }), 649);
+});
+
+test("keyOf：基础形态与单形态按同一基础去重", () => {
+  assert.equal(recommend.keyOf({ id: 386 }), recommend.keyOf({ id: 38601 }));
+  assert.notEqual(recommend.keyOf({ id: 25 }), recommend.keyOf({ id: 25, shiny: true }));
+});
+
+test("bloc：返回 10 只并给出顺序，同一输入结果一致", async () => {
+  const mons = Array.from({ length: 12 }, (_, index) => ({
+    uid: `m${index}`,
+    id: [25, 6, 9, 65, 68, 94, 143, 149, 3, 12, 18, 59][index],
+    level: 100,
+    rank: 0,
+  }));
+  const save = { mons, dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {} };
+  const a = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
+  const b = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
+  assert.equal(a.ok, true);
+  assert.equal(a.team.length, 10);
+  assert.deepEqual(a.order, b.order);
+  assert.equal(new Set(a.order).size, 10);
+});
+
+test("bloc：候选不足时返回部分队伍并警告", async () => {
+  const save = { mons: [{ uid: "a", id: 25, level: 100 }], dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {} };
+  const result = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
+  assert.equal(result.ok, true);
+  assert.equal(result.team.length, 1);
+  assert.ok(result.warnings.some((text) => /10/.test(text)));
+});
+
+test("bloc：缺少当天首领时不推荐", async () => {
+  const save = { mons: [{ uid: "a", id: 25, level: 100 }], dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {} };
+  const result = await recommend.bloc(save, null);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "no-day");
+});
+
+test("bloc：今天已经攻击过时不推荐", async () => {
+  const save = {
+    mons: [{ uid: "a", id: 25, level: 100 }],
+    dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
+    bloc: { played: "2026-12-07" },
+  };
+  const result = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "played");
+});

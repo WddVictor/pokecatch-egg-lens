@@ -648,5 +648,26 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .quest-entry .quest-locations{grid-column:auto;margin:4px 0 0;padding:0;border:0}
 .quest-empty{margin:12px 0;color:var(--muted);font-size:12px}
 .quest-empty[hidden]{display:none}
+.recommend-view{display:flex;flex-direction:column;gap:10px;min-height:120px}
+.rec-head{display:flex;align-items:center;gap:8px}
+.rec-tabs{display:flex;gap:4px;flex:1;min-width:0}
+.rec-tab{flex:1;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#181c25;color:var(--dim);font:inherit;font-size:12px;cursor:pointer}
+.rec-tab[aria-pressed="true"]{border-color:#e9b85f;color:#f5ddb0;background:#2a2418}
+.rec-refresh{position:relative;width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#181c25;color:#cfd2db;font:16px/1 system-ui,sans-serif;cursor:pointer}
+.rec-refresh:disabled{opacity:.55;cursor:default}
+.rec-refresh-ic{display:block}
+.rec-stale{position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:#e9b85f}
+.rec-spinner{display:inline-block;width:15px;height:15px;border:2px solid #4a5161;border-top-color:#e9b85f;border-radius:50%}
+.rec-state{padding:14px 8px;color:var(--muted);font-size:12px;text-align:center}
+.rec-state .rec-spinner{vertical-align:-3px;margin-right:6px}
+.rec-summary{display:flex;flex-wrap:wrap;gap:6px 10px;color:var(--dim);font-size:11px}
+.rec-warnings{margin:0;padding:6px 8px 6px 22px;border:1px solid #4a3a1c;border-radius:7px;background:#211c12;color:#e9c77f;font-size:11px}
+.rec-team{display:flex;flex-direction:column;gap:5px}
+.rec-mon{display:grid;grid-template-columns:22px 28px minmax(0,1fr) auto;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--line);border-radius:7px;background:#161a22}
+.rec-order{width:18px;height:18px;display:grid;place-items:center;border-radius:50%;background:#2a3140;color:#f5ddb0;font-size:10px}
+.rec-mon img{width:28px;height:28px;object-fit:contain;image-rendering:pixelated}
+.rec-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.rec-meta{color:var(--dim);font-size:10px}
+.rec-reason{grid-column:3 / -1;color:#9fb3d9;font-size:10px}
 `;
 });

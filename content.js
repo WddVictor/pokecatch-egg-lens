@@ -56,6 +56,22 @@
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
+  const battleModel = self.PokecatchBattleModel.create(self.PokecatchBattleData);
+  const recommender = self.PokecatchRecommend.create({
+    data: self.PokecatchBattleData,
+    battle: battleModel,
+    regions: self.PokecatchEggEngine.REGIONS,
+  });
+  const recommendController = self.PokecatchRecommendController.create({
+    compute: async (context) => {
+      if (!context || context.blockedReason) {
+        return { ok: false, reason: context?.blockedReason || "no-day" };
+      }
+      if (context.tab === "bloc") return recommender.bloc(context.save, context);
+      return recommender.candy(context.save, context);
+    },
+    signature: recommendSignature,
+  });
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
   const SAVE_KEY = window.POKECATCH_EGG_LENS_TEST_SAVE_KEY || "gachamon-save-v1";
@@ -149,6 +165,8 @@
   let host = null;
   let shadow = null;
   let screen = null;
+  let recommendTab = "candy";
+  let recommendSpinnerTimer = 0;
   let lastSaveText = "";
   let lastSave = null;
   let lastSaveKey = "";
@@ -2527,12 +2545,156 @@
     return alive();
   }
 
+  function localDayKey() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(new Date());
+    } catch (error) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  function readBossDom() {
+    const root = document.querySelector("#bloc-root");
+    if (!root) return { boss: null, taste: null };
+    const image = root.querySelector(".bb-boss img");
+    const src = image?.getAttribute("src") || "";
+    const boss = Number((/assets\/pokemon\/(?:art\/still\/)?(\d+)\.png/.exec(src) || [])[1]) || null;
+    const banner = document.querySelector(".rh-hb.bloc");
+    const multi = [...root.querySelectorAll("[style*='--tc'], [style*='--c']")]
+      .some((el) => /#d9a8ff/i.test(el.getAttribute("style") || "")) ||
+      /所有颜色|Toutes les couleurs|Week-end multicolore/.test(
+        `${root.textContent || ""} ${banner?.textContent || ""}`) ||
+      !!banner?.querySelector(".bb-chip img[src*='mystery-candy']");
+    let taste = multi ? "all" : null;
+    if (!taste) {
+      for (const img of root.querySelectorAll("img")) {
+        const found = /assets\/items\/(taste-(spicy|sour|dry|bitter|sweet)|mystery-candy)\.png/
+          .exec(img.getAttribute("src") || "");
+        if (!found) continue;
+        taste = found[1] === "mystery-candy" ? "all" : found[2];
+        break;
+      }
+    }
+    if (!taste) {
+      const text = root.textContent || "";
+      if (/辣味|Épicé/.test(text)) taste = "spicy";
+      else if (/酸味|Acide/.test(text)) taste = "sour";
+      else if (/涩味|Sec/.test(text)) taste = "dry";
+      else if (/苦味|Amer/.test(text)) taste = "bitter";
+      else if (/甜味|Sucré/.test(text)) taste = "sweet";
+    }
+    return { boss, taste };
+  }
+
+  function readRecommendContext(save) {
+    const base = { tab: recommendTab, save, actionable: false, blockedReason: null };
+    if (!save) return { ...base, blockedReason: "no-day" };
+    if (recommendTab === "candy") {
+      const run = save.candy?.run;
+      if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
+      const root = document.querySelector("#candy-root");
+      const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
+      const type = typeEl?.getAttribute("data-type") || null;
+      const day = root?.dataset?.day || localDayKey();
+      if (save.candy?.played === day) return { ...base, day, type, floor: 1, blockedReason: "played" };
+      if (!type) return { ...base, day, blockedReason: "no-day" };
+      return { ...base, day, type, floor: 1, actionable: true };
+    }
+    const day = localDayKey();
+    const last = save.bloc?.last;
+    const dom = last?.day === day ? { boss: last.boss, taste: last.taste } : readBossDom();
+    if (save.bloc?.played === day) {
+      return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "played" };
+    }
+    if (!dom.boss || !dom.taste) return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "no-day" };
+    return { ...base, day, boss: dom.boss, taste: dom.taste, actionable: true };
+  }
+
+  function recommendSignature(context) {
+    const mons = (context?.save?.mons || []).map((mon) => JSON.stringify([
+      mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
+      mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
+    ])).join("|");
+    return [
+      context?.tab, context?.day, context?.type, context?.floor, context?.boss, context?.taste,
+      context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
+      context?.save?.link?.to, mons,
+    ].join(";");
+  }
+
+  function recommendModel(save) {
+    const context = readRecommendContext(save);
+    recommendController.updateContext(context);
+    const snapshot = recommendController.snapshot();
+    const blocked = context.blockedReason ? { ok: false, reason: context.blockedReason } : null;
+    const result = blocked || (snapshot.result?.context?.tab === recommendTab ? snapshot.result : null);
+    return {
+      tab: recommendTab,
+      status: snapshot.status,
+      result,
+      at: snapshot.at,
+      error: snapshot.error,
+      stale: snapshot.stale,
+      context,
+      actionable: context.actionable,
+    };
+  }
+
+  function stopRecommendSpinner() {
+    if (!recommendSpinnerTimer) return;
+    clearInterval(recommendSpinnerTimer);
+    recommendSpinnerTimer = 0;
+  }
+
+  function startRecommendSpinner() {
+    if (recommendSpinnerTimer) return;
+    let angle = 0;
+    recommendSpinnerTimer = setInterval(() => {
+      const icons = shadow ? [...shadow.querySelectorAll("[data-rec-spinner]")] : [];
+      if (!icons.length) {
+        stopRecommendSpinner();
+        return;
+      }
+      angle = (angle + 30) % 360;
+      for (const icon of icons) icon.style.transform = `rotate(${angle}deg)`;
+    }, 80);
+  }
+
+  function renderRecommend(save) {
+    const slot = shadow?.querySelector(".recommend-slot");
+    if (!slot) return;
+    const model = recommendModel(save);
+    const top = slot.scrollTop;
+    slot.innerHTML = components.recommendPanel(model);
+    slot.scrollTop = top;
+    if (model.status === "computing") startRecommendSpinner();
+    else stopRecommendSpinner();
+  }
+
+  function refreshRecommend() {
+    const save = readSave();
+    const context = readRecommendContext(save);
+    recommendController.updateContext(context);
+    if (!context.actionable) {
+      renderRecommend(save);
+      return;
+    }
+    const pending = recommendController.refresh();
+    renderRecommend(save);
+    pending.then(() => {
+      if (screen === "recommend") renderRecommend(readSave());
+    });
+  }
+
   function render(save = readSave()) {
     if (screen === "eggs") renderEggs(save);
     else if (screen === "dex") renderDex(save);
     else if (screen === "roam") renderRoam(save);
     else if (screen === "hunt") renderHunt(save);
     else if (screen === "quest") renderQuest(save);
+    else if (screen === "recommend") renderRecommend(save);
   }
 
   function viewportSize() {
@@ -2734,6 +2896,10 @@
   }
 
   function showScreen(next) {
+    if (screen === "recommend" && next !== "recommend") {
+      recommendController.cancel();
+      stopRecommendSpinner();
+    }
     unpinAndHide();
     screen = next;
     const panel = shadow.querySelector(".panel");
@@ -2758,7 +2924,9 @@
             ? "巡猎"
             : screen === "quest"
               ? "任务"
-              : "助手";
+              : screen === "recommend"
+                ? "队伍推荐"
+                : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
@@ -2766,6 +2934,7 @@
     shadow.querySelector(".dex-view").hidden = screen !== "dex";
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
+    shadow.querySelector(".recommend-slot").hidden = screen !== "recommend";
     const questView = shadow.querySelector(".quest-view");
     if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
@@ -2817,6 +2986,7 @@
             <span>游走挂机</span><span class="roam-badge" hidden></span>
           </button>
           <button class="assistant-choice" data-act="show-hunt" type="button">巡猎</button>
+          <button class="assistant-choice" data-act="show-recommend" type="button">队伍推荐</button>
           <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false">
             <span class="switch-label">后台继续运行<small class="bg-status">关闭</small></span>
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -2850,6 +3020,7 @@
           </div>
           <div class="hunt-results"></div>
         </div>
+        <div class="recommend-slot" hidden></div>
         <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
@@ -2957,6 +3128,18 @@
         }
         return;
       }
+      const recTab = target.closest("[data-rec-tab]");
+      if (recTab) {
+        recommendTab = recTab.dataset.recTab === "bloc" ? "bloc" : "candy";
+        recommendController.cancel();
+        renderRecommend(readSave());
+        return;
+      }
+      const recRefresh = target.closest("[data-rec-refresh]");
+      if (recRefresh) {
+        refreshRecommend();
+        return;
+      }
       const action = target.closest("[data-act]");
       if (action) {
         switch (action.dataset.act) {
@@ -2967,6 +3150,7 @@
           case "show-roam": showScreen("roam"); break;
           case "show-hunt": showScreen("hunt"); break;
           case "show-quest": showScreen("quest"); break;
+          case "show-recommend": showScreen("recommend"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "hunt-clear": setHuntTarget(null); break;
@@ -3163,6 +3347,8 @@
       if (changed || minute !== lastQuestMinute) {
         renderQuest(changed ? parseSave(text) : lastSave);
       }
+    } else if (screen === "recommend") {
+      renderRecommend(changed ? parseSave(text) : lastSave);
     }
   }
 

@@ -1,0 +1,372 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.PokecatchBattleModel = factory();
+  }
+})(typeof self !== "undefined" ? self : this, function () {
+  const STATS = ["hp", "atk", "def", "spa", "spd", "spe"];
+  const TASTE_STATS = ["atk", "def", "spa", "spd", "spe"];
+  const BOSS_TASTE_ALL = "all";
+
+  function create(data) {
+    const cfg = data.config;
+    const dex = data.pokemon;
+    const moves = data.moves;
+    const typeChart = data.typeChart;
+    const candy = data.candyRun;
+    const bloc = data.blocBoss;
+    const rankMax = cfg.rankMax ?? 5;
+
+    function entryOf(id) {
+      return dex[id] || null;
+    }
+
+    function levelOf(mon) {
+      return Math.min(cfg.maxLevel, Math.max(1, Math.floor(Number(mon?.level) || 5)));
+    }
+
+    function rankOf(mon) {
+      return Math.min(rankMax, Math.max(0, Math.floor(Number(mon?.rank) || 0)));
+    }
+
+    function tasteMult(taste, stat) {
+      if (!taste || !(stat in (cfg.tastes?.FLAVORS || {}))) return 1;
+      const value = Math.max(0, Number(taste.up?.[stat]) || 0);
+      const curve = Math.min(Math.max(value, 0), cfg.tastes.MAX) / cfg.tastes.MAX;
+      const gain = cfg.tastes.CAP * ((1 - cfg.tastes.LIN) * (1 - (1 - curve) ** 2) + cfg.tastes.LIN * curve);
+      return 1 + gain - (stat === taste.h ? cfg.tastes.DIS0 : 0);
+    }
+
+    function statsOf(mon) {
+      const entry = entryOf(mon?.id);
+      if (!entry) return { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+      const level = levelOf(mon);
+      const multiplier = (mon?.shiny ? 1 + cfg.shinyStatBonus : 1) *
+        (Number(mon?.statMult) || 1) * cfg.rankStat ** rankOf(mon);
+      const stat = (key) => Math.floor(
+        (Math.floor(2 * entry.stats[key] * level / 100) + 5) *
+        multiplier * tasteMult(mon?.taste, key));
+      return {
+        hp: Math.floor((Math.floor(2 * entry.stats.hp * level / 100) + level + 10) * multiplier),
+        atk: stat("atk"),
+        def: stat("def"),
+        spa: stat("spa"),
+        spd: stat("spd"),
+        spe: stat("spe"),
+      };
+    }
+
+    function maxHp(mon) {
+      const stats = statsOf(mon);
+      const scale = Math.min(cfg.hpLevelMax, 1 + cfg.hpLevelScale * levelOf(mon) / 100);
+      return Math.floor(stats.hp * scale * cfg.hpBoost * (Number(mon?.hpMult) || 1));
+    }
+
+    function curHp(mon) {
+      if (!mon || mon.hp == null) return maxHp(mon);
+      return Math.min(Math.max(0, Number(mon.hp) || 0), maxHp(mon));
+    }
+
+    function movePower(key, mon) {
+      if (cfg.signaturePower[key] != null && !mon?.learn) return cfg.signaturePower[key];
+      if (cfg.movePowerOverrides[key] != null) return cfg.movePowerOverrides[key];
+      const move = moves[key];
+      const power = move?.power || 0;
+      const multi = cfg.multiHit[key];
+      if (multi == null) return power;
+      if (Array.isArray(multi)) return multi.reduce((sum, value) => sum + value, 0);
+      if (multi === "2-5") {
+        return power * cfg.multiHitOdds.reduce((sum, value, index) => sum + value * (index + 2), 0);
+      }
+      return power * multi;
+    }
+
+    function moveAcc(key, mon) {
+      const power = movePower(key, mon);
+      if (power <= 0) return moves[key]?.acc || 100;
+      const [low, high, floor] = cfg.accCurve;
+      const ratio = Math.min(1, Math.max(0, power - low) / Math.max(1, high - low));
+      return 100 - (100 - floor) * ratio;
+    }
+
+    function typeMultiplier(moveType, targetTypes) {
+      let value = 1;
+      for (const type of targetTypes || []) value *= typeChart[moveType]?.[type] ?? 1;
+      return value;
+    }
+
+    function struggle() {
+      const move = moves.struggle || { name: "Lutte", type: "normal", power: 50, acc: 100, cat: "phys" };
+      return { key: "struggle", type: move.type, cat: move.cat, power: move.power, acc: move.acc };
+    }
+
+    function bestMoveAgainst(mon, targetTypes) {
+      const entry = entryOf(mon?.id);
+      if (!entry) return struggle();
+      const level = levelOf(mon);
+      const all = entry.learnAll || [];
+      const banned = Array.isArray(mon?.ban) ? mon.ban : [];
+      const filtered = banned.length ? all.filter(([, key]) => !banned.includes(key)) : all;
+      const usable = banned.length && filtered.some(([unlock, key]) =>
+        unlock <= level && moves[key] && !cfg.moveBlacklist.includes(key) && movePower(key, mon) > 0)
+        ? filtered
+        : all;
+      let best = null;
+      let bestScore = -Infinity;
+      for (const [unlock, key] of usable) {
+        if (unlock > level || cfg.moveBlacklist.includes(key)) continue;
+        const move = moves[key];
+        if (!move) continue;
+        const power = movePower(key, mon);
+        if (power <= 0) continue;
+        const score = power * (moveAcc(key, mon) / 100) *
+          (entry.types.includes(move.type) ? 1.5 : 1) *
+          typeMultiplier(move.type, targetTypes) *
+          (move.cat === "phys" ? entry.stats.atk : entry.stats.spa);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { key, type: move.type, cat: move.cat, power, acc: moveAcc(key, mon) };
+        }
+      }
+      return best || struggle();
+    }
+
+    function hash(text) {
+      let value = 2166136261;
+      for (const char of String(text)) value = Math.imul(value ^ char.charCodeAt(0), 16777619);
+      return value >>> 0;
+    }
+
+    function rng(seed) {
+      let state = seed % 2147483647 || 1;
+      return () => {
+        state = state * 16807 % 2147483647;
+        return state / 2147483647;
+      };
+    }
+
+    function candyLevel(floor) {
+      const curve = candy.CURVE;
+      const levelAt = (value) => {
+        for (let index = 1; index < curve.length; index++) {
+          const [from, low] = curve[index - 1];
+          const [to, high] = curve[index];
+          if (value <= to) return low + (high - low) * (value - from) / (to - from);
+        }
+        return curve[curve.length - 1][1];
+      };
+      return Math.min(100, Math.floor(levelAt(floor)));
+    }
+
+    function candyPool(type, maxDex) {
+      const cap = Math.max(151, Math.floor(Number(maxDex) || 151));
+      const eligible = (id, entry) => id <= cap && entry &&
+        !entry.legendary && !entry.mythical && !entry.baby && entry.types?.includes(type);
+      const all = Object.entries(dex)
+        .filter(([id, entry]) => eligible(Number(id), entry))
+        .map(([id]) => Number(id));
+      const preferred = all.filter((id) => !(data.evolutions[id] || [])
+        .some((evolution) => evolution.to <= cap && dex[evolution.to]));
+      if (preferred.length >= candy.SIZE) return preferred;
+      if (all.length) return all;
+      const next = [151, 251, 386, 493, 649].find((value) => value > cap);
+      return next ? candyPool(type, next) : [];
+    }
+
+    function candyFloor(day, type, floor, maxDex) {
+      const target = Math.max(1, Math.floor(Number(floor) || 1));
+      const seed = rng(hash(`candy|${day || ""}|${target}`));
+      const pool = candyPool(type, maxDex);
+      const level = candyLevel(target);
+      const rank = target < candy.RANK_FROM
+        ? 0
+        : Math.min(rankMax, 1 + Math.floor((target - candy.RANK_FROM) / candy.RANK_EVERY));
+      const statMult = 1 + candy.OVER_AFTER *
+        Math.max(0, target - (candy.RANK_FROM + (rankMax - 1) * candy.RANK_EVERY));
+      const team = Array.from({ length: candy.SIZE }, () => pool[Math.floor(seed() * pool.length)]);
+      seed(); // trainer class draw, kept for the same RNG sequence shape
+      return { floor: target, type, level, rank, statMult, team };
+    }
+
+    function favoriteStat(taste) {
+      if (taste === BOSS_TASTE_ALL || TASTE_STATS.includes(taste)) return taste;
+      const found = Object.entries(cfg.tastes?.FLAVORS || {})
+        .find(([, flavor]) => flavor === taste);
+      return found ? found[0] : taste;
+    }
+
+    function isMulti(taste) {
+      return taste === (bloc.MULTI?.TASTE || BOSS_TASTE_ALL);
+    }
+
+    function stepsOf(taste) {
+      return isMulti(taste) ? bloc.MULTI.STEPS : bloc.STEPS;
+    }
+
+    function bossAt(boss, index, taste) {
+      const entry = entryOf(boss);
+      const step = stepsOf(taste)[index];
+      const sum = STATS.reduce((total, key) => total + (entry?.stats?.[key] || 0), 0);
+      const scale = bloc.BST / Math.max(1, sum);
+      const level = step.lv;
+      const rank = step.r || 0;
+      const multiplier = cfg.rankStat ** rank;
+      const favorite = favoriteStat(taste);
+      const stat = (key) => Math.floor(
+        (Math.floor(2 * entry.stats[key] * scale * level / 100) + 5) *
+        multiplier * (key === favorite ? 1 + bloc.LIKE : 1));
+      const hp = Math.floor((Math.floor(2 * entry.stats.hp * scale * level / 100) + level + 10) * multiplier);
+      return {
+        id: boss,
+        level,
+        rank,
+        types: entry.types,
+        stats: { atk: stat("atk"), def: stat("def"), spa: stat("spa"), spd: stat("spd"), spe: stat("spe") },
+        hp: Math.round(hp * bloc.HP_K * (step.hp ?? 1)),
+      };
+    }
+
+    function damage(level, power, attack, defense) {
+      return Math.floor(Math.floor(Math.floor(2 * level / 5 + 2) * power * attack / Math.max(1, defense)) / 50) + 2;
+    }
+
+    function blocBossPlan(team, boss, taste, day = "") {
+      const entry = entryOf(boss);
+      if (!entry) return { step: 0, pct: 1, dmg: 0, got: 0, rb: 0, allKo: false, dur: 0, items: {} };
+      const random = rng(hash(`${day}|${team.map((mon) => mon.uid).join()}`));
+      const steps = stepsOf(taste);
+      let step = 0;
+      let bossState = bossAt(boss, 0, taste);
+      let bossHp = bossState.hp;
+      const initialHp = bossState.hp;
+      let totalDamage = 0;
+      const events = [];
+      const fighters = team.map((mon) => {
+        const move = bestMoveAgainst(mon, entry.types);
+        return {
+          mon,
+          stats: statsOf(mon),
+          move,
+          cat: move.cat === "spec" ? "spa" : "atk",
+          level: Math.min(100, levelOf(mon)),
+          stab: entryOf(mon.id)?.types?.includes(move.type) ? 1.5 : 1,
+          hp: maxHp(mon),
+          max: maxHp(mon),
+          ko: null,
+          hitAt: 0.3,
+          specialAt: bloc.SPECIAL_S * 0.35,
+        };
+      });
+      fighters.forEach((fighter, index) => {
+        fighter.hitAt = 0.3 + index * bloc.HIT_S / Math.max(1, fighters.length);
+        fighter.specialAt = bloc.SPECIAL_S * (0.35 + 0.65 * index / Math.max(1, fighters.length));
+      });
+
+      const hitBoss = (fighter, multiplier) => {
+        const defense = fighter.cat === "atk" ? bossState.stats.def : bossState.stats.spd;
+        const critical = random() < 1 / 16;
+        const variation = 0.85 + 0.15 * random();
+        const effect = Math.max(0.25, typeMultiplier(fighter.move.type, entry.types));
+        let amount = Math.round(damage(fighter.level, fighter.move.power, fighter.stats[fighter.cat], defense) *
+          fighter.stab * effect * variation * (critical ? 1.5 : 1) * multiplier * bloc.TEAM_K);
+        totalDamage += amount;
+        let remaining = amount;
+        while (remaining >= bossHp && step < steps.length - 1) {
+          remaining -= bossHp;
+          step += 1;
+          bossState = bossAt(boss, step, taste);
+          bossHp = bossState.hp;
+          events.push([fighter.mon, "rise", step]);
+        }
+        bossHp = Math.max(0, bossHp - remaining);
+        return amount;
+      };
+
+      let bossClock = bloc.BOSS_S / (favoriteStat(taste) === "spe" ? 1 + bloc.LIKE : 1);
+      const bossMoves = bloc.MOVES[boss] || [];
+      let moveIndex = Math.floor(random() * Math.max(1, bossMoves.length));
+      for (let turns = 0; turns < 20000; turns++) {
+        const alive = fighters.filter((fighter) => fighter.ko == null);
+        if (!alive.length) break;
+        let clock = bossClock;
+        let target = -1;
+        let kind = "boss";
+        fighters.forEach((fighter, index) => {
+          if (fighter.ko != null) return;
+          if (fighter.specialAt < clock) {
+            clock = fighter.specialAt;
+            target = index;
+            kind = "special";
+          }
+          if (fighter.hitAt < clock) {
+            clock = fighter.hitAt;
+            target = index;
+            kind = "hit";
+          }
+        });
+        if (clock >= bloc.RIPOSTE_S) break;
+        if (kind === "hit") {
+          const amount = hitBoss(fighters[target], 1);
+          events.push([clock, "hit", target, amount]);
+          fighters[target].hitAt = clock + bloc.HIT_S * (0.92 + 0.16 * random());
+        } else if (kind === "special") {
+          const amount = hitBoss(fighters[target], bloc.SPECIAL_X);
+          events.push([clock, "special", target, amount]);
+          fighters[target].specialAt = clock + bloc.SPECIAL_S;
+          fighters[target].hitAt = Math.max(fighters[target].hitAt, clock + 1);
+        } else {
+          const key = bossMoves[moveIndex++ % Math.max(1, bossMoves.length)];
+          const move = moves[key];
+          if (!move) break;
+          const spread = bloc.SPREAD.includes(key);
+          const hit = (spread ? alive : [alive[Math.floor(random() * alive.length)]]).map((fighter) => {
+            const defense = move.cat === "spec" ? fighter.stats.spd : fighter.stats.def;
+            const amount = Math.round(damage(bossState.level, movePower(key), move.cat === "spec" ? bossState.stats.spa : bossState.stats.atk, defense) *
+              (entry.types.includes(move.type) ? 1.5 : 1) *
+              typeMultiplier(move.type, entryOf(fighter.mon.id)?.types || []) *
+              (0.85 + 0.15 * random()) * (spread ? bloc.SPREAD_X : 1) * bloc.BOSS_K);
+            fighter.hp = Math.max(0, fighter.hp - amount);
+            if (!fighter.hp) fighter.ko = clock;
+            return amount;
+          });
+          events.push([clock, "boss", key, hit]);
+          bossClock = clock + (bloc.BOSS_S / (favoriteStat(taste) === "spe" ? 1 + bloc.LIKE : 1));
+        }
+      }
+
+      const allKo = fighters.every((fighter) => fighter.ko != null);
+      const lastAt = events.length ? events[events.length - 1][0] : 0;
+      const got = steps.slice(1, step + 1).reduce((sum, row) => sum + (row.g || 0), 0);
+      const rb = steps.slice(1, step + 1).reduce((sum, row) => sum + (row.rb || 0), 0);
+      return {
+        step,
+        pct: bossHp / Math.max(1, bossState.hp),
+        dmg: totalDamage,
+        got,
+        rb,
+        allKo,
+        dur: allKo ? lastAt : bloc.RIPOSTE_S,
+        items: {},
+      };
+    }
+
+    return {
+      statsOf,
+      maxHp,
+      curHp,
+      movePower,
+      moveAcc,
+      typeMultiplier,
+      bestMoveAgainst,
+      candyPool,
+      candyFloor,
+      blocBossPlan,
+      bossAt,
+      stepsOf,
+      favoriteStat,
+    };
+  }
+
+  return { create };
+});

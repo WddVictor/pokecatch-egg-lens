@@ -331,3 +331,19 @@ test("wiring：save-wire.js 在 engine 和 dex-planner 之前加载", () => {
   assert.ok(wire < scripts.indexOf("engine.js"));
   assert.ok(wire < scripts.indexOf("dex-planner.js"));
 });
+
+test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("battle-data.js") >= 0);
+  assert.ok(scripts.indexOf("battle-data.js") < scripts.indexOf("battle-model.js"));
+  assert.ok(scripts.indexOf("battle-model.js") < scripts.indexOf("recommend.js"));
+  assert.ok(scripts.indexOf("recommend-controller.js") < scripts.indexOf("content.js"));
+  assert.match(content, /show-recommend/);
+  assert.match(content, /screen === "recommend"/);
+  assert.match(content, /data-rec-refresh/);
+  assert.match(content, /recommendController\.refresh/);
+  assert.match(content, /PokecatchRecommend\.create\(\{[\s\S]*?data:\s*self\.PokecatchBattleData/);
+  assert.match(content, /renderRecommend\(changed \? parseSave\(text\) : lastSave\)/);
+  assert.match(content, /#d9a8ff/);
+  assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
+});
