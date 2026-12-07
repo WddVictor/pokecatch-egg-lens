@@ -76,6 +76,9 @@ galleries 在补徽章前曾差 1 个回合（旧池下第 100 层，真实和�
 07:00 复核：`updatedAt` 到 `22:59:49Z`，`adv.battle.turn` 仍 1，
 `stats.battles` 仍 144734，地下槽位没有增加。
 
+07:18 复核：`updatedAt` 到 `23:14:49Z`，`adv.battle.turn` 仍 1，
+`stats.battles` 仍 144734，地下槽位仍是 1 个。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
