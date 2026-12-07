@@ -345,5 +345,8 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /PokecatchRecommend\.create\(\{[\s\S]*?data:\s*self\.PokecatchBattleData/);
   assert.match(content, /renderRecommend\(changed \? parseSave\(text\) : lastSave\)/);
   assert.match(content, /#d9a8ff/);
+  assert.match(content, /\.rh-hb\.candy/);
+  assert.match(content, /\.rh-hb\.bloc/);
+  assert.match(content, /pokecatch-egg-lens-recommend-context/);
   assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
 });

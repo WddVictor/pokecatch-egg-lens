@@ -19,4 +19,8 @@ test("recommendPanel：两个标签、单个刷新图标和转圈状态", () => 
     tab: "candy", status: "error", context: null, result: null, at: null, error: "计算失败",
   });
   assert.match(failed, /计算失败/);
+  const unavailable = components.recommendPanel({
+    tab: "candy", status: "idle", context: null, result: null, at: null, actionable: false,
+  });
+  assert.doesNotMatch(unavailable, /data-rec-refresh[^>]*disabled/);
 });

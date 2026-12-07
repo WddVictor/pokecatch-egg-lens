@@ -2555,6 +2555,40 @@
     }
   }
 
+  function tasteFromDom(root, banner = null) {
+    const multi = [...root.querySelectorAll("[style*='--tc'], [style*='--c']")]
+      .some((el) => /#d9a8ff/i.test(el.getAttribute("style") || "")) ||
+      /所有颜色|Toutes les couleurs|Week-end multicolore/.test(
+        `${root.textContent || ""} ${banner?.textContent || ""}`) ||
+      !!banner?.querySelector(".bb-chip img[src*='mystery-candy']");
+    if (multi) return "all";
+    for (const img of root.querySelectorAll("img")) {
+      const found = /assets\/items\/(taste-(spicy|sour|dry|bitter|sweet)|mystery-candy)\.png/
+        .exec(img.getAttribute("src") || "");
+      if (!found) continue;
+      return found[1] === "mystery-candy" ? "all" : found[2];
+    }
+    const text = root.textContent || "";
+    if (/辣味|Épicé/.test(text)) return "spicy";
+    if (/酸味|Acide/.test(text)) return "sour";
+    if (/涩味|Sec/.test(text)) return "dry";
+    if (/苦味|Amer/.test(text)) return "bitter";
+    if (/甜味|Sucré/.test(text)) return "sweet";
+    return null;
+  }
+
+  function bossFromText(text) {
+    let boss = null;
+    let length = 0;
+    for (const [id, mon] of Object.entries(self.PokecatchBattleData?.pokemon || {})) {
+      const name = mon?.name;
+      if (!name || name.length <= length || !text.includes(name)) continue;
+      boss = Number(id);
+      length = name.length;
+    }
+    return boss;
+  }
+
   function readBossDom() {
     const root = document.querySelector("#bloc-root");
     if (!root) return { boss: null, taste: null };
@@ -2562,30 +2596,38 @@
     const src = image?.getAttribute("src") || "";
     const boss = Number((/assets\/pokemon\/(?:art\/still\/)?(\d+)\.png/.exec(src) || [])[1]) || null;
     const banner = document.querySelector(".rh-hb.bloc");
-    const multi = [...root.querySelectorAll("[style*='--tc'], [style*='--c']")]
-      .some((el) => /#d9a8ff/i.test(el.getAttribute("style") || "")) ||
-      /所有颜色|Toutes les couleurs|Week-end multicolore/.test(
-        `${root.textContent || ""} ${banner?.textContent || ""}`) ||
-      !!banner?.querySelector(".bb-chip img[src*='mystery-candy']");
-    let taste = multi ? "all" : null;
-    if (!taste) {
-      for (const img of root.querySelectorAll("img")) {
-        const found = /assets\/items\/(taste-(spicy|sour|dry|bitter|sweet)|mystery-candy)\.png/
-          .exec(img.getAttribute("src") || "");
-        if (!found) continue;
-        taste = found[1] === "mystery-candy" ? "all" : found[2];
-        break;
-      }
+    return { boss, taste: tasteFromDom(root, banner) };
+  }
+
+  function readBossBanner() {
+    const banner = document.querySelector("#screen-raid .rh-hb.bloc") || document.querySelector(".rh-hb.bloc");
+    if (!banner) return { boss: null, taste: null };
+    return {
+      boss: bossFromText(banner.textContent || ""),
+      taste: tasteFromDom(banner, banner),
+    };
+  }
+
+  function readRecommendCache(day) {
+    try {
+      const stored = JSON.parse(localStorage.getItem("pokecatch-egg-lens-recommend-context") || "null");
+      return stored?.day === day ? stored : null;
+    } catch (error) {
+      return null;
     }
-    if (!taste) {
-      const text = root.textContent || "";
-      if (/辣味|Épicé/.test(text)) taste = "spicy";
-      else if (/酸味|Acide/.test(text)) taste = "sour";
-      else if (/涩味|Sec/.test(text)) taste = "dry";
-      else if (/苦味|Amer/.test(text)) taste = "bitter";
-      else if (/甜味|Sucré/.test(text)) taste = "sweet";
+  }
+
+  function writeRecommendCache(day, patch) {
+    try {
+      const current = readRecommendCache(day) || { day };
+      localStorage.setItem("pokecatch-egg-lens-recommend-context", JSON.stringify({
+        ...current,
+        ...patch,
+        day,
+      }));
+    } catch (error) {
+      // localStorage 不可用时只在本页生效。
     }
-    return { boss, taste };
   }
 
   function readRecommendContext(save) {
@@ -2594,21 +2636,33 @@
     if (recommendTab === "candy") {
       const run = save.candy?.run;
       if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
-      const root = document.querySelector("#candy-root");
+      const pageRoot = document.querySelector("#candy-root");
+      const banner = document.querySelector("#screen-raid .rh-hb.candy") || document.querySelector(".rh-hb.candy");
+      const root = pageRoot || banner;
       const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
-      const type = typeEl?.getAttribute("data-type") || null;
-      const day = root?.dataset?.day || localDayKey();
+      const day = pageRoot?.dataset?.day || localDayKey();
+      const type = typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type || null;
       if (save.candy?.played === day) return { ...base, day, type, floor: 1, blockedReason: "played" };
       if (!type) return { ...base, day, blockedReason: "no-day" };
+      writeRecommendCache(day, { candy: { type } });
       return { ...base, day, type, floor: 1, actionable: true };
     }
     const day = localDayKey();
     const last = save.bloc?.last;
     const dom = last?.day === day ? { boss: last.boss, taste: last.taste } : readBossDom();
+    if (!dom.boss || !dom.taste) {
+      const banner = readBossBanner();
+      dom.boss = dom.boss || banner.boss;
+      dom.taste = dom.taste || banner.taste;
+    }
+    const cached = readRecommendCache(day)?.bloc;
+    dom.boss = dom.boss || cached?.boss || null;
+    dom.taste = dom.taste || cached?.taste || null;
     if (save.bloc?.played === day) {
       return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "played" };
     }
     if (!dom.boss || !dom.taste) return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "no-day" };
+    writeRecommendCache(day, { bloc: { boss: dom.boss, taste: dom.taste } });
     return { ...base, day, boss: dom.boss, taste: dom.taste, actionable: true };
   }
 

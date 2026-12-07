@@ -1007,7 +1007,7 @@
       }
       return `<div class="recommend-view">`
         + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
-        + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" || !actionable ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
+        + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
         + `<div data-rec-view>${body}</div></div>`;
     }
 
