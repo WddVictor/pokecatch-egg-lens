@@ -111,8 +111,11 @@
       const banned = Array.isArray(mon?.ban) ? mon.ban : [];
       if (!banned.length) return all;
       const filtered = all.filter(([, key]) => !banned.includes(key));
+      // The client's learnOf checks movePower only; the blacklist is applied by
+      // the callers, so a ban that leaves only blacklisted moves must not fall
+      // back to the full list.
       const usable = filtered.some(([unlock, key]) =>
-        unlock <= mon.level && moves[key] && !(cfg.moveBlacklist || []).includes(key) && battle.movePower(key, mon) > 0);
+        unlock <= mon.level && moves[key] && battle.movePower(key, mon) > 0);
       return usable ? filtered : all;
     }
 
@@ -266,7 +269,9 @@
           attack,
           defense,
           stab,
-          effectiveness: eff * nightMult(move.type, night),
+          // The client's kill check (Vn) uses xs()/moves only; Weather and
+          // NIGHT_DAMAGE are applied in Es() when the hit actually lands.
+          effectiveness: eff,
           levelGap: (cfg.levelGap ?? 1.06) ** (source.level - defender.level),
           critical: 1,
           variation: 0.85,
@@ -351,8 +356,10 @@
       };
     }
 
-    function survival(attacker, target, targetMaxHp, night) {
-      const move = killMove(attacker, target, "enemy", night) || bestScoredMove(attacker, target, night);
+    // The client's Jt scoring (tn) only applies TYPE_CHART effectiveness and
+    // never the night multiplier; attack() still applies it on real hits.
+    function survival(attacker, target, targetMaxHp) {
+      const move = killMove(attacker, target, "enemy", false) || bestScoredMove(attacker, target, false);
       if (!move) return 1000;
       const eff = clampEff(battle.typeMultiplier(move.type, typesOf(target)));
       if (!eff) return 1000;
@@ -365,7 +372,7 @@
         attack: attackStat,
         defense: defenseStat,
         stab,
-        effectiveness: eff * nightMult(move.type, night),
+        effectiveness: eff,
         levelGap: (cfg.levelGap ?? 1.06) ** (attacker.level - target.level),
         critical: 1,
         variation: 0.925,
@@ -382,12 +389,12 @@
         // Both survival scores only depend on the mon's species/level/HP/status,
         // so the same answers are reused within a battle instead of re-scoring
         // every candidate on every round.
-        const hpKey = `${mon.uid}|${mon.hp ?? ""}|${mon.status ?? ""}|${night ? 1 : 0}`;
+        const hpKey = `${mon.uid}|${mon.hp ?? ""}|${mon.status ?? ""}`;
         let row = cache.get(hpKey);
         if (!row) {
           row = {
-            taken: survival(cleanEnemy, cleanMon, battle.curHp(cleanMon), night),
-            dealt: survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy), night),
+            taken: survival(cleanEnemy, cleanMon, battle.curHp(cleanMon)),
+            dealt: survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy)),
           };
           cache.set(hpKey, row);
         }
