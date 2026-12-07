@@ -11,7 +11,10 @@
     const statusMoves = data.statusMoves || {};
     const statusMeta = data.statusMeta || {};
     const nightDamage = data.nightDamage || {};
-    const enemyDamage = cfg.enemyDamage?.trainer ?? 1;
+    const enemyDamage = cfg.enemyDamage || {};
+    const enemyMultiplierFor = (node) => (
+      enemyDamage[node?.type === "trainer" || node?.type === "gym" ? "trainer" : "wild"] ?? 1
+    );
     const missed = new WeakSet();
     const decisionCache = new Map();
 
@@ -102,7 +105,13 @@
       return Math.min(cfg.typeEffMax ?? 4, Math.max(cfg.typeEffMin ?? 0, value));
     }
 
-    function effectiveAttacker(attacker, defender) {
+    // The client's "swaps to the foe's type" trick (id === Gs) is gated by
+    // SWAP_DAMAGE; the underground keeps the real attacking type.
+    function effectiveAttacker(attacker, defender, swap = true) {
+      return swap ? swapSource(attacker, defender) : attacker;
+    }
+
+    function swapSource(attacker, defender) {
       return attacker?.id === 132 && defender?.id !== 132 ? { ...attacker, id: defender.id } : attacker;
     }
 
@@ -199,8 +208,8 @@
       return battle.statsOf(mon)[key] * statusMult(mon, key);
     }
 
-    function bestScoredMove(attacker, defender, night) {
-      const source = effectiveAttacker(attacker, defender);
+    function bestScoredMove(attacker, defender, night, swap = true) {
+      const source = effectiveAttacker(attacker, defender, swap);
       const own = battle.statsOf(source);
       const foe = battle.statsOf(defender);
       let best = null;
@@ -246,8 +255,8 @@
       return candidate;
     }
 
-    function killMove(attacker, defender, side, night, cache = decisionCache) {
-      const source = effectiveAttacker(attacker, defender);
+    function killMove(attacker, defender, side, night, cache = decisionCache, swap = true) {
+      const source = effectiveAttacker(attacker, defender, swap);
       const key = moveCacheKey("kill", source, defender, side, night);
       const cached = cache.get(key);
       if (cached !== undefined) return cached;
@@ -276,7 +285,7 @@
           critical: 1,
           variation: 0.85,
         });
-        const projected = side === "enemy" ? Math.max(1, Math.round(amount * enemyDamage)) : amount;
+        const projected = side === "enemy" ? Math.max(1, Math.round(amount * (cfg.enemyDamage?.wild ?? 1))) : amount;
         if (projected < battle.curHp(defender)) continue;
         const acc = battle.moveAcc(key, source);
         if (!best || acc > best.acc || (acc === best.acc && power > best.power)) {
@@ -287,9 +296,9 @@
       return best;
     }
 
-    function chooseMove(attacker, defender, { side = "player", rng, night = false, cache = decisionCache } = {}) {
-      const source = effectiveAttacker(attacker, defender);
-      const kill = killMove(source, defender, side, night, cache);
+    function chooseMove(attacker, defender, { side = "player", rng, night = false, cache = decisionCache, swap = true } = {}) {
+      const source = effectiveAttacker(attacker, defender, swap);
+      const kill = killMove(source, defender, side, night, cache, swap);
       if (kill) return { kind: "attack", moveKey: kill.key };
       const status = statusMoveFor(source, defender);
       // Only the 30% status roll depends on RNG, so the scored move is reused
@@ -297,7 +306,7 @@
       const scoreKey = moveCacheKey("scored", source, defender, side, night);
       let scored = cache.get(scoreKey);
       if (scored === undefined) {
-        scored = bestScoredMove(source, defender, night);
+        scored = bestScoredMove(source, defender, night, swap);
         cache.set(scoreKey, scored);
       }
       if (status && (rng() < (cfg.statusMoveChance ?? 0.3) || !scored)) {
@@ -356,10 +365,45 @@
       };
     }
 
-    // The client's Jt scoring (tn) only applies TYPE_CHART effectiveness and
-    // never the night multiplier; attack() still applies it on real hits.
-    function survival(attacker, target, targetMaxHp) {
-      const move = killMove(attacker, target, "enemy", false) || bestScoredMove(attacker, target, false);
+    // The client's An(): pick the highest *typeless* damage score (so neutral
+    // 150 power beats a 2x super-effective 40 power move), then apply the type
+    // chart afterwards. An adds a 5% jitter, but it only ever reorders moves
+    // within that band, so the pick is the same with or without it; leaving it
+    // out keeps the picker deterministic (no hidden Math.random in scoring).
+    function animaPick(attacker, targets) {
+      const source = attacker;
+      const foes = targets.map((target) => ({
+        def: Math.max(1, statAfterStatus(target, "def")),
+        spd: Math.max(1, statAfterStatus(target, "spd")),
+      }));
+      let best = null;
+      let bestScore = -1;
+      for (const [unlock, key] of learnOf(source)) {
+        if (unlock > source.level || (cfg.moveBlacklist || []).includes(key)) continue;
+        const move = moves[key];
+        const power = move ? battle.movePower(key, source) : 0;
+        if (power <= 0) continue;
+        const phys = move.cat === "phys";
+        const attack = statAfterStatus(source, phys ? "atk" : "spa");
+        let score = 0;
+        for (const foe of foes) {
+          score += (2 * source.level / 5 + 2) * power * attack / (phys ? foe.def : foe.spd) / 50 + 2;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = { key, type: move.type, cat: move.cat, power, acc: battle.moveAcc(key, source) };
+        }
+      }
+      return best;
+    }
+
+    // The client's tn() only applies TYPE_CHART effectiveness and never the
+    // night multiplier; attack() still applies it on real hits. Jt swaps to
+    // An() for the foe -> ally leg, but the ally -> foe leg uses tn().
+    function survival(attacker, target, targetMaxHp, foeLeg = false) {
+      const move = (foeLeg ? animaPick(attacker, [target]) : null) ||
+        killMove(attacker, target, "enemy", false, decisionCache, false) ||
+        bestScoredMove(attacker, target, false, false);
       if (!move) return 1000;
       const eff = clampEff(battle.typeMultiplier(move.type, typesOf(target)));
       if (!eff) return 1000;
@@ -380,26 +424,34 @@
       return amount > 0 ? Math.max(1, targetMaxHp / amount) : 1000;
     }
 
-    function chooseActive(team, enemy, night = false, stickyUid = null, activeCache = null) {
+    // Mirrors the client's ys()/Jt/An scoring. Jt stores an HP-independent
+    // log2(taken/dealt) under uid|id|level|rank|enemyUid|enemyId, ys averages
+    // it across the foes on field and adds 0.1 when the ally is already in play.
+    // The foe's move comes from An (typeless score, effectiveness applied
+    // afterwards), and neither scoring path applies the Ditto type swap.
+    function chooseActive(team, foes, night = false, stickyUid = null, activeCache = null, swap = false) {
       const clean = (mon) => mon?.status ? { ...mon, status: null } : mon;
-      const cleanEnemy = clean(enemy);
+      const enemies = (Array.isArray(foes) ? foes : [foes]).filter(Boolean).map(clean);
       const cache = activeCache || new Map();
+      if (!enemies.length) return team[0] || null;
+      const enemyKey = enemies.map((enemy) => `${enemy.uid ?? ""}|${enemy.id ?? ""}`).join(",");
       const scored = team.map((mon, index) => {
         const cleanMon = clean(mon);
-        // Both survival scores only depend on the mon's species/level/HP/status,
-        // so the same answers are reused within a battle instead of re-scoring
-        // every candidate on every round.
-        const hpKey = `${mon.uid}|${mon.hp ?? ""}|${mon.status ?? ""}`;
-        let row = cache.get(hpKey);
-        if (!row) {
-          row = {
-            taken: survival(cleanEnemy, cleanMon, battle.curHp(cleanMon)),
-            dealt: survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy)),
-          };
-          cache.set(hpKey, row);
+        const hpKey = `${mon.uid}|${mon.id}|${mon.level}|${mon.rank || 0}|${enemyKey}`;
+        let score = cache.get(hpKey);
+        if (score === undefined) {
+          // Jt = log2(ct/qc): ct = dt(ally, foe) * maxHp(ally) / dt(foe, ally),
+          // qc = maxHp(foe). The maxHp(ally) factor scales `taken`, i.e. how
+          // long the ally survives the foe, exactly as zt() scores it.
+          const total = enemies.reduce((sum, enemy) => {
+            const taken = survival(enemy, cleanMon, battle.maxHp(cleanMon), true);
+            const dealt = survival(cleanMon, enemy, battle.maxHp(enemy), false);
+            return sum + Math.log2(taken / dealt);
+          }, 0);
+          score = total / enemies.length;
+          cache.set(hpKey, score);
         }
-        const ratio = row.taken / row.dealt;
-        return { mon, index, score: Math.log2(ratio) + (stickyUid != null && mon.uid === stickyUid ? 0.1 : 0) };
+        return { mon, index, score: score + (stickyUid != null && mon.uid === stickyUid ? 0.1 : 0) };
       });
       scored.sort((left, right) => right.score - left.score || left.index - right.index);
       return scored[0]?.mon || null;
@@ -449,6 +501,7 @@
       let enemyCounter = 0;
       let road = null;
       let lastActive = null;
+
       const captured = new Set(team.map((mon) => mon.id));
 
       const syncFloor = () => {
@@ -492,8 +545,11 @@
         // Ts() builds a fresh battle with allies:[], so the first picker of a battle gets no sticky bonus.
         // Every mon was just healed or keeps its HP across battles, so the pick
         // scoring can be reused for the whole battle run.
-        const pickCache = new Map();
         const moveCache = new Map();
+        // The client's Jt memo is invalidated whenever the active battle
+        // object changes (the tunnel replaces `_().battle` per battle), so a
+        // (mon, foe) pair is rescored per battle, not reused across the run.
+        const pickCache = new Map();
         const starting = chooseActive(alive().map((state) => state.mon), enemy.mon, night, null, pickCache);
         let active = states.find((state) => state.mon.uid === starting?.uid) || null;
         lastActive = active?.mon.uid || null;
@@ -552,7 +608,10 @@
                 defender: defender.mon,
                 moveKey: decision.moveKey,
                 rng: random,
-                enemyMultiplier: side === "enemy" ? enemyDamage : 1,
+                // Wild foes hit at ENEMY_DAMAGE.wild (0.85); only trainer
+                // battles use the class multiplier. The tunnel fights are
+                // all wild/guard nodes, so this used to overstate foe damage.
+                enemyMultiplier: enemyMultiplierFor(node),
                 night,
               });
               if (result.damage) {
@@ -647,6 +706,7 @@
       tickStatus,
       chooseMove,
       chooseActive,
+      effectiveAttacker,
       attack,
       simulateAdventure,
     };

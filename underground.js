@@ -223,6 +223,58 @@
         !exclude.has(mon.uid) && entryOf(mon.id));
     }
 
+    // The client's rt() fans a team out into the first slots: repeatedly add
+    // the mon that maximises the summed dt() (its own multi-move score) until
+    // the slot count is filled. The underground recomputes this through
+    // `zs() → ft()` on every step, so the stored slot.mons order is not the
+    // battle order. The summation's opponent list is constant across the
+    // insertion loop, so the pick reduces to "highest dt() first" with the
+    // stable existing order as the tie-breaker.
+    function battleOrder(team, slots = teamSize) {
+      const chosen = [];
+      const rest = [...team];
+      while (chosen.length < slots && rest.length) {
+        let bestIndex = 0;
+        let bestValue = -Infinity;
+        rest.forEach((mon, index) => {
+          const value = attackScore(mon, team);
+          if (value > bestValue) {
+            bestValue = value;
+            bestIndex = index;
+          }
+        });
+        chosen.push(rest.splice(bestIndex, 1)[0]);
+      }
+      return chosen;
+    }
+
+    // dt(): max over learnable moves of
+    //   ((lvl*2/5+2) * power * atk/def / 50 + 2) * acc/100 * STAB * typeEff
+    // then scaled by LEVEL_GAP ** (attacker.level - target.level). The target
+    // list is the whole team, so the ordering only needs a stable reference.
+    function attackScore(mon, targets) {
+      const rival = targets.find((row) => row.uid !== mon.uid) || targets[0];
+      if (!rival) return 0;
+      const own = battle.statsOf(mon);
+      const foe = battle.statsOf(rival);
+      let best = 0;
+      for (const [unlock, key] of mon.learnAll || []) {
+        if (unlock > mon.level || (mon.ban || []).includes(key)) continue;
+        const move = data.moves?.[key];
+        if (!move || (move.power || 0) <= 0) continue;
+        const power = battle.movePower(key, mon);
+        if (power <= 0) continue;
+        const phys = move.cat === "phys";
+        const stab = (data.pokemon?.[mon.id]?.types || []).includes(move.type) ? 1.5 : 1;
+        const eff = battle.typeMultiplier(move.type, data.pokemon?.[rival.id]?.types || []);
+        const score = ((2 * mon.level / 5 + 2) * power * (phys ? own.atk : own.spa) /
+          Math.max(1, phys ? foe.def : foe.spd) / 50 + 2) *
+          (battle.moveAcc(key, mon) / 100) * stab * eff;
+        if (score > best) best = score;
+      }
+      return best * (data.config?.levelGap ?? 1.06) ** (mon.level - rival.level);
+    }
+
     function currentTeam(save, bay) {
       const slot = (save?.under?.slots || []).find((row) => row.bay === bay);
       const raw = slot?.mons || slot?.team || [];
@@ -232,8 +284,9 @@
         ...(save?.mons || []).map((mon) => [mon.uid, mon]),
         ...(Array.isArray(slot?.mons) ? slot.mons.map((mon) => [mon.uid, mon]) : []),
       ]);
-      return raw.map((row) => byUid.get(typeof row === "string" ? row : row.uid || row.src))
+      const team = raw.map((row) => byUid.get(typeof row === "string" ? row : row.uid || row.src))
         .filter(Boolean);
+      return battleOrder(team);
     }
 
     function compare(left, right) {
@@ -522,6 +575,7 @@
       recommendAllWithStats,
       current,
       currentTeam,
+      battleOrder,
       eligible,
       simulate,
       planFor,

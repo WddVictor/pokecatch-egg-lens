@@ -114,6 +114,30 @@ test("battle-engine：按对局选上场，不按队伍顺序", () => {
   assert.equal(active.uid, "water");
 });
 
+test("battle-engine：选上场只看对战快照，与当前 HP 无关（Jt 缓存键）", () => {
+  // The client's Jt memo keys on uid|id|level|rank|foe and scores max HP, so a
+  // damaged ally and a full one must rank identically.
+  const team = [
+    { uid: "a", id: 369, level: 100, hp: 726 },
+    { uid: "b", id: 383, level: 100 },
+    { uid: "c", id: 208, level: 100, hp: 1 },
+  ];
+  const foe = { uid: "e", id: 22, level: 56, statMult: 1 };
+  const full = engine.chooseActive(team, foe);
+  const hurt = engine.chooseActive(team.map((mon) => ({ ...mon, hp: 1 })), foe);
+  assert.equal(full.uid, hurt.uid);
+});
+
+test("battle-engine：地下道野怪使用 ENEMY_DAMAGE.wild", () => {
+  // Guards / wild foes hit at 0.85 in the tunnel; only trainers use 0.9.
+  const team = [{ uid: "tank", id: 208, level: 100 }];
+  const node = { type: "wild", id: 445, level: 100, statMult: 3, floor: 1 };
+  const result = engine.simulateAdventure({
+    save, team, nodes: [node], floorAt: [1], camps: [], run: 0, rng: () => 0.5,
+  });
+  assert.equal(result.lost, "wild");
+});
+
 test("battle-engine：状态命中上限与签名招", () => {
   assert.deepEqual(engine.statusEffect("flamethrower", () => 0.5), { status: "burn", chance: 10 });
   assert.deepEqual(engine.statusEffect("inferno", () => 0.5), { status: "burn", chance: 75 });
