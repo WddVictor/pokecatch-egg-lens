@@ -1,5 +1,12 @@
 # Project notes
 
+## 扩展版本号
+
+- `manifest.json` 是版本号的唯一来源。
+- 用户可见的新功能升第二位：`0.14.0 → 0.15.0`；纯修复升第三位：`0.14.0 → 0.14.1`。
+- 升版本要和对应功能/修复放在同一个 commit，不要拆成后补的 chore。
+- `tests/wiring.test.js` 会断言 `manifest.json` 版本与 README 里的版本说明一致，两处要一起改。
+
 ## 游戏数据更新（PokeCatch）
 
 - 原始客户端 `pokecatch-app.js` 和中文语言包 `pokecatch-lang-zh.js` 放在 `dev/local/`；该目录已 gitignore，永不提交。
