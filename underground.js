@@ -144,8 +144,8 @@
       }
       const run = Number.isInteger(context?.run) ? context.run
         : (Number.isInteger(save?.under?.n) && save.under.n >= 0 ? save.under.n : 0);
-      const plan = planFor(theme, run, start, save);
-      const night = nightAt(context?.sentAt ?? Date.now());
+      const plan = context?.plan || planFor(theme, run, start, save);
+      const night = typeof context?.night === "boolean" ? context.night : nightAt(context?.sentAt ?? Date.now());
       const result = engine.simulateAdventure({
         save,
         team,
@@ -154,7 +154,7 @@
         camps: plan.camps,
         run,
         night,
-        casinoUnlocked: casinoUnlocked(save),
+        casinoUnlocked: typeof context?.casinoUnlocked === "boolean" ? context.casinoUnlocked : casinoUnlocked(save),
         trace: options.trace || null,
         captureMode: options.captureMode || "none",
         captureTrace: options.captureTrace || null,
@@ -240,7 +240,18 @@
       return out;
     }
 
-    function recommend(save, context, exclude = new Set()) {
+    // Search limits: instead of simulating every 20-choose-3 trio, score each
+    // candidate once, then simulate only the trios built from the strongest ones
+    // and order only the best few teams.
+    const SEARCH = {
+      soloPool: 14,
+      firstPool: 10,
+      secondPool: 7,
+      topTeams: 3,
+      orderPasses: 2,
+    };
+
+    function recommend(save, context, exclude = new Set(), stats = null) {
       const theme = context?.theme || themes.find((row) => row.key === context?.themeKey);
       if (!theme) return { ok: false, reason: "no-theme" };
       const pool = eligible(save, exclude).map((mon) => ({
@@ -249,6 +260,10 @@
       })).sort((left, right) => right.score - left.score ||
         left.mon.uid.localeCompare(right.mon.uid));
       if (!pool.length) {
+        if (stats) {
+          stats.candidates = 0;
+          stats.simulations = 0;
+        }
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
       }
       const topByScore = pool.slice(0, 5).map((row) => row.mon);
@@ -273,21 +288,80 @@
         if (!candidateMap.has(mon.uid)) candidateMap.set(mon.uid, mon);
       }
       const candidates = [...candidateMap.values()].slice(0, 20);
-      let best = null;
-      const evaluate = (team) => {
-        if (new Set(team.map((mon) => mon.uid)).size !== team.length) return;
-        const prediction = simulate(team, { ...context, theme }, save);
-        if (compare(prediction, best?.prediction)) best = { team, prediction };
+      const search = {
+        ...context,
+        theme,
+        run: Number.isInteger(context?.run) ? context.run
+          : (Number.isInteger(save?.under?.n) && save.under.n >= 0 ? save.under.n : 0),
+        start: Math.max(1, Math.floor(Number(context?.start) || 1)),
+        night: typeof context?.sentAt === "number" ? nightAt(context.sentAt) : nightAt(Date.now()),
+        casinoUnlocked: casinoUnlocked(save),
       };
-      for (let a = 0; a < candidates.length; a++) {
-        for (let b = a + 1; b < candidates.length; b++) {
-          for (let c = b + 1; c < candidates.length; c++) {
-            evaluate([candidates[a], candidates[b], candidates[c]]);
+      search.plan = planFor(theme, search.run, search.start, save);
+      let simulations = 0;
+      const evaluate = (team) => {
+        if (!team.length || new Set(team.map((mon) => mon.uid)).size !== team.length) return null;
+        simulations += 1;
+        return simulate(team, search, save);
+      };
+      const rank = (rows) => rows.sort((left, right) =>
+        (right.prediction.floor - left.prediction.floor) ||
+        ((left.prediction.allKo ? 1 : 0) - (right.prediction.allKo ? 1 : 0)) ||
+        (right.prediction.guards - left.prediction.guards));
+
+      // Stage 1: one simulation per candidate to find who carries the run.
+      const solos = rank(candidates.map((mon) => {
+        const prediction = evaluate([mon]);
+        return { mon, prediction };
+      }).filter((row) => row.prediction));
+      const leaders = solos.slice(0, SEARCH.soloPool).map((row) => row.mon);
+      const orderKey = new Map(solos.map((row, index) => [row.mon.uid, index]));
+
+      // Stage 2: enumerate trios, but only simulate the ones whose members all
+      // rank inside the first/second tier. This keeps coverage without paying
+      // for thousands of clearly weaker trios.
+      const trios = [];
+      for (let a = 0; a < leaders.length; a++) {
+        for (let b = a + 1; b < leaders.length; b++) {
+          for (let c = b + 1; c < leaders.length; c++) {
+            const team = [leaders[a], leaders[b], leaders[c]];
+            const ranks = team.map((mon) => orderKey.get(mon.uid)).sort((x, y) => x - y);
+            if (ranks[0] >= SEARCH.firstPool) continue;
+            if (ranks[1] >= SEARCH.secondPool) continue;
+            const prediction = evaluate(team);
+            if (prediction) trios.push({ team, prediction });
           }
         }
       }
-      if (best) {
-        for (const order of permutations(best.team)) evaluate(order);
+      const bestTrios = rank(trios).slice(0, SEARCH.topTeams);
+
+      // Stage 3: only the best few trios get their order refined. Two passes of
+      // adjacent swaps cover the usual "+1 floor from a better lead" gains with
+      // far fewer simulations than all six permutations.
+      let best = null;
+      for (const row of bestTrios) {
+        let current = [...row.team];
+        let currentPrediction = row.prediction;
+        for (let pass = 0; pass < SEARCH.orderPasses; pass++) {
+          let improved = false;
+          for (let index = 0; index + 1 < current.length; index++) {
+            const swapped = [...current];
+            [swapped[index], swapped[index + 1]] = [swapped[index + 1], swapped[index]];
+            const prediction = evaluate(swapped);
+            if (prediction && compare(prediction, currentPrediction)) {
+              current = swapped;
+              currentPrediction = prediction;
+              improved = true;
+            }
+          }
+          if (!improved) break;
+        }
+        if (compare(currentPrediction, best?.prediction)) best = { team: current, prediction: currentPrediction };
+      }
+      if (stats) {
+        stats.ok = !!best;
+        stats.candidates = solos.length;
+        stats.simulations = simulations;
       }
       if (!best) return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
       const team = best.team.map((mon) => ({
@@ -347,8 +421,15 @@
       return themes.map((theme) => ({ ...theme }));
     }
 
+    function recommendStats(save, context, exclude = new Set()) {
+      const stats = {};
+      recommend(save, context, exclude, stats);
+      return stats;
+    }
+
     return {
       recommend,
+      recommendStats,
       recommendAll,
       current,
       currentTeam,

@@ -76,3 +76,24 @@ test("underground：simulate 输出 UI 需要的字段", () => {
   assert.equal(typeof result.camps, "number");
   assert.equal(typeof result.allKo, "boolean");
 });
+
+test("underground：推荐搜索有固定上限，不再全量穷举", () => {
+  const stats = underground.recommendStats(save, context);
+  assert.equal(stats.ok, true);
+  assert.equal(stats.candidates, 8);
+  assert.ok(stats.simulations <= 120, `应少于 120 次模拟，实际 ${stats.simulations}`);
+});
+
+test("underground：分层搜索能找到一眼更强的队伍", () => {
+  const roster = [
+    { uid: "ice", id: 131, level: 100 },
+    { uid: "weak1", id: 10, level: 100 },
+    { uid: "weak2", id: 13, level: 100 },
+    { uid: "weak3", id: 16, level: 100 },
+    { uid: "weak4", id: 19, level: 100 },
+  ];
+  const result = underground.recommend({ ...save, mons: roster }, context);
+  assert.equal(result.ok, true);
+  assert.equal(result.team.length, 3);
+  assert.ok(result.order.includes("ice"));
+});
