@@ -23,7 +23,7 @@
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.6 → 0.15.7`）；升版本和功能放在同一个 commit。
 - 调试存档：推荐页渲染后可在控制台执行 `PokecatchEggLensDump()`，把当前 `gachamon-save-v1` 原样下载下来（不会自动触发）。
 - 地下通道推荐在 `recommend-worker.js` 里运行，面板显示 `已完成/总数` 的模拟进度；Worker 起不来时回退到内联计算。
-- 地下通道模拟与真实存档对齐：上场顺序按客户端的 `rt()` 从队伍重排；选人用 `Jt()` 的 max-HP 伤害估算（`tn()` 大招、`An()` 平级打分、每次战斗重新计分）；隧道里的野怪和守卫按 `ENEMY_DAMAGE.wild`（0.85）承伤。用 `POKECATCH_LIVE_SAVE=<真实存档>` 跑 `tests/underground-parity.test.js` 可对最近一次出发做零误差校验。
+- 地下通道模拟与真实存档对齐（`POKECATCH_LIVE_SAVE` 指向真实 dump 时 `tests/underground-parity.test.js` 要求零层误差）：上场顺序按客户端的 `rt()` 从队伍重排；选人用 `Jt()` 的 max-HP 伤害估算（`tn()` 大招、`An()` 平级打分、每次战斗重新计分）；隧道里的野怪和守卫按 `ENEMY_DAMAGE.wild`（0.85）承伤。用 `POKECATCH_LIVE_SAVE=<真实存档>` 跑 `tests/underground-parity.test.js` 可对最近一次出发做零误差校验。
 - 野生池上限按客户端的 `regionDone()`：章节列表里地区末章被清掉才算该地区完成（当前存档停在 Unova 第 83 章，Kanto~Sinnoh 完成、Unova 未完成），不在任何已完成地区的物种不进入池子；道具进化（多边兽）不受“是否最终形态”限制。
 - 提交前跑 `TZ=Asia/Shanghai node --test tests/*.test.js`；`dev/local/` 不入库，测试用合成 fixture。
 
