@@ -19,7 +19,7 @@
 
 ## 开发约定
 
-- 当前版本：`0.15.11`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
+- 当前版本：`0.15.12`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.8 → 0.15.9`）；升版本和功能放在同一个 commit。
 - 调试存档：推荐页渲染后可在控制台执行 `PokecatchEggLensDump()`，把当前 `gachamon-save-v1` 原样下载下来（不会自动触发）。
 - 地下通道推荐在 `recommend-worker.js` 里运行，面板显示 `已完成/总数` 的模拟进度；Worker 起不来时回退到内联计算。

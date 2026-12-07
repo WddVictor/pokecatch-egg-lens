@@ -149,6 +149,29 @@
       return Math.max(cfg.statusResist.FLOOR ?? 0.25, (cfg.statusResist.STEP ?? 0.6) ** sr);
     }
 
+    // Client `Rs(target, src, status)`: the resistance chain belongs to the
+    // source (the attacker that is applying the status), not the defender.
+    // `Ns(src, target, status)` increments `src.sr[target.uid]`, and the
+    // global `Gs()` average only applies on the very first attempt.
+    function statusResist(state, target, status) {
+      if (!(cfg.statusResist?.ON || []).includes(status)) return 1;
+      const counters = state.sr || (state.sr = Object.create(null));
+      const previous = counters[target.mon.uid];
+      if (previous == null) {
+        let sum = 0;
+        const lands = cfg.statusResist.EDGE_LANDS ?? 6;
+        for (let index = 0; index < lands; index++) sum += statusResistFactor(index, status);
+        return sum / Math.max(1, lands);
+      }
+      return statusResistFactor(previous, status);
+    }
+
+    function recordStatusResist(state, target, status) {
+      if (!(cfg.statusResist?.ON || []).includes(status)) return;
+      const counters = state.sr || (state.sr = Object.create(null));
+      counters[target.mon.uid] = (counters[target.mon.uid] || 0) + 1;
+    }
+
     function inflictStatus(state, status, rng) {
       if (status === "confusion") {
         state.confused = 2 + Math.floor(rng() * 4);
@@ -238,6 +261,8 @@
 
     function statusMoveFor(attacker, defender) {
       let candidate = null;
+      // `Ps()` overwrites `K` on every eligible status move, so the last
+      // learnable one wins (e.g. Sweet Kiss after Confuse Ray), not the first.
       for (const [unlock, key] of learnOf(attacker)) {
         if (unlock > attacker.level || (cfg.moveBlacklist || []).includes(key)) continue;
         const move = moves[key];
@@ -488,7 +513,7 @@
     function makeEnemy(node, counter, random) {
       random(); // makeMon uid draw
       const mon = { uid: `e${counter}`, id: node.id, level: node.level, statMult: node.statMult || 1 };
-      return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0 };
+      return { mon, hp: battle.maxHp(mon), status: null, sleep: 0, bit: 0, confused: 0, sr: Object.create(null) };
     }
 
     function speedOf(state) {
@@ -612,10 +637,10 @@
               const raw = statusMoves[decision.moveKey];
               const status = raw?.[0];
               const chance = Math.min(move?.acc || raw?.[1] || 100, statusMeta.caps?.status ?? 75);
-              const factor = statusResistFactor(sr[defender.mon.uid] || 0, status);
+              const factor = statusResist(attacker, defender, status);
               if (status && canApplyStatus(defender.mon, status) && random() * 100 < chance * factor) {
                 inflictStatus(defender, status, random);
-                sr[defender.mon.uid] = (sr[defender.mon.uid] || 0) + 1;
+                recordStatusResist(attacker, defender, status);
                 calm = 0;
               }
             } else {
@@ -638,10 +663,10 @@
                 }
                 const effect = statusEffect(decision.moveKey, random);
                 if (effect) {
-                  const factor = statusResistFactor(sr[defender.mon.uid] || 0, effect.status);
+                  const factor = statusResist(attacker, defender, effect.status);
                   if (random() * 100 < effect.chance * factor && canApplyStatus(defender.mon, effect.status)) {
                     inflictStatus(defender, effect.status, random);
-                    sr[defender.mon.uid] = (sr[defender.mon.uid] || 0) + 1;
+                    recordStatusResist(attacker, defender, effect.status);
                     calm = 0;
                   }
                 }
@@ -722,6 +747,8 @@
       canApplyStatus,
       statusEffect,
       statusResistFactor,
+      statusResist,
+      recordStatusResist,
       inflictStatus,
       beforeAction,
       tickStatus,

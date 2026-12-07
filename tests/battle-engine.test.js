@@ -106,6 +106,18 @@ test("battle-engine：状态招 30% 概率", () => {
   assert.equal(statusMove.kind, "status");
 });
 
+test("battle-engine：状态招取最后一个可学的（Ps 覆盖写）", () => {
+  // Pikachu learns Thunder Wave before Sweet Kiss; the client's Ps() keeps
+  // overwriting its candidate, so the status roll resolves to Sweet Kiss.
+  const mon = engine.chooseMove(
+    { uid: "pika", id: 25, level: 100 },
+    { uid: "foe", id: 15, level: 100 },
+    { side: "player", rng: () => 0.29 },
+  );
+  assert.equal(mon.kind, "status");
+  assert.equal(mon.moveKey, "sweet-kiss");
+});
+
 test("battle-engine：普通野生/守卫不优先斩杀，直接取最高评分", () => {
   // The client's tunnel battles take `An()/hn()` (highest score) for ordinary
   // foes. The theoretical-KO pick would choose Wing Attack here, while the
@@ -117,6 +129,19 @@ test("battle-engine：普通野生/守卫不优先斩杀，直接取最高评分
   const pick = engine.chooseMove(ally, foe, { side: "player", rng: () => 0.99, night: false });
   assert.equal(kill.key, "wing-attack");
   assert.equal(pick.moveKey, "ice-fang");
+});
+
+test("battle-engine：击杀检查只优先高命中，不按伤害排序", () => {
+  // The client's kill lookup keeps the first move that reaches the target's
+  // HP and only replaces it for a higher accuracy. A 100% hit that is barely
+  // lethal therefore beats a stronger low-accuracy move, and the chosen move
+  // must come from that lookup rather than the highest score.
+  const ally = { uid: "giratina", id: 487, level: 100 };
+  const foe = { uid: "spiritomb", id: 442, level: 60 };
+  const kill = engine.killMove(ally, foe, "player", false, new Map(), true);
+  const pick = engine.chooseMove(ally, foe, { side: "player", rng: () => 0.99, night: false });
+  assert.equal(kill.key, "shadow-sneak");
+  assert.notEqual(pick.moveKey, "earth-power");
 });
 
 test("battle-engine：按对局选上场，不按队伍顺序", () => {
@@ -284,4 +309,21 @@ test("battle-engine：守卫是首个节点时失败，层数为 0", () => {
   assert.equal(result.lost, "guard");
   assert.equal(result.floors, 0);
   assert.equal(result.guards, 0);
+});
+
+test("battle-engine：状态抗性记在施法方，每个对手一条链", () => {
+  // Rs(target, src, status) reads src.sr[target.uid]; Ns(src, target) bumps it.
+  // The first attempt averages Gs() across EDGE_LANDS, later ones use the
+  // source's counter. Two different foes must not share one counter.
+  const attacker = { uid: "a", id: 25, level: 100 };
+  const foeOne = { uid: "f1", id: 15, level: 100 };
+  const foeTwo = { uid: "f2", id: 15, level: 100 };
+  const state = { mon: attacker, sr: Object.create(null) };
+  const gs = [1, 0.6, 0.36, 0.25, 0.25, 0.25].reduce((sum, value) => sum + value, 0) / 6;
+  assert.equal(engine.statusResist(state, { mon: foeOne }, "paralysis"), gs);
+  engine.recordStatusResist(state, { mon: foeOne }, "paralysis");
+  assert.equal(engine.statusResist(state, { mon: foeOne }, "paralysis"), 0.6);
+  assert.equal(engine.statusResist(state, { mon: foeTwo }, "paralysis"), gs);
+  engine.recordStatusResist(state, { mon: foeOne }, "burn");
+  assert.equal(engine.statusResist(state, { mon: foeOne }, "burn"), 1);
 });
