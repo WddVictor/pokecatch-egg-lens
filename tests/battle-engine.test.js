@@ -106,6 +106,19 @@ test("battle-engine：状态招 30% 概率", () => {
   assert.equal(statusMove.kind, "status");
 });
 
+test("battle-engine：普通野生/守卫不优先斩杀，直接取最高评分", () => {
+  // The client's tunnel battles take `An()/hn()` (highest score) for ordinary
+  // foes. The theoretical-KO pick would choose Wing Attack here, while the
+  // client keeps Ice Fang. Preferring the KO shifted every later random draw,
+  // which is what left galleries/dark 7~10 floors off.
+  const ally = { uid: "aerodactyl", id: 142, level: 100 };
+  const foe = { uid: "garchomp", id: 445, level: 70 };
+  const kill = engine.killMove(ally, foe, "player", false, new Map(), true);
+  const pick = engine.chooseMove(ally, foe, { side: "player", rng: () => 0.99, night: false });
+  assert.equal(kill.key, "wing-attack");
+  assert.equal(pick.moveKey, "ice-fang");
+});
+
 test("battle-engine：按对局选上场，不按队伍顺序", () => {
   const active = engine.chooseActive(
     [{ uid: "fire", id: 4, level: 100 }, { uid: "grass", id: 1, level: 100 }, { uid: "water", id: 7, level: 100 }],

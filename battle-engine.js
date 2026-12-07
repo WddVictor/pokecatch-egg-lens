@@ -298,8 +298,12 @@
 
     function chooseMove(attacker, defender, { side = "player", rng, night = false, cache = decisionCache, swap = true } = {}) {
       const source = effectiveAttacker(attacker, defender, swap);
-      const kill = killMove(source, defender, side, night, cache, swap);
-      if (kill) return { kind: "attack", moveKey: kill.key };
+      // The client's tunnel loop (`vs()` → `Kn()`) only looks for a
+      // guaranteed KO on the boss/zone path (`Da?Fn(Da.att,…)`). Ordinary
+      // wild and guard battles always take `An()/hn()`, the highest score;
+      // preferring a theoretical KO here overrides that order and moves
+      // later random draws, which is what pulled galleries/dark off by 7~10
+      // floors. Keep killMove for boss paths only.
       const status = statusMoveFor(source, defender);
       // Only the 30% status roll depends on RNG, so the scored move is reused
       // for the same matchup instead of rescanning every learnable move.
@@ -722,6 +726,7 @@
       beforeAction,
       tickStatus,
       chooseMove,
+      killMove,
       chooseActive,
       survival,
       effectiveAttacker,
