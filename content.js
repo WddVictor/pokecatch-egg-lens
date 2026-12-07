@@ -2807,7 +2807,10 @@
     const next = under.next || {};
     const themes = cfg.THEMES || [];
     const bays = [];
-    for (let bay = 0; bay < 3; bay++) {
+    // An active slot may sit beyond the default three bays when extra bays
+    // were bought; make sure every saved slot gets a tab.
+    const bayCount = Math.max(3, ...slots.map((row) => (Number(row.bay) || 0) + 1));
+    for (let bay = 0; bay < bayCount; bay++) {
       const slot = slots.find((row) => row.bay === bay) || null;
       const themeKey = slot?.theme || next[bay] || themes[0]?.key || null;
       const theme = themes.find((row) => row.key === themeKey) || null;

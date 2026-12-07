@@ -1126,7 +1126,11 @@
         + `<em>${underCurrent?.ok ? `${underCurrent.team.length}/3` : ""}</em></div>`
         + (underCurrent?.ok
           ? teamGrid(underCurrent.team) + underPredictionLine(underCurrent.prediction)
-          : `<div class="rec-state">${underCurrent?.ok === false ? esc(reasonText(underCurrent.reason)) : "点击小刷新读取当前地下通道队伍。"}</div>`)
+          : `<div class="rec-state">${underCurrent?.ok === false
+            ? (underCurrent.reason === "empty" && activeUnder?.active
+              ? "存档里这个栏位已出发，但读不到队伍；切到地下通道页后再点小刷新。"
+              : esc(reasonText(underCurrent.reason)))
+            : "点击小刷新读取当前地下通道队伍。"}</div>`)
         + `<div class="rec-subhead"><b>推荐队伍</b>${underFill}</div>${underRecommended}${underConfirm}</section>`;
       const progressText = status === "computing" && model?.progress?.total
         ? `${model.progress.done}/${model.progress.total}`

@@ -218,7 +218,12 @@
     function currentTeam(save, bay) {
       const slot = (save?.under?.slots || []).find((row) => row.bay === bay);
       const raw = slot?.mons || slot?.team || [];
-      const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
+      // The trimmed save fixture has no PC, but a real save keeps the slot's
+      // own mon snapshots, so fall back to those before giving up.
+      const byUid = new Map([
+        ...(save?.mons || []).map((mon) => [mon.uid, mon]),
+        ...(Array.isArray(slot?.mons) ? slot.mons.map((mon) => [mon.uid, mon]) : []),
+      ]);
       return raw.map((row) => byUid.get(typeof row === "string" ? row : row.uid || row.src))
         .filter(Boolean);
     }

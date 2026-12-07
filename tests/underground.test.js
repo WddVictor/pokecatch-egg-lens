@@ -87,6 +87,27 @@ test("underground：已出发的模拟值使用该栏位的真实 run", () => {
   assert.equal(current.prediction.simulated.floor, expected.floor);
 });
 
+test("underground：存档没有 PC 时用栏位自带的个体快照", () => {
+  const slim = {
+    adv: save.adv,
+    under: {
+      ...save.under,
+      slots: [{
+        bay: 0,
+        theme: theme.key,
+        from: 1,
+        team: ["a", "b", "c"],
+        mons: [save.mons[0], save.mons[1], save.mons[2]],
+        res: { floors: 120, guards: 12, camps: [], lost: "wild", foes: [], gfoes: {} },
+      }],
+    },
+  };
+  const current = underground.current(slim, context);
+  assert.equal(current.ok, true);
+  assert.equal(current.team.length, 3);
+  assert.equal(current.prediction.floor, 120);
+});
+
 test("underground：今天已出征的个体不进入推荐", () => {
   const used = { ...save, under: { ...save.under, used: { a: 1, b: 1, c: 1 } } };
   const result = underground.recommend(used, context);
