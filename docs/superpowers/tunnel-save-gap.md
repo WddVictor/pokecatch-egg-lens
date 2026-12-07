@@ -70,6 +70,19 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
   （`adv.battle` 有 3 只 Lv96/97 天秤偶），而 `under.slots[0]` 仍是旧记录。
   这说明地下槽位不会被每次写回重算，下次 parity 应以“新开的槽位”为准。
 
+### 2026-12-08 06:25 CST 主线卡住
+
+主 Chrome 从 06:14 起停在同一场 trainer 战（`暴走族 Yvon`，3 只 Lv96/97 天秤偶）：
+
+- `updatedAt` 到 `22:24:49Z` 还在写回，说明存档本身在保存，但 `adv.battle.turn`
+  一直是 1、`queue` 长度一直 3、队伍血量不变，`stats.battles` 也不增长。
+- 页面 `visibilityState` 是 `hidden`，但 `document.hasFocus()` 为 `true`。
+- 不是地下逻辑：这是主线的战斗循环，扩展开关不控制它。
+
+页面结构里 `#screen-adventure.active` 仍在，`#adv-empty` 存在（用于空队伍提示），
+但战斗数据没有变化，说明它没有走到 `noTeam` 或 `defeat` 这类终止分支。
+建议在游戏里点一下「自动/加速」或刷新该标签；地下数据不受这场卡住影响。
+
 ## 不能做的事
 
 - 不要把 README 或面板上的“模拟 xxx”说成“已确定到达 xxx”。
