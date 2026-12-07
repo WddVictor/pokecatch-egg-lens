@@ -63,6 +63,9 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 `osascript` 切换活动标签到 index 1 后，9222 页面依旧 `hidden`。
 结论：这台机器上唯一能推进游戏的仍是**用户手动操作**的那个可见窗口。
 
+06:46 / 06:49 复查仍是同一状态：`updatedAt` 继续刷新到 `22:48:49Z`，
+`adv.battle.turn` 一直是 1，`stats.battles` 停在 144734，地下也还是 1 个 `volcanic` 槽位。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
