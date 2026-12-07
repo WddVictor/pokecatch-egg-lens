@@ -13,6 +13,15 @@
     const nightDamage = data.nightDamage || {};
     const enemyDamage = cfg.enemyDamage?.trainer ?? 1;
     const missed = new WeakSet();
+    const decisionCache = new Map();
+
+    function moveCacheKey(kind, attacker, defender, side, night) {
+      return [
+        kind, side, night ? 1 : 0,
+        attacker.uid, attacker.id, attacker.level, attacker.hp ?? "", attacker.status ?? "",
+        defender.uid, defender.id, defender.level, defender.hp ?? "",
+      ].join("|");
+    }
 
     function mlen(text) {
       let left = 1779033703 ^ (24348 << 16 | 41597);
@@ -234,10 +243,11 @@
       return candidate;
     }
 
-    function killMove(attacker, defender, side, night) {
+    function killMove(attacker, defender, side, night, cache = decisionCache) {
       const source = effectiveAttacker(attacker, defender);
-      const own = battle.statsOf(source);
-      const foe = battle.statsOf(defender);
+      const key = moveCacheKey("kill", source, defender, side, night);
+      const cached = cache.get(key);
+      if (cached !== undefined) return cached;
       let best = null;
       for (const [unlock, key] of learnOf(source)) {
         if (unlock > source.level || (cfg.moveBlacklist || []).includes(key)) continue;
@@ -268,15 +278,23 @@
           best = { key, type: move.type, cat: move.cat, power, acc };
         }
       }
+      cache.set(key, best);
       return best;
     }
 
-    function chooseMove(attacker, defender, { side = "player", rng, night = false } = {}) {
+    function chooseMove(attacker, defender, { side = "player", rng, night = false, cache = decisionCache } = {}) {
       const source = effectiveAttacker(attacker, defender);
-      const kill = killMove(source, defender, side, night);
+      const kill = killMove(source, defender, side, night, cache);
       if (kill) return { kind: "attack", moveKey: kill.key };
       const status = statusMoveFor(source, defender);
-      const scored = bestScoredMove(source, defender, night);
+      // Only the 30% status roll depends on RNG, so the scored move is reused
+      // for the same matchup instead of rescanning every learnable move.
+      const scoreKey = moveCacheKey("scored", source, defender, side, night);
+      let scored = cache.get(scoreKey);
+      if (scored === undefined) {
+        scored = bestScoredMove(source, defender, night);
+        cache.set(scoreKey, scored);
+      }
       if (status && (rng() < (cfg.statusMoveChance ?? 0.3) || !scored)) {
         return { kind: "status", moveKey: status.key };
       }
@@ -355,13 +373,25 @@
       return amount > 0 ? Math.max(1, targetMaxHp / amount) : 1000;
     }
 
-    function chooseActive(team, enemy, night = false, stickyUid = null) {
+    function chooseActive(team, enemy, night = false, stickyUid = null, activeCache = null) {
       const clean = (mon) => mon?.status ? { ...mon, status: null } : mon;
       const cleanEnemy = clean(enemy);
+      const cache = activeCache || new Map();
       const scored = team.map((mon, index) => {
         const cleanMon = clean(mon);
-        const ratio = survival(cleanEnemy, cleanMon, battle.curHp(cleanMon), night) /
-          survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy), night);
+        // Both survival scores only depend on the mon's species/level/HP/status,
+        // so the same answers are reused within a battle instead of re-scoring
+        // every candidate on every round.
+        const hpKey = `${mon.uid}|${mon.hp ?? ""}|${mon.status ?? ""}|${night ? 1 : 0}`;
+        let row = cache.get(hpKey);
+        if (!row) {
+          row = {
+            taken: survival(cleanEnemy, cleanMon, battle.curHp(cleanMon), night),
+            dealt: survival(cleanMon, cleanEnemy, battle.maxHp(cleanEnemy), night),
+          };
+          cache.set(hpKey, row);
+        }
+        const ratio = row.taken / row.dealt;
         return { mon, index, score: Math.log2(ratio) + (stickyUid != null && mon.uid === stickyUid ? 0.1 : 0) };
       });
       scored.sort((left, right) => right.score - left.score || left.index - right.index);
@@ -453,7 +483,11 @@
 
         const enemy = makeEnemy(node, enemyCounter++, random);
         // Ts() builds a fresh battle with allies:[], so the first picker of a battle gets no sticky bonus.
-        const starting = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
+        // Every mon was just healed or keeps its HP across battles, so the pick
+        // scoring can be reused for the whole battle run.
+        const pickCache = new Map();
+        const moveCache = new Map();
+        const starting = chooseActive(alive().map((state) => state.mon), enemy.mon, night, null, pickCache);
         let active = states.find((state) => state.mon.uid === starting?.uid) || null;
         lastActive = active?.mon.uid || null;
         let queue = [];
@@ -465,19 +499,13 @@
         while (enemy.hp > 0 && alive().length) {
           steps += 1;
           if (!active || active.hp <= 0) {
-            const next = chooseActive(alive().map((state) => state.mon), enemy.mon, night);
+            const next = chooseActive(alive().map((state) => state.mon), enemy.mon, night, null, pickCache);
             active = states.find((state) => state.mon.uid === next?.uid) || null;
             lastActive = active?.mon.uid || null;
             queue = [];
           }
           if (!active) break;
           if (!queue.length) {
-            const sticky = chooseActive(alive().map((state) => state.mon), enemy.mon, night, active.mon.uid);
-            if (sticky && sticky.uid !== active.mon.uid) {
-              active = states.find((state) => state.mon.uid === sticky.uid) || active;
-              lastActive = active?.mon.uid || null;
-              continue;
-            }
             turn += 1;
             calm = 0;
             if (calm > (cfg.stallRounds ?? 8) || turn > (cfg.maxRounds ?? 200)) {
@@ -499,7 +527,7 @@
           }
           if (!check.skip) {
             random(); // An / U target draw before chooseMove
-            const decision = chooseMove(attacker.mon, defender.mon, { side, rng: random, night });
+            const decision = chooseMove(attacker.mon, defender.mon, { side, rng: random, night, cache: moveCache });
             if (decision.kind === "status") {
               const move = moves[decision.moveKey];
               const raw = statusMoves[decision.moveKey];
