@@ -55,6 +55,14 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 （`pokecatch-tab` / `TabLock` + `pokecatch.clock`），关掉标签不会产生离线推进。
 下一次短出发后要保留该标签并刷新，parity 才能继续往 `galleries -1` 对齐。
 
+### 2026-12-08 05:45 追加核查
+
+- 9222 / 9225 的 `updatedAt` 仍是 `1796667164786`（18:12:44Z），没有新出发。
+- 两个会话显示的队伍仍是 `mwq928xspocr9z / mxaycbnbp5g3wg / mxbdubcd2pdu8t`，
+  没有新增地下槽位。
+- `under.slots[0].mons`（484 / 245 / 646）在 `mons` 里找不到对应 uid，但 `res.hp`
+  的键就是这三个 uid，说明存档本身还是同一份旧记录，不能据此推断“现在”的图鉴状态。
+
 ## 不能做的事
 
 - 不要把 README 或面板上的“模拟 xxx”说成“已确定到达 xxx”。
