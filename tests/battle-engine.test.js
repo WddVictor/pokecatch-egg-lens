@@ -240,3 +240,35 @@ test("battle-engine：地下道对手伤害用 ENEMY_DAMAGE.wild（0.85）", () 
   // The heavier multiplier can never let the ally survive *longer*.
   assert.ok(hard.steps <= soft.steps, `${hard.steps} > ${soft.steps}`);
 });
+
+test("battle-engine：守卫战失败时层数停在守卫层之前、守卫数不增加", () => {
+  // The tunnel only advances dn.node past a guard once it is won, so a loss
+  // reports the floor of the previous node (the heal at 9) and keeps guards at
+  // 0. The tail stays at floor 11 to keep maxFloor out of contention.
+  const nodes = [
+    { type: "wild", id: 10, level: 5, floor: 9 },
+    { type: "guard", id: 143, level: 100, statMult: 50, floor: 10 },
+    { type: "wild", id: 10, level: 5, floor: 11 },
+  ];
+  const result = engine.simulateAdventure({
+    save, team: [{ uid: "t", id: 3, level: 100 }], nodes, floorAt: [9, 10, 11],
+    camps: [], run: 1, rng: () => 0.5,
+  });
+  assert.equal(result.lost, "guard");
+  assert.equal(result.floors, 9);
+  assert.equal(result.guards, 0);
+});
+
+test("battle-engine：守卫是首个节点时失败，层数为 0", () => {
+  const nodes = [
+    { type: "guard", id: 143, level: 100, statMult: 50, floor: 10 },
+    { type: "wild", id: 10, level: 5, floor: 11 },
+  ];
+  const result = engine.simulateAdventure({
+    save, team: [{ uid: "t", id: 3, level: 100 }], nodes, floorAt: [10, 11],
+    camps: [], run: 1, rng: () => 0.5,
+  });
+  assert.equal(result.lost, "guard");
+  assert.equal(result.floors, 0);
+  assert.equal(result.guards, 0);
+});

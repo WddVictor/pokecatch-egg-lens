@@ -620,9 +620,7 @@
                 defender: defender.mon,
                 moveKey: decision.moveKey,
                 rng: random,
-                // Wild foes hit at ENEMY_DAMAGE.wild (0.85); only trainer
-                // battles use the class multiplier. The tunnel fights are
-                // all wild/guard nodes, so this used to overstate foe damage.
+                // Tunnel wild/guard nodes use ENEMY_DAMAGE.wild (0.85).
                 enemyMultiplier: enemyMultiplierFor(node),
                 night,
               });
@@ -664,6 +662,13 @@
         }
         if (!won) {
           lost = node.type === "guard" ? "guard" : "wild";
+          // The live tunnel derives `floors` from the plan's floorAt only after
+          // advancing `dn.node`, and `guards` only after a guard battle is won.
+          // A loss therefore stops at the node's floor minus one; the last
+          // floorAt must not leak through as "cleared".
+          if (Number.isFinite(node.floor)) {
+            floors = Math.min(floors, Math.max(0, node.floor - 1));
+          }
           break;
         }
         if (captureMode !== "none") {
