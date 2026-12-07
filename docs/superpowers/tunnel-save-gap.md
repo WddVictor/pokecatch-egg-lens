@@ -49,9 +49,13 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 
 ### 可用会话
 
-- 主 Chrome（CDP 9222，`/tmp/chrome-dbg2`）：正在玩主线，存档会持续写回。
+- 主 Chrome（CDP 9222，`/tmp/chrome-dbg2`）：正在玩主线；标签隐藏时整条冒险循环
+  会挂起（`Go()` 里的 `document.hidden` 分支），存档只刷新 `updatedAt`。
 - 9224（`/tmp/chrome-game`）：没有 `gachamon-save-v1`。
 - 9225（`/tmp/chrome-oracle-2`，复制 profile）：只读副本，`updatedAt` 不前进。
+
+9226（`/tmp/chrome-dbg3`）：复制 9222 的 profile 后启动，进程能起但 CDP 端口随后
+被关闭；不要依赖这个副本，继续用 9222 或把主标签切到前台。
 
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
