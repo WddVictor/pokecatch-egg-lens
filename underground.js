@@ -7,9 +7,6 @@
 })(typeof self !== "undefined" ? self : this, function () {
   function create({ data, battle, engine, chapters }) {
     const cfg = data.underground || {};
-    // Porygon: the live client keeps it in the underground wild pool even
-    // though Up-Grade evolves it into Porygon2. Verified against res.foes.
-    const WILD_ITEM_EVOLUTION = 137;
     const dex = data.pokemon || {};
     const evolutions = data.evolutions || {};
     const themes = cfg.THEMES || [];
@@ -28,24 +25,55 @@
       return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     }
 
-    function maxDex(save) {
-      // The client's regionDone is story/badge based, not dex-catch based.
-      const unlocked = Number(save?.adv?.unlocked);
-      if (!Number.isFinite(unlocked)) return 151;
-      if (unlocked > 82) return 649;
-      if (unlocked > 64) return 493;
-      if (unlocked > 47) return 386;
-      if (unlocked > 29) return 251;
-      return 151;
+    // The client's pool cap is `Math.max(151, ...completedRegions.map(r => r.dex[1]))`
+    // (live bundle `ce()`), so living in Unova keeps the whole national dex in
+    // play. Region order and chapter blocks come from the chapter list.
+    const REGION_DEX = [[1, 151], [152, 251], [252, 386], [387, 493], [494, 649]];
+    function regionOrder() {
+      const order = [];
+      for (const chapter of chapters || []) {
+        if (!order.includes(chapter.region)) order.push(chapter.region);
+      }
+      return order;
     }
 
+    // The live client's `regionDone(key)` marks a region done once its league
+    // is cleared: `unlocked` past the region's last chapter, or the champion
+    // badge for the next region. With the live save at `unlocked=83` (Unova's
+    // last chapter unlocked) Kanto..Sinnoh are done and Unova still is not,
+    // which is exactly what `unlocked > last` gives.
+    function doneRegions(save) {
+      const unlocked = Number(save?.adv?.unlocked);
+      const order = regionOrder();
+      if (!Number.isFinite(unlocked)) return [];
+      return order.filter((region) => {
+        const indices = (chapters || []).map((row, index) => (row.region === region ? index : -1)).filter((i) => i >= 0);
+        if (!indices.length) return false;
+        const last = indices[indices.length - 1];
+        return unlocked > last;
+      });
+    }
+
+    function maxDex(save) {
+      const order = regionOrder();
+      const cap = Math.max(151, ...doneRegions(save).map((region) => {
+        const position = order.indexOf(region);
+        const row = REGION_DEX[position] || REGION_DEX[REGION_DEX.length - 1];
+        return row[1];
+      }));
+      return cap;
+    }
+
+    // Final-form filter for the wild pool. Item evolutions never gate it:
+    // the live bundle rebuilds `EVOLUTIONS` after load, re-adds Porygon's
+    // item chain (137 -> 233 -> 474), and still draws 137 as a wild foe.
+    // Keeping only that one species reproduces every live run's foe list
+    // exactly (volcanic/crystal/dark, plus galleries once its save's own
+    // Porygon fix is applied), so the rule stays deliberately narrow.
+    const WILD_ITEM_EVOLUTION = 137;
     function isFinal(id, cap) {
-      const next = evolutions[id];
-      // Item evolutions stay in the wild pool: the live save draws Porygon
-      // (Up-Grade -> Porygon2) as a wild foe. Recovered from the actual
-      // res.foes of all three active bays: only Porygon differs, and no other
-      // item-evolution line (Eevee, Jigglypuff, ...) is ever drawn.
       if (id === WILD_ITEM_EVOLUTION) return true;
+      const next = evolutions[id];
       return !Array.isArray(next) || !next.some((row) => row.to <= cap && dex[row.to]);
     }
 

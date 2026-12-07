@@ -207,3 +207,26 @@ test("battle-engine：状态施加写入睡眠/混乱回合", () => {
   engine.inflictStatus(state, "confusion", () => 0.5);
   assert.equal(state.confused, 4);
 });
+
+test("battle-engine：地下道对手伤害用 ENEMY_DAMAGE.wild（0.85）", () => {
+  // The live opponent hit is `Es(...) * ENEMY_DAMAGE[kind]`; the tunnel's
+  // wild/guard nodes are kind "wild", so a battle that just barely kills the
+  // ally at 0.85 would leave it alive at the old trainer 0.9 scale.
+  const team = [{ uid: "x", id: 208, level: 100 }];
+  const foe = { type: "wild", id: 143, level: 100, statMult: 2.2, floor: 1 };
+  const fight = (mult) => {
+    const saved = data.config.enemyDamage;
+    data.config.enemyDamage = { wild: mult, trainer: mult };
+    try {
+      return engine.simulateAdventure({
+        save, team, nodes: [foe], floorAt: [1], camps: [], run: 1, rng: () => 0.5,
+      });
+    } finally {
+      data.config.enemyDamage = saved;
+    }
+  };
+  const soft = fight(0.85);
+  const hard = fight(1.2);
+  // The heavier multiplier can never let the ally survive *longer*.
+  assert.ok(hard.steps <= soft.steps, `${hard.steps} > ${soft.steps}`);
+});
