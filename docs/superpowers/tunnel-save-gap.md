@@ -107,3 +107,5 @@ visibilitychange`，标签进入后台后整条战斗循环挂起。主 Chrome�
 
 - 不要把 README 或面板上的“模拟 xxx”说成“已确定到达 xxx”。
 - 不要在没有新存档证据时修改伤害或抽签规则去凑某一份存档。
+- 不要用 AppleScript / CDP 在后台自动推进，或自动发地下队：主循环会在
+  `document.hidden` 处挂起，且这属于替用户在游戏里操作。
