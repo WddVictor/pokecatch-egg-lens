@@ -59,6 +59,10 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 9227（`/tmp/chrome-dbg4`，headless）：同样启动后端口失联。复制 profile 也会被游戏
 的 TabLock / Cloud 会话检查卡住，没有可用的后台“第二视图”。
 
+06:42 又试了 9230（同一 profile 非 headless）：端口最初可达，随后同样失联；
+`osascript` 切换活动标签到 index 1 后，9222 页面依旧 `hidden`。
+结论：这台机器上唯一能推进游戏的仍是**用户手动操作**的那个可见窗口。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
