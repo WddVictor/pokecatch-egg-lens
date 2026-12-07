@@ -66,6 +66,10 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 06:46 / 06:49 复查仍是同一状态：`updatedAt` 继续刷新到 `22:48:49Z`，
 `adv.battle.turn` 一直是 1，`stats.battles` 停在 144734，地下也还是 1 个 `volcanic` 槽位。
 
+06:52 与 06:02 快照逐字段比对：`mons`/`team`/`adv.battle` 完全一致，
+只有 `pension`（蛋进度、培育屋 HP）和 `trainer.looks` 变化，`updatedAt` 递进。
+所以这不是游戏整体冻结，而是冒险主循环被隐藏标签卡住，离线定时器仍在跑。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
