@@ -113,3 +113,73 @@ test("battle-engine：按对局选上场，不按队伍顺序", () => {
   );
   assert.equal(active.uid, "water");
 });
+
+test("battle-engine：状态命中上限与签名招", () => {
+  assert.deepEqual(engine.statusEffect("flamethrower", () => 0.5), { status: "burn", chance: 10 });
+  assert.deepEqual(engine.statusEffect("inferno", () => 0.5), { status: "burn", chance: 75 });
+  assert.deepEqual(engine.statusEffect("sleep-powder", () => 0.5), { status: "sleep", chance: 75 });
+  assert.equal(engine.statusEffect("tackle", () => 0.5), null);
+});
+
+test("battle-engine：状态免疫", () => {
+  assert.equal(engine.canApplyStatus({ id: 6, level: 100 }, "burn"), false);
+  assert.equal(engine.canApplyStatus({ id: 1, level: 100 }, "burn"), true);
+  assert.equal(engine.canApplyStatus({ id: 16, level: 100 }, "poison"), true);
+  assert.equal(engine.canApplyStatus({ id: 3, level: 100 }, "poison"), false);
+  assert.equal(engine.canApplyStatus({ id: 87, level: 100 }, "freeze"), false);
+});
+
+test("battle-engine：状态抗性 per-target 首次 1，成功后才增长", () => {
+  assert.equal(engine.statusResistFactor(0, "sleep"), 1);
+  assert.equal(engine.statusResistFactor(1, "sleep"), 0.6);
+  assert.equal(engine.statusResistFactor(10, "sleep"), 0.25);
+  assert.equal(engine.statusResistFactor(10, "burn"), 1);
+});
+
+test("battle-engine：睡眠/冰冻/麻痹/混乱的回合处理", () => {
+  const base = { mon: { id: 1, level: 100 }, hp: 100, status: "sleep", sleep: 1, bit: 0, confused: 0 };
+  assert.deepEqual(engine.beforeAction(base, () => 0), { skip: true, selfHit: 0 });
+  assert.equal(base.sleep, 0);
+  assert.deepEqual(engine.beforeAction(base, () => 0), { skip: false, selfHit: 0 });
+  assert.equal(base.status, null);
+
+  const frozen = { ...base, status: "freeze", sleep: 0 };
+  assert.equal(engine.beforeAction(frozen, () => 0.1).skip, false);
+  assert.equal(frozen.status, null);
+  const frozen2 = { ...base, status: "freeze", sleep: 0 };
+  assert.equal(engine.beforeAction(frozen2, () => 0.9).skip, true);
+
+  const para = { ...base, status: "paralysis", sleep: 0, bit: 0 };
+  assert.equal(engine.beforeAction(para, () => 0.1).skip, true);
+  assert.equal(para.bit, 1);
+
+  const conf = { ...base, status: null, sleep: 0, confused: 3 };
+  const hit = engine.beforeAction(conf, () => 0.1);
+  assert.equal(hit.skip, true);
+  assert.ok(hit.selfHit > 0);
+  assert.equal(conf.confused, 2);
+});
+
+test("battle-engine：灼烧/中毒 DoT 与麻痹解除", () => {
+  const state = { mon: { id: 1, level: 100 }, hp: 100, status: "burn", bit: 0, sleep: 0, confused: 0 };
+  const tick = engine.tickStatus(state);
+  assert.equal(tick.damage, Math.max(1, Math.floor(battle.maxHp(state.mon) / 8)));
+  assert.equal(state.bit, 1);
+  state.bit = 4;
+  const last = engine.tickStatus(state);
+  assert.equal(last.cleared, true);
+  assert.equal(state.status, null);
+
+  const para = { mon: { id: 1, level: 100 }, hp: 100, status: "paralysis", bit: 3, sleep: 0, confused: 0 };
+  assert.equal(engine.tickStatus(para).cleared, true);
+});
+
+test("battle-engine：状态施加写入睡眠/混乱回合", () => {
+  const state = { mon: { id: 1, level: 100 }, hp: 100, status: null, sleep: 0, bit: 9, confused: 0 };
+  engine.inflictStatus(state, "sleep", () => 0);
+  assert.equal(state.status, "sleep");
+  assert.equal(state.sleep, 1);
+  assert.equal(state.bit, 0);
+  engine.inflictStatus(state, "confusion", () => 0.5);
+  assert.equal(state.confused, 4);
+});

@@ -128,6 +128,61 @@
       return Math.max(cfg.statusResist.FLOOR ?? 0.25, (cfg.statusResist.STEP ?? 0.6) ** sr);
     }
 
+    function inflictStatus(state, status, rng) {
+      if (status === "confusion") {
+        state.confused = 2 + Math.floor(rng() * 4);
+        return;
+      }
+      state.status = status;
+      state.sleep = status === "sleep" ? 1 + Math.floor(rng() * 3) : 0;
+      state.bit = 0;
+    }
+
+    function beforeAction(state, rng) {
+      if (state.status === "sleep") {
+        if (state.sleep > 0) {
+          state.sleep -= 1;
+          return { skip: true, selfHit: 0 };
+        }
+        state.status = null;
+      } else if (state.status === "freeze") {
+        if (rng() >= (cfg.thawChance ?? 0.2)) return { skip: true, selfHit: 0 };
+        state.status = null;
+      } else if (state.status === "paralysis") {
+        state.bit = (state.bit || 0) + 1;
+        if (rng() < (cfg.fullParaChance ?? 0.25)) return { skip: true, selfHit: 0 };
+      }
+      if (state.confused > 0) {
+        state.confused -= 1;
+        if (state.confused <= 0) {
+          state.confused = 0;
+        } else if (rng() < (cfg.confusionSelfHit ?? 0.33)) {
+          const stats = battle.statsOf(state.mon);
+          const selfHit = Math.max(1, Math.floor((2 * state.mon.level / 5 + 2) * 40 * stats.atk / Math.max(1, stats.def) / 50 + 2));
+          return { skip: true, selfHit };
+        }
+      }
+      return { skip: false, selfHit: 0 };
+    }
+
+    function tickStatus(state) {
+      if (state.status === "paralysis") {
+        const turns = cfg.statusFx?.PARA_TURNS ?? 3;
+        if ((state.bit || 0) >= turns) {
+          state.status = null;
+          return { damage: 0, cleared: true };
+        }
+        return { damage: 0, cleared: false };
+      }
+      if (state.status !== "burn" && state.status !== "poison") return { damage: 0, cleared: false };
+      const amount = Math.max(1, Math.floor(battle.maxHp(state.mon) / 8));
+      state.bit = (state.bit || 0) + 1;
+      const turns = cfg.statusFx?.DOT_TURNS ?? 5;
+      const cleared = turns > 0 && state.bit >= turns;
+      if (cleared) state.status = null;
+      return { damage: amount, cleared };
+    }
+
     function statAfterStatus(mon, key) {
       return battle.statsOf(mon)[key] * statusMult(mon, key);
     }
@@ -383,6 +438,7 @@
         let stalledFlee = false;
         let turn = 0;
         let calm = 0;
+        const sr = Object.create(null);
         while (enemy.hp > 0 && alive().length) {
           steps += 1;
           if (!active || active.hp <= 0) {
@@ -404,25 +460,62 @@
             queue = order(active, enemy, random);
           }
           const side = queue.shift();
-          random(); // An / U target draw before chooseMove
           const attacker = side === "ally" ? active : enemy;
           const defender = side === "ally" ? enemy : active;
-          const decision = chooseMove(attacker.mon, defender.mon, { side, rng: random, night });
-          if (decision.kind === "status") {
-            // Task 5 replaces this with the exact status tick/infliction.
-            continue;
-          }
-          const result = attack({
-            attacker: attacker.mon,
-            defender: defender.mon,
-            moveKey: decision.moveKey,
-            rng: random,
-            enemyMultiplier: side === "enemy" ? enemyDamage : 1,
-            night,
-          });
-          if (result.damage) {
-            defender.hp = Math.max(0, defender.hp - result.damage);
+          const check = beforeAction(attacker, random);
+          if (check.selfHit > 0) {
+            attacker.hp = Math.max(0, attacker.hp - check.selfHit);
             calm = 0;
+          }
+          if (!check.skip) {
+            random(); // An / U target draw before chooseMove
+            const decision = chooseMove(attacker.mon, defender.mon, { side, rng: random, night });
+            if (decision.kind === "status") {
+              const move = moves[decision.moveKey];
+              const raw = statusMoves[decision.moveKey];
+              const status = raw?.[0];
+              const chance = Math.min(move?.acc || raw?.[1] || 100, statusMeta.caps?.status ?? 75);
+              const factor = statusResistFactor(sr[defender.mon.uid] || 0, status);
+              if (status && canApplyStatus(defender.mon, status) && random() * 100 < chance * factor) {
+                inflictStatus(defender, status, random);
+                sr[defender.mon.uid] = (sr[defender.mon.uid] || 0) + 1;
+                calm = 0;
+              }
+            } else {
+              const result = attack({
+                attacker: attacker.mon,
+                defender: defender.mon,
+                moveKey: decision.moveKey,
+                rng: random,
+                enemyMultiplier: side === "enemy" ? enemyDamage : 1,
+                night,
+              });
+              if (result.damage) {
+                defender.hp = Math.max(0, defender.hp - result.damage);
+                calm = 0;
+              }
+              if (result.damage && defender.hp > 0) {
+                if (defender.status === "freeze" && moves[decision.moveKey]?.type === "fire") {
+                  defender.status = null;
+                }
+                const effect = statusEffect(decision.moveKey, random);
+                if (effect) {
+                  const factor = statusResistFactor(sr[defender.mon.uid] || 0, effect.status);
+                  if (random() * 100 < effect.chance * factor && canApplyStatus(defender.mon, effect.status)) {
+                    inflictStatus(defender, effect.status, random);
+                    sr[defender.mon.uid] = (sr[defender.mon.uid] || 0) + 1;
+                    calm = 0;
+                  }
+                }
+              }
+            }
+          }
+          if (attacker.hp > 0) {
+            const tick = tickStatus(attacker);
+            if (tick.damage) {
+              attacker.hp = Math.max(0, attacker.hp - tick.damage);
+              calm = 0;
+            }
           }
           if (enemy.hp <= 0) {
             won = true;
@@ -461,6 +554,9 @@
       canApplyStatus,
       statusEffect,
       statusResistFactor,
+      inflictStatus,
+      beforeAction,
+      tickStatus,
       chooseMove,
       chooseActive,
       attack,
