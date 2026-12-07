@@ -114,6 +114,31 @@ test("underground：存档没有 PC 时用栏位自带的个体快照", () => {
   assert.equal(current.prediction.floor, 120);
 });
 
+test("underground：已出发槽位以 slot.from 为准，忽略 UI 传的上下文起点", () => {
+  // The panel passes the current <select> value as `context.start`. For an
+  // exited bay the select shows the next start floor, not the recorded one;
+  // the prediction must still reflect the actual run (`slot.from`).
+  const started = {
+    ...save,
+    under: {
+      ...save.under,
+      slots: [{
+        bay: 0,
+        theme: theme.key,
+        from: 1,
+        start: Date.parse("2026-12-07T09:40:00Z"),
+        team: ["a", "b", "c"],
+        mons: [save.mons[0], save.mons[1], save.mons[2]],
+        res: { floors: 99, guards: 9, camps: [], lost: "guard", foes: [], gfoes: {} },
+      }],
+    },
+  };
+  const current = underground.current(started, { ...context, start: 25 });
+  assert.equal(current.ok, true);
+  assert.equal(current.prediction.start, 1);
+  assert.equal(current.prediction.simulated.start, 1);
+});
+
 test("underground：今天已出征的个体不进入推荐", () => {
   const used = { ...save, under: { ...save.under, used: { a: 1, b: 1, c: 1 } } };
   const result = underground.recommend(used, context);
