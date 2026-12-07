@@ -122,3 +122,6 @@ visibilitychange`，标签进入后台后整条战斗循环挂起。主 Chrome�
 - 不要在没有新存档证据时修改伤害或抽签规则去凑某一份存档。
 - 不要用 AppleScript / CDP 在后台自动推进，或自动发地下队：主循环会在
   `document.hidden` 处挂起，且这属于替用户在游戏里操作。
+2026-12-08 07:04
+- 9222 仍 hidden；updatedAt 23:03:49Z，adv.battle.turn 仍 1，stats.battles 144734。
+- 地下槽位仍 1 个 volcanic 99 层。
