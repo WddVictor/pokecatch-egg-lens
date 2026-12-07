@@ -37,20 +37,26 @@
       return order;
     }
 
-    // The live client's `regionDone(key)` marks a region done once its league
-    // is cleared: `unlocked` past the region's last chapter, or the champion
-    // badge for the next region. With the live save at `unlocked=83` (Unova's
-    // last chapter unlocked) Kanto..Sinnoh are done and Unova still is not,
-    // which is exactly what `unlocked > last` gives.
+    // The live client's `regionDone(key)` (bundle `Nt()`) marks a region done
+    // once its league is cleared: `unlocked` past the region's last chapter,
+    // or the region's league champion badge. The later live save at 06:02 CST
+    // cleared Unova (`unlocked=84`, `Maître Unys` badge) and its real foes
+    // only matched with the full 1..649 pool, so the badge has to count.
+    const LEAGUE_BADGES = {
+      kanto: "Maître", johto: "Maître Johto", hoenn: "Maître Hoenn",
+      sinnoh: "Maître Sinnoh", unova: "Maître Unys",
+    };
     function doneRegions(save) {
       const unlocked = Number(save?.adv?.unlocked);
+      const badges = Array.isArray(save?.adv?.badges) ? save.adv.badges : [];
       const order = regionOrder();
       if (!Number.isFinite(unlocked)) return [];
       return order.filter((region) => {
         const indices = (chapters || []).map((row, index) => (row.region === region ? index : -1)).filter((i) => i >= 0);
         if (!indices.length) return false;
         const last = indices[indices.length - 1];
-        return unlocked > last;
+        const badge = LEAGUE_BADGES[region];
+        return unlocked > last || (badge != null && badges.includes(badge));
       });
     }
 

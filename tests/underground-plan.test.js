@@ -83,10 +83,26 @@ test("underground：图鉴上限按已完成地区（regionDone）而不是裸�
   // exactly Kanto..Unova opponents (the pool keeps growing with each cleared
   // region instead of flipping on one hard-coded chapter).
   const theme = data.underground.THEMES.find((row) => row.key === "galleries");
+  // Force the "no league badge yet" state so the unlocked threshold is what
+  // widens the pool; the live save also carries every `Maître` badge.
   const size = (unlocked) => underground.poolFor(theme, {
-    ...save, adv: { ...save.adv, unlocked },
+    ...save, adv: { ...save.adv, unlocked, badges: [] },
   }).wild.length;
   assert.ok(size(47) > size(10), "clearing more regions widens the pool");
   assert.ok(size(66) > size(47), "Sinnoh cleared widens the pool to Unova");
   assert.ok(size(66) === size(83), "unova keeps the same national dex");
+});
+
+test("underground：地区联盟冠军徽章也算 regionDone", () => {
+  // Bundle `Nt()`: `unlocked > last || badges.includes(region league badge)`.
+  // The 06:02 CST live save cleared Unova (unlocked=84, `Maître Unys`) and its
+  // volcanic foe list only replays with the full 1..649 pool.
+  const theme = data.underground.THEMES.find((row) => row.key === "galleries");
+  const withBadge = underground.poolFor(theme, {
+    ...save, adv: { ...save.adv, unlocked: 83, badges: ["Maître Unys"] },
+  }).wild.length;
+  const noBadge = underground.poolFor(theme, {
+    ...save, adv: { ...save.adv, unlocked: 83, badges: [] },
+  }).wild.length;
+  assert.ok(withBadge > noBadge, "Unova badge widens the wild pool to 649");
 });

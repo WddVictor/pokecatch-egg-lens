@@ -19,12 +19,12 @@
 
 ## 开发约定
 
-- 当前版本：`0.15.12`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
+- 当前版本：`0.15.13`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.8 → 0.15.9`）；升版本和功能放在同一个 commit。
 - 调试存档：推荐页渲染后可在控制台执行 `PokecatchEggLensDump()`，把当前 `gachamon-save-v1` 原样下载下来（不会自动触发）。
 - 地下通道推荐在 `recommend-worker.js` 里运行，面板显示 `已完成/总数` 的模拟进度；Worker 起不来时回退到内联计算。
 - 地下通道模拟与真实存档对齐（`POKECATCH_LIVE_SAVE` 指向真实 dump 时 `tests/underground-parity.test.js` 要求 |层数差| ≤ 3、守卫逐项一致）：上场顺序按客户端的 `rt()` 从队伍重排；选人用 `Jt()` 的 max-HP 伤害估算（`tn()` 大招、`An()` 平级打分、每次战斗重新计分，并且**不掺当前 HP**，否则重伤的宝可梦会选出和客户端不同的招）；隧道里的野怪和守卫不优先斩杀，直接按 `An()/hn()` 最高评分出招（斩杀分支只留给 boss/zone 路径），状态抗性按施法方、每个对手一条链记录，并按 `ENEMY_DAMAGE.wild`（0.85）承伤。用 `POKECATCH_LIVE_SAVE=<真实存档>` 跑 `tests/underground-parity.test.js` 可对最近一次出发做零层误差校验。
-- 地下的“实际层数”只按已有存档回算，不预测：存档只保存每层结束时的 HP 百分比、营地、守卫和掉落，没有每场开战血量、命中和暴击，所以不同队伍仍可能有几层偏差（实测 volcanic 0、crystal 0、dark 0、galleries −1，均在 ±3 内）。“出发后能到多少层”只能是模拟值，真实结束还要等 `res` 写回。真实层数上限受客户端 `FLOORS=500` 与每次刷新 400 个 `gs.step()` 的双重限制。
+- 地下的“实际层数”只按已有存档回算，不预测：存档只保存每层结束时的 HP 百分比、营地、守卫和掉落，没有每场开战血量、命中和暴击，所以不同队伍仍可能有几层偏差（实测 volcanic 0、galleries 0、dark 0、crystal +1，均在 ±3 内）。“出发后能到多少层”只能是模拟值，真实结束还要等 `res` 写回。真实层数上限受客户端 `FLOORS=500` 与每次刷新 400 个 `gs.step()` 的双重限制。
 - 地下通道层数按客户端口径：`floors` 取计划中下一节点的 floor-1，守卫战失败时停在守卫前一层的层数、`guards` 不增加（对应你 volcanic 的 99 层 / 9 守卫 / 死于守卫）。
 - 野生池上限按客户端的 `regionDone()`：章节列表里地区末章被清掉才算该地区完成（当前存档停在 Unova 第 83 章，Kanto~Sinnoh 完成、Unova 未完成），不在任何已完成地区的物种不进入池子；道具进化（多边兽）不受“是否最终形态”限制。
 - 提交前跑 `TZ=Asia/Shanghai node --test tests/*.test.js`；`dev/local/` 不入库，测试用合成 fixture。
