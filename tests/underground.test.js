@@ -7,16 +7,22 @@ const underground = require("../underground.js").create({ data, battle, engine }
 
 const theme = data.underground.THEMES.find((row) => row.key === "volcanic");
 const mon = (uid, id) => ({ uid, id, level: 100, shiny: false });
+// `usedToday` compares against the local date, so the fixture must follow the
+// clock instead of a hardcoded day.
+const today = (() => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+})();
 const save = {
   mons: [
     mon("a", 9), mon("b", 62), mon("c", 73), mon("d", 130), mon("e", 134),
     mon("f", 230), mon("g", 350), mon("h", 395), mon("i", 260), mon("j", 6),
   ],
   adv: { unlocked: 83, badges: Array(8).fill(true) },
-  under: { day: "2026-12-07", used: {}, slots: [] },
+  under: { day: today, used: {}, slots: [] },
   candy: { run: null },
 };
-const context = { bay: 0, theme, themeKey: theme.key, start: 1, day: "2026-12-07" };
+const context = { bay: 0, theme, themeKey: theme.key, start: 1, day: today };
 
 test("underground：推荐 3 只并给出楼层预测", () => {
   const result = underground.recommend(save, context);
@@ -65,7 +71,7 @@ test("underground：已出发时同时给出实际层数和模拟层数", () => 
 });
 
 test("underground：已出发的模拟值使用该栏位的真实 run", () => {
-  const base = { ...save.under, used: {}, day: "2026-12-07" };
+  const base = { ...save.under, used: {}, day: today };
   const slots = [0, 1, 2].map((bay) => ({
     bay,
     theme: theme.key,

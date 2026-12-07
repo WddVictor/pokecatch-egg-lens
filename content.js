@@ -2872,6 +2872,14 @@
 
   function recommendModel(save) {
     const context = readRecommendContext(save);
+    window.PokecatchEggLensDump = () => {
+      const raw = readSaveText();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+      a.download = `pokecatch-save-${Date.now()}.json`;
+      a.click();
+      return raw.length;
+    };
     recommendController.updateContext(context);
     const snapshot = recommendController.snapshot();
     return {
