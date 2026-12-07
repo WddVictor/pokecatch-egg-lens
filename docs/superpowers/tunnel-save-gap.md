@@ -83,6 +83,11 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 但战斗数据没有变化，说明它没有走到 `noTeam` 或 `defeat` 这类终止分支。
 建议在游戏里点一下「自动/加速」或刷新该标签；地下数据不受这场卡住影响。
 
+06:30 查到了确切原因：主循环 `Go()` 第一句就是 `if(document.hidden) await
+visibilitychange`，标签进入后台后整条战斗循环挂起。主 Chrome（9222）的页面是
+`visibilityState=hidden`，即使 `Page.bringToFront` 和 `osascript activate` 都没能把它
+切回可见；所以不是游戏 bug，也不影响地下数据。
+
 ## 不能做的事
 
 - 不要把 README 或面板上的“模拟 xxx”说成“已确定到达 xxx”。
