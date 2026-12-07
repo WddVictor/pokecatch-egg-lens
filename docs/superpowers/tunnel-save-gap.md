@@ -56,6 +56,8 @@ galleries 第 100 层差 1 个回合（真实和模拟都死在野怪战），�
 
 9226（`/tmp/chrome-dbg3`）：复制 9222 的 profile 后启动，进程能起但 CDP 端口随后
 被关闭；不要依赖这个副本，继续用 9222 或把主标签切到前台。
+9227（`/tmp/chrome-dbg4`，headless）：同样启动后端口失联。复制 profile 也会被游戏
+的 TabLock / Cloud 会话检查卡住，没有可用的后台“第二视图”。
 
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
