@@ -83,6 +83,9 @@ galleries 在补徽章前曾差 1 个回合（旧池下第 100 层，真实和�
 `adv.paused=false`、`speed=4`（没有暂停、速度最快），但 `lastTick` 已 87 分钟没动，
 说明是 `document.hidden` 断言卡在 `Go()` 里，离线补算也不会推进地下/主线。
 
+07:29 复核：`updatedAt` 到 `23:28:49Z`，其余完全不变。标签没被用户切回前台之前，
+这段记录不需要再逐分钟追加；下一次变化以新存档或 `visibilityState=visible` 为准。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
