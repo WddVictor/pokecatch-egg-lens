@@ -53,25 +53,28 @@
 .ghost:hover{color:var(--text)}
 .ghost[data-act="back"]{font-size:21px;line-height:1;padding:1px 6px 3px}
 
-.assistant-menu{display:grid;gap:8px;padding:12px}
-.assistant-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;
-  width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;
-  background:#1a1e27;color:var(--text);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.assistant-menu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-content:start;
+  gap:7px;padding:10px;min-height:0;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark}
+.assistant-choice{position:relative;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:4px;aspect-ratio:1;min-width:0;min-height:44px;
+  padding:8px 2px 4px;border:1px solid var(--line);border-radius:8px;
+  background:#1a1e27;color:var(--text);font:inherit;font-size:12px;line-height:1.2;text-align:center;cursor:pointer}
 .assistant-choice:hover{background:#212632;border-color:#454051}
 .assistant-choice:focus-visible,.ghost:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-.dex-badge{color:#ecd6a2;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.assistant-icon{width:20px;height:20px;flex:none;color:#ecd6a2;fill:none;stroke:currentColor;
+  stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.assistant-choice :is(.dex-badge,.quest-badge,.roam-badge){position:absolute;top:3px;right:3px;
+  min-width:13px;padding:0 3px;border-radius:999px;background:#383020;color:#efdaac;
+  font-size:10px;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-.assistant-switch .switch-label{display:grid;gap:1px;min-width:0}
-.assistant-switch .bg-status{font-size:10px;font-weight:400;line-height:1.35;color:var(--muted)}
-.assistant-switch[aria-checked="true"] .bg-status{color:#8fdbac}
-.assistant-switch[data-state="pending"] .bg-status{color:#ecd6a2}
-.assistant-switch[data-state="error"] .bg-status{color:#ff8c7d}
+.assistant-menu .bg-status{grid-column:1/-1;margin:0;color:#ff9b8c;font-size:11px;overflow-wrap:anywhere}
 .assistant-switch[aria-busy="true"]{opacity:.75;cursor:progress}
-.switch-track{position:relative;flex:none;width:32px;height:18px;border-radius:999px;
-  background:#2a2f3a;border:1px solid var(--line)}
+.switch-track{position:relative;flex:none;width:28px;height:16px;margin-block:2px;border-radius:999px;
+  background:#2a2f3a;border:1px solid #424958}
 .assistant-switch[aria-checked="true"] .switch-track{background:#2f9e5f;border-color:#3c7d57}
-.switch-knob{position:absolute;left:1px;top:1px;width:14px;height:14px;border-radius:50%;background:#8b90a0}
-.assistant-switch[aria-checked="true"] .switch-knob{left:auto;right:1px;background:#eafff2}
+.assistant-switch[data-state="error"] .switch-track{border-color:#b75c50}
+.switch-knob{position:absolute;left:2px;top:2px;width:10px;height:10px;border-radius:50%;background:#a3a9b8}
+.assistant-switch[aria-checked="true"] .switch-knob{left:auto;right:2px;background:#eafff2}
 
 .egg-view{display:contents}
 .dex-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 14px 2px;color-scheme:dark}
@@ -426,7 +429,6 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 
 .launch.roam-running::after{content:"";position:absolute;top:7px;right:8px;width:7px;height:7px;
   border-radius:50%;background:#ffc247;box-shadow:0 0 6px rgba(255,194,71,.9)}
-.assistant-choice .roam-badge{color:#f3d79a;font-size:10px;font-weight:700;white-space:nowrap}
 
 .roam-toast,.dex-toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:2147483647;
   max-width:min(430px,calc(100vw - 36px));padding:10px 16px;border-radius:10px;
@@ -604,7 +606,6 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .quest-card-head{display:flex;align-items:center;gap:6px;min-width:0}
 .quest-no{color:var(--dim);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .quest-name{font-size:12.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.quest-badge{flex:none;color:#ecd6a2;font-size:9.5px;font-weight:700;white-space:nowrap}
 .quest-pill{margin-left:auto;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
 .quest-pill[data-status="ready"]{color:#9de9bc;background:rgba(127,220,167,.1);border:1px solid rgba(127,220,167,.3)}
 .quest-pill[data-status="conditional"]{color:#f3d79a;background:rgba(255,192,74,.09);border:1px solid rgba(255,192,74,.28)}

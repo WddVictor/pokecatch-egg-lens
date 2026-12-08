@@ -502,7 +502,7 @@
     if (!shadow) return;
     const button = shadow.querySelector('[data-act="toggle-bg"]');
     if (!button) return;
-    const status = button.querySelector(".bg-status");
+    const status = shadow.querySelector("#assistant-bg-status");
     button.setAttribute("aria-checked", String(bgState === "on"));
     button.setAttribute("aria-busy", String(bgState === "pending"));
     button.dataset.state = bgState;
@@ -511,6 +511,8 @@
     else if (bgState === "pending") status.textContent = "正在连接…";
     else if (bgState === "error") status.textContent = bgError || "连接失败，请重试";
     else status.textContent = "关闭";
+    status.hidden = bgState !== "error";
+    button.title = `后台继续运行 · ${status.textContent}`;
   }
 
   async function refreshBgState() {
@@ -614,6 +616,13 @@
     }
   }
 
+  function updateAssistantBadge(badge, text, description) {
+    badge.hidden = !description;
+    badge.textContent = text;
+    badge.title = description;
+    badge.parentElement.setAttribute("aria-description", description);
+  }
+
   function renderDex(save) {
     const now = new Date();
     lastDexMinute = `${now.getHours()}:${now.getMinutes()}`;
@@ -627,13 +636,14 @@
       // 保留入口，让存档恢复或升级格式后可以重新计算。
     }
     const badge = shadow.querySelector(".dex-badge");
-    badge.hidden = !model;
     if (model) {
       const actionCounts = model.actionCounts;
       const ready = actionCounts
         ? (actionCounts.direct || 0) + (actionCounts.chain || 0)
         : model.counts.ready;
-      badge.textContent = `可做 ${ready}`;
+      updateAssistantBadge(badge, ready, `可做 ${ready}`);
+    } else {
+      updateAssistantBadge(badge, "", "");
     }
 
     if (screen !== "dex") return;
@@ -759,9 +769,8 @@
     lastQuestMinute = `${date.getHours()}:${date.getMinutes()}`;
     const model = quest.build(save, now, { weather: readSceneWeather(save) });
     const badge = shadow.querySelector(".quest-badge");
-    const valid = model.hasSave && model.hasData;
-    badge.hidden = !valid;
-    if (valid) badge.textContent = `可做 ${model.counts.ready}`;
+    const ready = model.hasSave && model.hasData ? model.counts.ready : null;
+    updateAssistantBadge(badge, ready ?? "", ready == null ? "" : `可做 ${ready}`);
 
     if (screen !== "quest") return;
     const html = components.questChecklist(model);
@@ -1064,9 +1073,9 @@
     if (!shadow) return;
     const badge = shadow.querySelector(".roam-badge");
     if (badge) {
-      const text = roamBot.running ? "挂机中" : roamBot.phase === "caught" ? "已捕获" : "";
-      badge.textContent = text;
-      badge.hidden = !text;
+      if (roamBot.running) updateAssistantBadge(badge, "…", "挂机中");
+      else if (roamBot.phase === "caught") updateAssistantBadge(badge, "✓", "已捕获");
+      else updateAssistantBadge(badge, "", "");
     }
     const launch = shadow.querySelector(".launch");
     if (launch) launch.classList.toggle("roam-running", roamBot.running);
@@ -3367,6 +3376,10 @@
     applyAssistantPosition();
   }
 
+  function assistantIcon(shape) {
+    return `<svg class="assistant-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${shape}</svg>`;
+  }
+
   function mount() {
     if (host) return;
     host = document.createElement("div");
@@ -3386,21 +3399,40 @@
           <button class="ghost" data-act="close" type="button" title="关闭" aria-label="关闭">✕</button>
         </div>
         <div class="assistant-menu">
-          <button class="assistant-choice" data-act="show-eggs" type="button">蛋镜</button>
-          <button class="assistant-choice" data-act="show-dex" type="button">
-            <span>图鉴行动清单</span><span class="dex-badge" hidden></span>
+          <button class="assistant-choice" data-act="show-eggs" type="button">
+            ${assistantIcon('<path d="M19 14a7 7 0 0 1-14 0c0-4 3.1-10 7-10s7 6 7 10Z"/>')}
+            <span>蛋镜</span>
           </button>
-          <button class="assistant-choice" data-act="show-quest" type="button"><span>任务</span><span class="quest-badge" hidden></span></button>
+          <button class="assistant-choice" data-act="show-dex" type="button" title="图鉴行动清单" aria-label="图鉴行动清单">
+            ${assistantIcon('<path d="M12 6c-2.6-2.1-5.9-2.6-9-1v13c3.1-1.6 6.4-1.1 9 1 2.6-2.1 5.9-2.6 9-1V5c-3.1-1.6-6.4-1.1-9 1Zm0 0v13"/>')}
+            <span>图鉴</span><span class="dex-badge" aria-hidden="true" hidden></span>
+          </button>
+          <button class="assistant-choice" data-act="show-quest" type="button">
+            ${assistantIcon('<path d="m3 6 2 2 4-4m3 3h9M3 12l2 2 4-4m3 3h9M3 18l2 2 4-4m3 3h9"/>')}
+            <span>任务</span><span class="quest-badge" aria-hidden="true" hidden></span>
+          </button>
           <button class="assistant-choice" data-act="show-roam" type="button">
-            <span>游走挂机</span><span class="roam-badge" hidden></span>
+            ${assistantIcon('<ellipse cx="7" cy="7.5" rx="2.5" ry="4.5" transform="rotate(-13 7 7.5)"/><ellipse cx="9" cy="15.5" rx="1.8" ry="2.3"/><ellipse cx="17" cy="11" rx="2.5" ry="4.5" transform="rotate(13 17 11)"/><ellipse cx="15" cy="19" rx="1.8" ry="2.3"/>')}
+            <span>游走挂机</span><span class="roam-badge" aria-hidden="true" hidden></span>
           </button>
-          <button class="assistant-choice" data-act="show-hunt" type="button">巡猎</button>
-          <button class="assistant-choice" data-act="show-recommend" type="button">队伍推荐</button>
-          <button class="assistant-choice" data-act="show-underground-progress" type="button">地下通道</button>
-          <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false">
-            <span class="switch-label">后台继续运行<small class="bg-status">关闭</small></span>
+          <button class="assistant-choice" data-act="show-hunt" type="button">
+            ${assistantIcon('<circle cx="12" cy="12" r="8"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>')}
+            <span>巡猎</span>
+          </button>
+          <button class="assistant-choice" data-act="show-recommend" type="button">
+            ${assistantIcon('<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-16a3 3 0 0 1 0 6m2 3.5a4 4 0 0 1 3 4V20"/>')}
+            <span>队伍推荐</span>
+          </button>
+          <button class="assistant-choice" data-act="show-underground-progress" type="button">
+            ${assistantIcon('<path d="m11 10-7 7a2 2 0 0 0 3 3l7-7m-4-7 3-3a12 12 0 0 1 8 8l-3 3a13 13 0 0 0-8-8Z"/>')}
+            <span>地下通道</span>
+          </button>
+          <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false"
+            aria-label="后台继续运行" aria-describedby="assistant-bg-status" title="后台继续运行 · 关闭">
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span>后台运行</span>
           </button>
+          <p class="bg-status" id="assistant-bg-status" role="status" hidden>关闭</p>
         </div>
         <div class="egg-view" hidden>
           <div class="action"></div>
