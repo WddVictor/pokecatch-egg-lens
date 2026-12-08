@@ -36,8 +36,6 @@ pokecatch-lang-zh.js   0087f1dd1b107fac8ee214da463e006c93be848103794106826eba13c
    node --expose-internals dev/extract-battle-data.cjs "$app" "$zh" > battle-data.js.tmp && mv battle-data.js.tmp battle-data.js
    ```
 
-   战斗数据提取器从已有的 `battle-data.js` 继承地下通道配置。生成前先保留该文件。
-
 3. 生成文件头部记录输入文件名、生成日期和两个输入的 sha256。提取器还没加这段时，先在提交说明里记录。
 4. 跑测试：
 

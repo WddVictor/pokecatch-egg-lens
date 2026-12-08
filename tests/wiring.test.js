@@ -374,27 +374,20 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /data-bb-team/);
   assert.match(content, /#recommend-toast/);
   assert.match(content, /showRecommendToast/);
-  assert.match(styles, /\.recommend-slot\{[^}]*overflow-y:auto/);
+  assert.match(styles, /\.recommend-slot,\.under-progress-view\{[^}]*overflow-y:auto/);
   assert.match(styles, /\.rec-toast\{/);
-  assert.match(content, /PokecatchUnderground\.create/);
-  assert.match(content, /data-ug-slot/);
-  assert.match(content, /data-screen="underground"/);
-  assert.match(content, /readUnderContext/);
-  assert.match(content, /readUnderDomTeam/);
-  assert.match(content, /\.ug-team \.ally\[data-uid\]/);
-  assert.match(content, /recommendAll/);
-  assert.match(content, /fillUnderTeam/);
-  assert.match(styles, /\.rec-under-bay/);
-  assert.ok(scripts.indexOf("underground.js") > scripts.indexOf("battle-model.js"));
-  assert.ok(scripts.indexOf("underground.js") < scripts.indexOf("content.js"));
   assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
 });
 
-test("wiring：battle-engine 接入地下通道与加载顺序", () => {
-  assert.match(content, /PokecatchBattleEngine\.create/);
-  assert.match(content, /engine: battleEngine/);
-  assert.match(content, /slot\?\.from/);
+test("wiring：地下通道从独立入口读取已出发队伍", () => {
+  assert.match(content, /data-act="show-underground-progress"/);
+  assert.match(content, /case "show-underground-progress": showScreen\("underground-progress"\)/);
+  assert.match(content, /PokecatchUndergroundProgress\.read\(save\)/);
+  assert.match(content, /renderUndergroundProgress\(changed \? parseSave\(text\) : lastSave\)/);
+  assert.doesNotMatch(content, /fillUnderTeam|readUnderDomTeam|PokecatchBattleEngine/);
   const scripts = manifest.content_scripts[0].js;
-  assert.ok(scripts.indexOf("battle-engine.js") > scripts.indexOf("battle-model.js"));
-  assert.ok(scripts.indexOf("battle-engine.js") < scripts.indexOf("underground.js"));
+  assert.ok(scripts.includes("underground-progress.js"));
+  assert.ok(scripts.indexOf("underground-progress.js") < scripts.indexOf("content.js"));
+  assert.ok(!scripts.includes("underground.js"));
+  assert.ok(!scripts.includes("battle-engine.js"));
 });

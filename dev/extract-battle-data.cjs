@@ -107,15 +107,6 @@ const shinyDex = extract(client, "SHINY_DEX:");
 const shinyDexExcluded = literal(property(extractNode(client, "ONLINE_TRADE:"), "QUEST"), client);
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
-// Daily-event refreshes carry forward the Underground configuration and casino gates.
-// Write extractor output to a temporary file before replacing battle-data.js.
-const { underground, casinos } = require("../battle-data.js");
-if (createHash("sha256").update(JSON.stringify(underground)).digest("hex") !==
-    "5991d7f7984266646faeeef50cf7dab06722eb7d998a93c097158c192266f32f") {
-  throw new Error("Unexpected Underground baseline in battle-data.js");
-}
-const [statusMovesNode] = initializers("a.STATUS=");
-const statusMoves = literal(statusMovesNode, client);
 const tastes = extract(client, /TASTES:(?=\{MAX:)/);
 const teamApart = extract(client, "TEAM_APART:");
 const accCurve = extract(client, "ACC_CURVE:");
@@ -127,14 +118,6 @@ const signaturePower = extract(client, "SIGNATURE_POWER:");
 const moveLevels = extract(client, "MOVE_LEVELS:", { eval: true });
 const moveStep = extract(client, "MOVE_STEP:");
 const moveRecharge = extract(client, "MOVE_RECHARGE:");
-const critChance = extract(client, "CRIT_CHANCE:", { eval: true });
-const enemyDamage = extract(client, "ENEMY_DAMAGE:", { eval: true });
-const statusFx = extract(client, "STATUS_FX:", { eval: true });
-const statusResist = extract(client, "STATUS_RESIST:", { eval: true });
-const nightDamage = extract(client, "NIGHT_DAMAGE:", { eval: true });
-const statusCaps = extract(client, /=(?=\{status:75,damaging:30,signature:75\})/);
-const statusSignature = extract(client, /new Set\((?=\["spore","sacred-fire")/);
-const statusImmunities = extract(client, /=(?=\{burn:\["fire"\],poison:)/);
 const rankStatMatch = /RANK_STAT:([0-9.]+)/.exec(client);
 const rankMaxMatch = /RANK_MAX:([0-9.]+)/.exec(client);
 if (!rankStatMatch || !rankMaxMatch) throw new Error("Missing RANK_STAT or RANK_MAX");
@@ -145,8 +128,6 @@ const config = {
   hpLevelScale: number(client, "HP_LEVEL_SCALE:"),
   hpLevelMax: number(client, "HP_LEVEL_MAX:"),
   hpBoost: number(client, "HP_BOOST:"),
-  typeEffMax: number(client, "TYPE_EFF_MAX:"),
-  typeEffMin: number(client, "TYPE_EFF_MIN:"),
   accCurve,
   multiHit,
   multiHitOdds,
@@ -162,19 +143,6 @@ const config = {
   rankMax: Number(rankMaxMatch[1]),
   teamApart,
   tastes,
-  critChance,
-  critMult: number(client, "CRIT_MULT:"),
-  levelGap: number(client, "LEVEL_GAP:"),
-  enemyDamage,
-  statusFx,
-  statusResist,
-  fullParaChance: number(client, "FULL_PARA_CHANCE:"),
-  thawChance: number(client, "THAW_CHANCE:"),
-  confusionSelfHit: number(client, "CONFUSION_SELF_HIT:"),
-  statusMoveChance: number(client, "STATUS_MOVE_CHANCE:"),
-  maxRounds: number(client, "MAX_ROUNDS:"),
-  stallRounds: number(client, "STALL_ROUNDS:"),
-  coinsTrainerChance: extract(client, "COINS:{trainerChance:"),
 };
 
 const byBase = new Map(pokemonList.map((entry) => [entry.id, entry]));
@@ -435,11 +403,6 @@ const output = {
   blocBoss,
   dailyRegions,
   shinyDex: { ...shinyDex, excluded: shinyDexExcluded },
-  underground,
-  statusMoves,
-  statusMeta: { caps: statusCaps, signature: statusSignature, immunities: statusImmunities },
-  nightDamage,
-  casinos,
   evolutions,
 };
 

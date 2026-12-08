@@ -92,11 +92,6 @@
       return Math.floor(stats.hp * scale * cfg.hpBoost * (Number(mon?.hpMult) || 1));
     }
 
-    function curHp(mon) {
-      if (!mon || mon.hp == null) return maxHp(mon);
-      return Math.min(Math.max(0, Number(mon.hp) || 0), maxHp(mon));
-    }
-
     function movePower(key, mon) {
       if (cfg.signaturePower[key] != null && !mon?.learn) return cfg.signaturePower[key];
       if (cfg.movePowerOverrides[key] != null) return cfg.movePowerOverrides[key];
@@ -428,7 +423,6 @@
       ownedShinyBonus,
       statsOf,
       maxHp,
-      curHp,
       movePower,
       moveAcc,
       typeMultiplier,

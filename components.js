@@ -961,6 +961,19 @@
       return `<div class="quest-view">${summary}${body}${empty}</div>`;
     }
 
+    function undergroundProgressPanel(squads, nameOf) {
+      if (!squads.length) return '<p class="under-progress-empty">暂无已出发队伍</p>';
+      const labels = { running: "探索中", finished: "已结束 · 待领取", recalled: "已撤回" };
+      return '<ul class="under-progress-list">' + squads.map(({ bay, members, floor, status }) => {
+        const names = members.map(nameOf).map(esc).join("、");
+        const reached = floor === null ? "暂无层数记录" : `已通过 ${floor} 层`;
+        return '<li class="under-progress-squad">'
+          + `<header><strong>队伍 ${bay + 1}</strong><span>${labels[status]}</span></header>`
+          + `<div class="under-progress-floor">${reached}</div>`
+          + (names ? `<div class="under-progress-members">${names}</div>` : "") + "</li>";
+      }).join("") + "</ul>";
+    }
+
     function recommendPanel(model) {
       const status = model?.status || "idle";
       const result = model?.result || null;
@@ -977,18 +990,14 @@
         "run-active": "今天的挑战进行中，队伍已锁定。",
         played: "今天已经完成，明天再来。",
         "no-team": "没有可参赛的宝可梦。",
-        empty: "当前栏位还没有队伍。",
-        "no-theme": "没有读到地下通道主题。",
       }[reason] || error || "暂时无法推荐");
-      const tab = ["candy", "bloc", "under"].includes(model?.tab) ? model.tab : "candy";
+      const tab = model?.tab === "bloc" ? "bloc" : "candy";
       const sections = [
         { key: "candy", title: "糖果工厂", size: 6, data: result?.candy, ctx: context?.candy },
         { key: "bloc", title: "宝可方块首领", size: 10, data: result?.bloc, ctx: context?.bloc },
       ];
-      const tabs = ["candy", "bloc", "under"].map((key) => {
-        const label = key === "candy" ? "糖果工厂"
-          : key === "bloc" ? "宝可方块首领" : "地下通道";
-        return `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${label}</button>`;
+      const tabs = sections.map(({ key, title }) => {
+        return `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${title}</button>`;
       }).join("");
       const refresh = status === "computing"
         ? `<span class="rec-spinner" data-rec-spinner aria-label="计算中"></span>`
@@ -1043,7 +1052,7 @@
           recommendedBody = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
             + teamGrid(data.team) + predictionLine(data.prediction) + scoreLine(data, section.key);
         } else if (status === "computing") {
-        recommendedBody = `<div class="rec-state">正在计算…${model?.progress?.total ? ` <b data-rec-progress>${model.progress.done}/${model.progress.total}</b>` : ""}</div>`;
+          recommendedBody = '<div class="rec-state">正在计算…</div>';
         } else {
           recommendedBody = `<div class="rec-state">点击刷新图标读取游戏页面。</div>`;
         }
@@ -1061,90 +1070,12 @@
           + currentHead + currentBody
           + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}</section>`;
       };
-      const underContext = context?.under;
-      const underResult = result?.under;
-      const underBays = underContext?.bays || [];
-      const underIndex = Math.max(0, Math.min(Number(model?.underBay) || 0, Math.max(0, underBays.length - 1)));
-      const activeUnder = underBays[underIndex] || null;
-      const underData = underResult?.ok ? underResult.bays?.[underIndex] : null;
-      const underCurrent = model?.current?.under?.bays?.[underIndex];
-      const underThemeName = (theme) => ({
-        volcanic: "火山", flooded: "水淹", crystal: "水晶",
-        dark: "暗影", ancient: "远古", galleries: "回廊",
-      }[theme?.key] || theme?.name || "地下通道");
-      const underMeta = activeUnder?.theme
-        ? `${underThemeName(activeUnder.theme)} · 起点第 ${activeUnder.start} 层`
-        : "未读取地下通道主题";
-      const underPredictionLine = (prediction) => {
-        if (!prediction) return "";
-        if (prediction.actual) {
-          const simulated = prediction.simulated;
-          return `<div class="rec-prediction rec-actual">`
-            + `<b>实际 ${esc(prediction.floor)} 层</b>`
-            + `${simulated ? ` · <b>模拟 ${esc(simulated.floor)} 层</b>` : ""}`
-            + `${prediction.guards ? ` · 守卫 ${esc(prediction.guards)}` : ""}`
-            + `${prediction.camps ? ` · 营地 ${esc(prediction.camps)}` : ""}`
-            + `${prediction.allKo ? " · 队伍全灭" : ""}</div>`;
-        }
-        if (prediction.simulated) {
-          return `<div class="rec-prediction">模拟 ${esc(prediction.simulated.floor)} 层</div>`;
-        }
-        return `<div class="rec-prediction">预计到达第 ${esc(prediction.floor)} 层`
-          + `${prediction.guards ? ` · 守卫 ${esc(prediction.guards)}` : ""}`
-          + `${prediction.camps ? ` · 营地 ${esc(prediction.camps)}` : ""}`
-          + `${prediction.allKo ? " · 队伍全灭" : ""}</div>`;
-      };
-      const underBayTabs = underBays.map((row, index) => {
-        const label = row.theme ? `${index + 1}. ${underThemeName(row.theme)}` : `队伍 ${index + 1}`;
-        return `<button class="rec-under-bay" data-rec-under-bay="${index}" type="button" aria-pressed="${underIndex === index}">${esc(label)}</button>`;
-      }).join("");
-      const underFill = underData?.ok && underData.team.length === 3 && activeUnder?.actionable
-        ? `<button class="rec-fill" data-rec-fill="under" data-rec-bay="${underIndex}" type="button">填入</button>`
-        : "";
-      const underConfirm = model?.fillConfirm === `under:${underIndex}`
-        ? `<div class="rec-fill-confirm"><span>将覆盖游戏内当前地下通道队伍，只填队，不出发。</span>`
-          + `<button type="button" data-rec-fill-confirm="under" data-rec-bay="${underIndex}">确认填入</button>`
-          + `<button type="button" data-rec-fill-cancel>取消</button></div>`
-        : "";
-      let underRecommended = "";
-      if (underResult?.ok === false) {
-        underRecommended = `<div class="rec-state">${esc(reasonText(underResult.reason))}</div>`;
-      } else if (underData?.ok) {
-        const warns = (underData.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
-        underRecommended = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
-          + teamGrid(underData.team) + underPredictionLine(underData.prediction);
-      } else if (status === "computing") {
-        underRecommended = `<div class="rec-state">正在计算…${model?.progress?.total ? ` <b data-rec-progress>${model.progress.done}/${model.progress.total}</b>` : ""}</div>`;
-      } else {
-        underRecommended = `<div class="rec-state">点击刷新图标读取地下通道。</div>`;
-      }
-      const underHtml = `<section class="rec-section" data-rec-section="under">`
-        + `<div class="rec-section-head"><h3>地下通道</h3><span>${esc(underMeta)}</span>`
-        + `<em>${underData?.ok ? `${underData.team.length}/3` : ""}</em></div>`
-        + (underBays.length ? `<div class="rec-under-bays">${underBayTabs}</div>` : "")
-        + `<div class="rec-subhead"><b>当前队伍</b>`
-        + `<button class="rec-current-refresh" data-rec-current-refresh type="button" title="刷新当前队伍预测" aria-label="刷新当前队伍预测">`
-        + `${model?.currentStatus === "computing" ? '<span class="rec-spinner" data-rec-spinner></span>' : "↻"}`
-        + `${model?.currentStale ? '<i class="rec-stale" data-rec-current-stale></i>' : ""}</button>`
-        + `<em>${underCurrent?.ok ? `${underCurrent.team.length}/3` : ""}</em></div>`
-        + (underCurrent?.ok
-          ? teamGrid(underCurrent.team) + underPredictionLine(underCurrent.prediction)
-          : `<div class="rec-state">${underCurrent?.ok === false
-            ? (underCurrent.reason === "empty" && activeUnder?.active
-              ? "存档里这个栏位已出发，但读不到队伍；切到地下通道页后再点小刷新。"
-              : esc(reasonText(underCurrent.reason)))
-            : "点击小刷新读取当前地下通道队伍。"}</div>`)
-        + `<div class="rec-subhead"><b>推荐队伍</b>${underFill}</div>${underRecommended}${underConfirm}</section>`;
-      const progressText = status === "computing" && model?.progress?.total
-        ? `${model.progress.done}/${model.progress.total}`
-        : "";
       return `<div class="recommend-view">`
         + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
         + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
-        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页或地下通道后即可推荐"}`
-        + `${progressText ? `<span class="rec-progress" data-rec-progress>${esc(progressText)}</span>` : (status === "computing" ? `<span class="rec-progress" data-rec-progress></span>` : "")}</div>`
+        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页后即可推荐"}</div>`
         + (status === "error" ? `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>` : "")
-        + `<div data-rec-view>${tab === "under" ? underHtml : sections.filter((section) => section.key === tab).map(sectionHtml).join("")}</div></div>`;
+        + `<div data-rec-view>${sectionHtml(sections.find((section) => section.key === tab))}</div></div>`;
     }
 
     return {
@@ -1159,6 +1090,7 @@
       huntPanel,
       questChecklist,
       recommendPanel,
+      undergroundProgressPanel,
       assetUrl,
     };
   }
