@@ -964,9 +964,11 @@
     function undergroundProgressPanel(squads, nameOf) {
       if (!squads.length) return '<p class="under-progress-empty">暂无已出发队伍</p>';
       const labels = { running: "探索中", finished: "已结束 · 待领取", recalled: "已撤回" };
-      return '<ul class="under-progress-list">' + squads.map(({ bay, members, floor, status }) => {
+      return '<ul class="under-progress-list">' + squads.map(({ bay, members, floor, result, status }) => {
         const names = members.map(nameOf).map(esc).join("、");
-        const reached = floor === null ? "暂无层数记录" : `已通过 ${floor} 层`;
+        const reached = result !== null
+          ? `最终到达 ${result} 层`
+          : (floor === null ? "暂无最终层数" : `最终到达 ${floor} 层`);
         return '<li class="under-progress-squad">'
           + `<header><strong>队伍 ${bay + 1}</strong><span>${labels[status]}</span></header>`
           + `<div class="under-progress-floor">${reached}</div>`

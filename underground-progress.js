@@ -26,13 +26,20 @@
       const recalled = Number.isFinite(slot.recalled);
       const finished = !recalled && Number.isFinite(slot.end) && now >= slot.end;
       const total = slot.res?.floors;
+      const result = !recalled && Number.isInteger(total) && total >= 0 ? total : null;
       const floor = finished && Number.isInteger(total) && total >= 0
         ? total : floorAt(slot, recalled ? slot.recalled : now);
       const members = Array.isArray(slot.mons)
         ? slot.mons.flatMap((mon) => Number.isInteger(mon?.id) ? [mon.id] : [])
         : [];
       const bay = Number.isInteger(slot.bay) && slot.bay >= 0 ? slot.bay : index;
-      return [{ bay, members, floor, status: recalled ? "recalled" : finished ? "finished" : "running" }];
+      return [{
+        bay,
+        members,
+        floor,
+        result,
+        status: recalled ? "recalled" : finished ? "finished" : "running",
+      }];
     }).sort((left, right) => left.bay - right.bay);
   }
 
