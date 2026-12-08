@@ -173,3 +173,7 @@ visibilitychange`，标签进入后台后整条战斗循环挂起。主 Chrome�
 2026-12-08 07:04
 - 9222 仍 hidden；updatedAt 23:03:49Z，adv.battle.turn 仍 1，stats.battles 144734。
 - 地下槽位仍 1 个 volcanic 99 层。
+
+08:52–09:10 复核：前台持续（`stats.battles` 每次读数都在增长），`under.n` 仍是 48，
+`under.slots` 仍只有 `mxdkzf3l1w7o2r`（volcanic / 484,245,646 / 99 层 / 295 步）。
+`sent=0`、`used` 为空，说明今天这一批还没有真正“出发”。
