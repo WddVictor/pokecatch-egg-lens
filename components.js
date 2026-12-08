@@ -988,7 +988,6 @@
       const reasonText = (reason) => ({
         "no-day": "没读到当天状态；点刷新会自动切到 Raid 首页读取。",
         "run-active": "今天的挑战进行中，队伍已锁定。",
-        played: "今天已经完成，明天再来。",
         "no-team": "没有可参赛的宝可梦。",
       }[reason] || error || "暂时无法推荐");
       const tab = model?.tab === "bloc" ? "bloc" : "candy";
@@ -1059,13 +1058,13 @@
         const canFill = data?.ok && data.team.length === section.size && ctx.actionable;
         const fillButton = canFill
           ? `<button class="rec-fill" data-rec-fill="${section.key}" type="button">填入</button>` : "";
-        const confirm = model?.fillConfirm === section.key
+        const confirm = canFill && model?.fillConfirm === section.key
           ? `<div class="rec-fill-confirm"><span>将覆盖游戏内当前${section.key === "candy" ? "糖果" : "首领"}队伍，只填队，不开始挑战。</span>`
             + `<button type="button" data-rec-fill-confirm="${section.key}">确认填入</button>`
             + `<button type="button" data-rec-fill-cancel>取消</button></div>`
           : "";
         return `<section class="rec-section" data-rec-section="${section.key}">`
-          + `<div class="rec-section-head"><h3>${section.title}</h3><span>${meta}</span>`
+          + `<div class="rec-section-head"><h3>${section.title}</h3><span>${meta}${ctx.blockedReason === "played" ? " · 今日已完成" : ""}</span>`
           + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
           + currentHead + currentBody
           + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}</section>`;

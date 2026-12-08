@@ -40,19 +40,29 @@ test("candy：缺少当天状态时不推荐", async () => {
   assert.equal(result.reason, "no-day");
 });
 
-test("candy：已有进行中的 run 或今天已完成时不推荐", async () => {
+test("candy：已有进行中的 run 时不推荐", async () => {
   const running = await recommend.candy(
     { ...save, candy: { run: { day: "2026-12-07", type: "fire", floor: 3 } } },
     { day: "2026-12-07", type: "fire", floor: 3 },
   );
   assert.equal(running.ok, false);
   assert.equal(running.reason, "run-active");
-  const played = await recommend.candy(
-    { ...save, candy: { played: "2026-12-07" } },
-    { day: "2026-12-07", type: "fire", floor: 1 },
-  );
-  assert.equal(played.ok, false);
-  assert.equal(played.reason, "played");
+});
+
+test("candy：当天完成后仍可推荐并评分当前队伍", async () => {
+  const day = "2026-12-07";
+  const played = { ...save, candy: { played: day }, eventTeams: { candy: ["water", "fire"] } };
+  const context = { day, type: "fire", floor: 1 };
+  const result = await recommend.candy(played, context);
+  const current = recommend.current(played, { candy: context }).candy;
+  assert.equal(result.ok, true);
+  assert.equal(result.team.length, 6);
+  assert.ok(Number.isFinite(result.score));
+  assert.notEqual(result.score, 0);
+  assert.equal(current.ok, true);
+  assert.deepEqual(current.order, ["water", "fire"]);
+  assert.ok(Number.isFinite(current.score));
+  assert.notEqual(current.score, 0);
 });
 
 test("eligible：地区连接会排除不能参赛的一侧", () => {
@@ -237,13 +247,20 @@ test("bloc：缺少当天首领时不推荐", async () => {
   assert.equal(result.reason, "no-day");
 });
 
-test("bloc：今天已经攻击过时不推荐", async () => {
+test("bloc：当天攻击后仍可推荐并模拟当前队伍", async () => {
   const save = {
     mons: [{ uid: "a", id: 25, level: 100 }],
     dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
     bloc: { played: "2026-12-07" },
+    eventTeams: { bloc: ["a"] },
   };
-  const result = await recommend.bloc(save, { day: "2026-12-07", boss: 143, taste: "spicy" });
-  assert.equal(result.ok, false);
-  assert.equal(result.reason, "played");
+  const context = { day: "2026-12-07", boss: 143, taste: "spicy" };
+  const result = await recommend.bloc(save, context);
+  const current = recommend.current(save, { bloc: context }).bloc;
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.order, ["a"]);
+  assert.equal(current.ok, true);
+  assert.deepEqual(current.order, ["a"]);
+  assert.equal(typeof result.prediction.step, "number");
+  assert.equal(typeof current.prediction.step, "number");
 });

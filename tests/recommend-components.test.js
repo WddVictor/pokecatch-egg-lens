@@ -74,4 +74,17 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
   assert.match(fill, /data-rec-fill="candy"/);
   assert.match(fill, /data-rec-fill-confirm="candy"/);
   assert.match(fill, /只填队，不开始挑战/);
+
+  const finished = components.recommendPanel({
+    tab: "candy",
+    status: "ready",
+    context: { candy: { type: "fire", blockedReason: "played", actionable: false } },
+    result,
+    current: { candy: { ...result.candy, score: 161 } },
+    fillConfirm: "candy",
+  });
+  assert.match(finished, /今日已完成/);
+  assert.match(finished, /相对强度 161/);
+  assert.match(finished, /相对强度 362/);
+  assert.doesNotMatch(finished, /data-rec-fill(?:-confirm)?=/);
 });

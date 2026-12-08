@@ -66,10 +66,10 @@
     compute: async (context) => {
       const { candy: candyContext, bloc: blocContext } = context;
       const [candy, bloc] = await Promise.all([
-        candyContext.actionable
+        candyContext.canRecommend
           ? recommender.candy(context.save, candyContext)
           : Promise.resolve({ ok: false, reason: candyContext.blockedReason || "no-day" }),
-        blocContext.actionable
+        blocContext.canRecommend
           ? recommender.bloc(context.save, blocContext)
           : Promise.resolve({ ok: false, reason: blocContext.blockedReason || "no-day" }),
       ]);
@@ -2665,7 +2665,7 @@
   }
 
   function readCandyContext(save) {
-    const base = { save, actionable: false, blockedReason: null };
+    const base = { actionable: false };
     if (!save) return { ...base, blockedReason: "no-day" };
     const run = save.candy?.run;
     if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
@@ -2674,15 +2674,17 @@
     const root = pageRoot || banner;
     const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
     const day = pageRoot?.dataset?.day || localDayKey();
-    const type = typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type || null;
-    if (save.candy?.played === day) return { ...base, day, type, floor: 1, blockedReason: "played" };
+    const last = save.candy?.last;
+    const lastType = last?.day === day ? last.type : null;
+    const type = lastType || typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type;
     if (!type) return { ...base, day, blockedReason: "no-day" };
-    writeRecommendCache(day, { candy: { type } });
-    return { ...base, day, type, floor: 1, actionable: true };
+    const played = save.candy?.played === day;
+    if (!played) writeRecommendCache(day, { candy: { type } });
+    return { day, type, floor: 1, canRecommend: true, actionable: !played, blockedReason: played ? "played" : null };
   }
 
   function readBlocContext(save) {
-    const base = { save, actionable: false, blockedReason: null };
+    const base = { actionable: false };
     if (!save) return { ...base, blockedReason: "no-day" };
     const day = localDayKey();
     const last = save.bloc?.last;
@@ -2695,12 +2697,10 @@
     const cached = readRecommendCache(day)?.bloc;
     dom.boss = dom.boss || cached?.boss || null;
     dom.taste = dom.taste || cached?.taste || null;
-    if (save.bloc?.played === day) {
-      return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "played" };
-    }
     if (!dom.boss || !dom.taste) return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "no-day" };
-    writeRecommendCache(day, { bloc: { boss: dom.boss, taste: dom.taste } });
-    return { ...base, day, boss: dom.boss, taste: dom.taste, actionable: true };
+    const played = save.bloc?.played === day;
+    if (!played) writeRecommendCache(day, { bloc: dom });
+    return { day, ...dom, canRecommend: true, actionable: !played, blockedReason: played ? "played" : null };
   }
 
   function readRecommendContext(save) {
@@ -2721,7 +2721,10 @@
     ])).join("|");
     return [
       context?.candy?.day, context?.candy?.type, context?.candy?.floor,
+      context?.candy?.blockedReason === "run-active",
       context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
+      JSON.stringify(context?.save?.eventTeams?.candy || []),
+      JSON.stringify(context?.save?.eventTeams?.bloc || []),
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, shinyDex, mons,
     ].join(";");
@@ -2815,10 +2818,8 @@
     if (!document.querySelector("#screen-raid.active") && !openGameTab("raid")) return false;
     const ready = !!(await waitFor(() => {
       if (!document.querySelector("#screen-raid.active")) return null;
-      const candy = document.querySelector(".rh-hb.candy [data-type]");
-      const banner = document.querySelector(".rh-hb.bloc");
-      return candy && banner && bossFromText(banner.textContent || "") &&
-        tasteFromDom(banner, banner) ? true : null;
+      const { candy, bloc } = readRecommendContext(readSave());
+      return candy.blockedReason !== "no-day" && bloc.blockedReason !== "no-day";
     }, 8000));
     if (ready) await delay(250);
     return ready;
@@ -3073,7 +3074,7 @@
       recommendController.updateContext(context);
       renderRecommend(save);
     }
-    if (!context.candy.actionable && !context.bloc.actionable) return;
+    if (!context.candy.canRecommend && !context.bloc.canRecommend) return;
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {

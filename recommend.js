@@ -245,9 +245,6 @@
       if (!context || !context.day || !context.boss) {
         return { ok: false, reason: "no-day" };
       }
-      if (save?.bloc?.played === context.day) {
-        return { ok: false, reason: "played" };
-      }
       if (!dex[context.boss] || !battle.bossAt) {
         return { ok: false, reason: "no-day" };
       }
@@ -324,9 +321,6 @@
       }
       if (save?.candy?.run) {
         return { ok: false, reason: "run-active" };
-      }
-      if (save?.candy?.played === context.day) {
-        return { ok: false, reason: "played" };
       }
       const pool = eligible(save);
       if (!pool.length) {
@@ -409,7 +403,6 @@
 
     function currentBloc(save, context) {
       if (!context?.day || !context.boss) return { ok: false, reason: "no-day" };
-      if (save?.bloc?.played === context.day) return { ok: false, reason: "played" };
       if (!dex[context.boss] || !battle.bossAt) return { ok: false, reason: "no-day" };
       const team = currentTeam(save, "bloc");
       if (!team.length) return { ok: false, reason: "no-team", team: [] };
