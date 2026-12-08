@@ -89,6 +89,41 @@ galleries 在补徽章前曾差 1 个回合（旧池下第 100 层，真实和�
 07:44 复核：`updatedAt` 到 `23:43:49Z`，`lastTick` 仍停在 `22:00:07Z`，
 `adv.battle.turn` 仍 1，地下没有新槽位。
 
+08:24–08:50 复核：主标签已经回到前台（`adv.battle.turn` 归 0、`stats.battles`
+继续增长），但地下仍是 48 号那一批：只有 1 个 `volcanic` 槽位（99 层 / 9 守卫 /
+守卫战负 / 295 步），没有用户新出发的槽位。`under.day` 已滚到 `2026-12-08`，
+`used` 清空、`sent=0`。
+
+读取方式：`Page.bringToFront` 加上
+`Emulation.setFocusEmulationEnabled {enabled:true}` 之后，9222 页面能稳定回到
+`visible`；`live.js` 现在也先做这两步再读存档。
+
+## 线上客户端已升级（08:35 抓包）
+
+页面当前加载的是 `bundle/app.9b948e175f.js`，与本地对照用的
+`live-app-19aec1c39b.js` 不是同一版：
+
+- `UNDERGROUND.FLOORS` 由 500 变成 **1000**；新增 `DEEP2_FROM:250`、
+  `DEEP2_OVER:0.003`、`FOE_RANKS:{FROM:100,EVERY:50,AFTER:0.01}`、
+  `EXTRA_FIGHTS:{FROM:250,TO:400,MAX:2}`、`LOOT_MULT:1.2`；掉落表多了
+  200+ 档位和 5 级晶洞。
+- 每场对手节点带 rank（Sauvage 起始层级），200 层之后同一层还会追加
+  额外野怪战；这两项都会改变 100 层以后的走向。
+- `He()`、`O()` 与 `res` 字段的公式没变：仍然是
+  `at[] / hp[] / steps / foes / gfoes / camps / loot / end / lost`。
+- 新出发的槽位多一个 `lm`（掉落倍率），回收时如果 `lm` 与当前
+  `LOOT_MULT` 不同，只按 1 倍结算；`at[]` 只在新出发时写一次，之后
+  不再重算，所以 `lm` 不影响层数。
+- 出发时如果 `Cloud.eggServer` 可用，会先请求 `Cloud.underSeed()`
+  拿服务器分配的 `n` 和 32 字符 `s`，战斗与计划的种子变成
+  `"<n>.<s>"`。我们离线重放只能复现 `trainer.since` 派生的种子，
+  复现不了服务器种子；这是当前新槽位层数对不上的首要怀疑点。
+
+也就是说，现有 4 份真实记录的 ±1 层结论来自旧版公式；旧数据的
+`at[]` 与旧版 `FLOOR_EXTRA 0.83 + 墙速` 的累计值能对上。新版本里
+`FOE_RANKS` / `EXTRA_FIGHTS` 只从 100 层起生效，低于 100 层的层数
+预测不受它们影响。
+
 客户端只在主标签存活时前进（`pokecatch-tab` / `TabLock` + `pokecatch.clock`），
 关掉标签不会产生离线推进；地下槽位也不会随普通主线写回重算。
 
