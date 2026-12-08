@@ -110,6 +110,58 @@ test("maxDex：按已通关地区取上限", () => {
   assert.equal(recommend.maxDex({ adv: { unlocked: 48 } }), 386);
   assert.equal(recommend.maxDex({ adv: { unlocked: 66 } }), 493);
   assert.equal(recommend.maxDex({ adv: { unlocked: 83 } }), 649);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 100 } }), 649);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 101 } }), 721);
+  assert.equal(recommend.maxDex({ adv: { unlocked: 100, badges: ["Maître Kalos"] } }), 721);
+  assert.equal(recommend.maxDex({ adv: { badges: ["Maître Hoenn"] } }), 386);
+});
+
+test("both native event pickers allow one Mega or Primal, alongside its regular form", async () => {
+  const roster = {
+    adv: { unlocked: 101 },
+    mons: [
+      { uid: "mega-x", id: 70061, level: 100 },
+      { uid: "mega-y", id: 70062, level: 100, shiny: true },
+      { uid: "primal", id: 73831, level: 100 },
+      { uid: "regular", id: 6, level: 100 },
+      { uid: "kalos", id: 658, level: 100 },
+    ],
+    eventTeams: { bloc: ["mega-x", "mega-y", "primal", "regular", "kalos"] },
+  };
+  const before = structuredClone(roster);
+  const day = "2026-12-08";
+  const candy = await recommend.candy(roster, { day, type: "fairy", floor: 1 });
+  const bloc = await recommend.bloc(roster, { day, boss: 143, taste: "atk" });
+  for (const result of [candy, bloc]) {
+    assert.equal(result.ok, true);
+    assert.equal(result.candidates, 5);
+    assert.equal(result.team.filter((mon) => data.forms[mon.id]?.mega).length, 1);
+    assert.ok(result.order.includes("regular"));
+    assert.ok(result.order.includes("kalos"));
+  }
+  assert.deepEqual(roster, before);
+});
+
+test("Candy copy scoring uses the flat shiny bonus and Pokéblock Boss uses the owned bonus", async () => {
+  const mon = { uid: "shiny", id: 70061, level: 100, shiny: true };
+  const roster = { mons: [mon], dex: {}, eventTeams: { candy: [mon.uid], bloc: [mon.uid] } };
+  const context = {
+    candy: { day: "2026-12-08", type: "fairy" },
+    bloc: { day: "2026-12-08", boss: 143, taste: "atk" },
+  };
+  const levels = [650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 661, 662, 663];
+  const withKalosProgress = {
+    ...roster,
+    dex: Object.fromEntries(levels.map((id) => [id, { shiny: 1 }])),
+  };
+  const dry = await recommend.bloc(roster, context.bloc);
+  const progressed = await recommend.bloc(withKalosProgress, context.bloc);
+  assert.ok(progressed.team[0].score > dry.team[0].score);
+  const preRun = recommend.current(withKalosProgress, context).candy;
+  const run = { mons: [{ ...mon, uid: "c:shiny", src: mon.uid }] };
+  const inRun = recommend.current({ ...withKalosProgress, candy: { run } }, context).candy;
+  assert.equal(preRun.score, inRun.score);
+  assert.equal(preRun.score, recommend.current(roster, context).candy.score);
 });
 
 test("keyOf：基础形态与单形态按同一基础去重", () => {

@@ -8,14 +8,16 @@
   - `pokecatch-app.js`
   - `pokecatch-lang-zh.js`
 - `dev/extract-dex-sources.cjs`：生成 `dex-source-data.js`（章节、野外、固定遭遇、剧情奖励）。
-- `dev/extract-quests.cjs`：生成 `quest-data.js`（任务宝可梦；随任务功能实现加入）。
-- 生成后的 `dex-source-data.js` / `quest-data.js` 才提交进仓库。
+- `dev/extract-pokemon-data.cjs`：生成 `data.js`（物种、进化与培育）。
+- `dev/extract-quests.cjs`：生成 `quest-data.js`（任务宝可梦）。
+- `dev/extract-wild-data.cjs` / `dev/extract-habitat-data.cjs`：生成 `dex-wild-data.js` / `dex-habitat-data.js`。
+- `dev/extract-battle-data.cjs`：生成 `battle-data.js`（活动队伍推荐使用的战斗数据）。
 
-当前 `dev/local/` 的两个文件来自 `~/Downloads`（2026-12-01 版本），复制于 2026-12-02：
+扩展 `0.16.0` 的适配输入是官方 `v0.6.01` 客户端和同一加载器指定的简体中文包。
 
 ```text
-pokecatch-app.js       c6e894e455e64e4c7d6f057088c64ff69e198b9bb699180ef4f1da1c7bec674a
-pokecatch-lang-zh.js   c86210ae374f16243de0f315bc1fd86255fdafc4b781273f7af61e6c0046e483
+pokecatch-app.js       bd2af65dff0cab0f66af6b5e81e593612949c45958951ec2d5d12309fa941ee9
+pokecatch-lang-zh.js   0087f1dd1b107fac8ee214da463e006c93be848103794106826eba13c90a980b
 ```
 
 ## 更新游戏数据
@@ -24,16 +26,17 @@ pokecatch-lang-zh.js   c86210ae374f16243de0f315bc1fd86255fdafc4b781273f7af61e6c0
 2. 运行提取器。先写临时文件，成功后再替换，避免提取失败时截断已提交的数据：
 
    ```bash
-   node --expose-internals dev/extract-dex-sources.cjs dev/local/pokecatch-app.js dev/local/pokecatch-lang-zh.js > dex-source-data.js.tmp
-   mv dex-source-data.js.tmp dex-source-data.js
+   app=dev/local/pokecatch-app.js
+   zh=dev/local/pokecatch-lang-zh.js
+   node --expose-internals dev/extract-pokemon-data.cjs "$app" "$zh" > data.js.tmp && mv data.js.tmp data.js
+   node --expose-internals dev/extract-dex-sources.cjs "$app" "$zh" > dex-source-data.js.tmp && mv dex-source-data.js.tmp dex-source-data.js
+   node --expose-internals dev/extract-quests.cjs "$app" "$zh" > quest-data.js.tmp && mv quest-data.js.tmp quest-data.js
+   node --expose-internals dev/extract-wild-data.cjs "$app" > dex-wild-data.js.tmp && mv dex-wild-data.js.tmp dex-wild-data.js
+   node --expose-internals dev/extract-habitat-data.cjs "$app" > dex-habitat-data.js.tmp && mv dex-habitat-data.js.tmp dex-habitat-data.js
+   node --expose-internals dev/extract-battle-data.cjs "$app" "$zh" > battle-data.js.tmp && mv battle-data.js.tmp battle-data.js
    ```
 
-   任务提取器实现后：
-
-   ```bash
-   node --expose-internals dev/extract-quests.cjs dev/local/pokecatch-app.js dev/local/pokecatch-lang-zh.js > quest-data.js.tmp
-   mv quest-data.js.tmp quest-data.js
-   ```
+   战斗数据提取器从已有的 `battle-data.js` 继承地下通道配置。生成前先保留该文件。
 
 3. 生成文件头部记录输入文件名、生成日期和两个输入的 sha256。提取器还没加这段时，先在提交说明里记录。
 4. 跑测试：
@@ -49,5 +52,5 @@ pokecatch-lang-zh.js   c86210ae374f16243de0f315bc1fd86255fdafc4b781273f7af61e6c0
 
 - 不提交 `dev/local/` 里的任何文件。
 - 不把 `pokecatch-local-storage.json`、浏览器存档、登录态快照放进仓库；测试用脱敏 fixture。
-- 不手改生成的 `dex-source-data.js` / `quest-data.js`；改提取器后重新生成。
+- 用提取器重新生成数据文件，避免手工编辑。
 - 不在运行时读取 `dev/local/`。

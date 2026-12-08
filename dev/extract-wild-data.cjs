@@ -1,244 +1,251 @@
 // Run with Node 22: node --expose-internals dev/extract-wild-data.cjs app.js > dex-wild-data.js
-// Reads literal client data without executing the game or accessing a server.
+// Read declarative client expressions without running the bundle.
+const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
 const client = readFileSync(process.argv[2], "utf8");
-const bindings = { "a.UNOWN.ids": unownIds() };
-
-function unownIds() {
-  // The Unown alphabetical form ids are the 201xx forms.
-  return Array.from({ length: 28 }, (_, index) => 20101 + index);
-}
-
-function literal(node, source) {
-  if (node.type === "Literal") return node.value;
-  if (node.type === "SequenceExpression") return literal(node.expressions[0], source);
-  if (node.type === "ArrayExpression") return node.elements.flatMap((entry) =>
-    entry.type === "SpreadElement" ? literal(entry.argument, source) : [literal(entry, source)]);
-  if (node.type === "ObjectExpression") return Object.fromEntries(node.properties.map(({ key, value }) =>
-    [key.name ?? key.value, literal(value, source)]));
-  if (node.type === "UnaryExpression" && node.operator === "!") return !literal(node.argument, source);
-  if (node.type === "UnaryExpression" && node.operator === "-") return -literal(node.argument, source);
-  const key = source.slice(node.start, node.end);
-  if (Object.hasOwn(bindings, key)) return bindings[key];
-  throw new Error(`Unrecognized data expression ${key.slice(0, 120)}`);
-}
-
-function extract(anchor) {
+const bindings = {};
+const first = (node) => node.type === "SequenceExpression" ? node.expressions[0] : node;
+const expressionAt = (offset) => parseExpressionAt(client, offset, { ecmaVersion: "latest" });
+function after(anchor) {
   const start = client.indexOf(anchor);
   if (start < 0) throw new Error(`Missing ${anchor}`);
-  const node = parseExpressionAt(client, start + anchor.length, { ecmaVersion: "latest" });
-  return literal(node.expressions?.[0] ?? node, client);
+  return first(expressionAt(start + anchor.length));
 }
-
-function extractAt(marker) {
-  const start = client.indexOf(marker);
-  if (start < 0) throw new Error(`Missing ${marker}`);
-  const brace = client.indexOf("{", start);
-  if (brace < 0) throw new Error(`Missing object for ${marker}`);
-  const node = parseExpressionAt(client, brace, { ecmaVersion: "latest" });
-  return literal(node.expressions?.[0] ?? node, client);
+function member(node, key) {
+  const prop = node.properties?.find((entry) => (entry.key?.name ?? entry.key?.value) === key);
+  if (!prop) throw new Error(`Missing declarative property ${key}`);
+  return prop.value;
 }
-
-// Config values are often followed by more comma-separated properties, which
-// makes parseExpressionAt run past the literal into a sequence expression.
-// Scan the balanced bracket instead and evaluate the data-only literal.
-function balanced(marker) {
-  const start = client.indexOf(marker);
-  if (start < 0) throw new Error(`Missing ${marker}`);
-  let index = start;
-  while (index < client.length && client[index] !== "{" && client[index] !== "[") index++;
-  const open = client[index];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0;
-  let quote = null;
-  let escape = false;
-  const from = index;
-  for (; index < client.length; index++) {
-    const char = client[index];
-    if (quote) {
-      if (escape) escape = false;
-      else if (char === "\\") escape = true;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") { quote = char; continue; }
-    if (char === open) depth++;
-    else if (char === close && --depth === 0) { index++; break; }
+function bind(pattern, value, scope) {
+  if (pattern.type === "Identifier") {
+    scope[pattern.name] = value;
+  } else if (pattern.type === "ArrayPattern") {
+    pattern.elements.forEach((item, index) => bind(item, value[index], scope));
+  } else {
+    throw new Error(`Unsupported data binding ${pattern.type}`);
   }
-  return Function(`return (${client.slice(from, index)})`)();
 }
 
-bindings.vr = extract("const vr=");
-const weather = extractAt("WEATHER:{");
-const conditionalWild = extractAt("CONDITIONAL_WILD:{");
-const timeWeights = extractAt("TIME_WEIGHTS:{");
-const pokemon = extract("a.POKEDEX=");
-const chapters = extract("CHAPTERS:");
-const regions = extract("REGIONS:");
-const optional = (fn, fallback = null) => {
-  try { return fn(); } catch (error) { return fallback; }
-};
-const rareWild = optional(() => extract("RARE_WILD:"), {});
-const rareShare = optional(() => extract("RARE_SHARE:"), 0);
-const dailySpots = optional(() => extract("DAILY_SPOTS:"), []);
-const zoneExtras = optional(() => extract("ZONE_EXTRAS:"), {});
-const phenomena = optional(() => extract("PHENOMENA:"), null);
-const timeEvolutions = optional(() => extract("TIME_EVOLUTIONS:"), {});
-const wildEvolvedLevels = optional(() => extract("WILD_EVOLVED_LEVELS:"), 2);
-const stageOdds = optional(() => extract("STAGE_ODDS:"), [70, 25, 5]);
-const maxLevel = optional(() => extract("MAX_LEVEL:"), 100);
-const trainerItemEvoLevel = optional(() => extract("TRAINER_ITEM_EVO_LEVEL:"), 40);
-const unown = optional(() => extract("a.UNOWN="), { ids: unownIds() });
-const evolutions = optional(() => extract("a.EVOLUTIONS="), {});
-const tierMin = optional(() => balanced("TIER_MIN:{"), {});
-const tierNames = optional(() => balanced("TIERS:[{key:"), []);
-const buffBerries = optional(() => balanced("BUFF_BERRIES:{"), {});
+// This allowlist covers the arrays and small row projections used by the data
+// declarations. Calls cannot invoke a game function or a host API.
+function literal(node, scope = bindings) {
+  const read = (entry) => literal(entry, scope);
+  switch (node.type) {
+    case "Literal": return node.value;
+    case "Identifier":
+      if (Object.hasOwn(scope, node.name)) return scope[node.name];
+      break;
+    case "ArrayExpression":
+      return node.elements.flatMap((entry) =>
+        entry.type === "SpreadElement" ? [...read(entry.argument)] : [read(entry)]);
+    case "ObjectExpression":
+      return Object.fromEntries(node.properties.map(({ key, value, computed, kind }) => {
+        if (computed || kind !== "init") throw new Error("Unsupported declarative property");
+        return [key.name ?? key.value, read(value)];
+      }));
+    case "UnaryExpression":
+      if (node.operator === "!") return !read(node.argument);
+      if (node.operator === "-") return -read(node.argument);
+      break;
+    case "BinaryExpression":
+      if (node.operator === "+") return read(node.left) + read(node.right);
+      if (node.operator === "/") return read(node.left) / read(node.right);
+      break;
+    case "ConditionalExpression":
+      return read(node.test) ? read(node.consequent) : read(node.alternate);
+    case "LogicalExpression":
+      if (node.operator === "||") return read(node.left) || read(node.right);
+      break;
+    case "TemplateLiteral":
+      return node.quasis.map((part, index) =>
+        part.value.cooked + (index < node.expressions.length ? read(node.expressions[index]) : "")).join("");
+    case "ChainExpression": return read(node.expression);
+    case "MemberExpression":
+      if (!node.computed) {
+        const object = read(node.object);
+        if (node.optional && object == null) return undefined;
+        if (object != null && Object.hasOwn(object, node.property.name)) return object[node.property.name];
+      }
+      break;
+    case "CallExpression": {
+      const { callee, arguments: args } = node;
+      if (callee.type !== "MemberExpression" || callee.computed || args.length !== 1) break;
+      const method = callee.property.name;
+      if (method === "entries" && callee.object.name === "Object") return Object.entries(read(args[0]));
+      const fn = args[0];
+      if (!["map", "flatMap"].includes(method) || fn.type !== "ArrowFunctionExpression" || !fn.expression) break;
+      const rows = read(callee.object);
+      if (!Array.isArray(rows)) break;
+      return rows[method]((value, index) => {
+        const locals = { ...scope };
+        fn.params.forEach((pattern, i) => bind(pattern, [value, index][i], locals));
+        return literal(fn.body, locals);
+      });
+    }
+  }
+  throw new Error(`Unsupported data expression ${client.slice(node.start, node.end).slice(0, 120)}`);
+}
 
-// Port of the client's tierIndex(): the static tier of each species.
+const config = after("a.CONFIG=");
+const storyStart = client.indexOf("a.STORY=");
+const story = after("a.STORY=");
+const pokemon = literal(after("a.POKEDEX="));
+const evolutions = literal(after("a.EVOLUTIONS="));
+const habitats = literal(after("a.HABITATS="));
+const kalos = after("a.KALOS=");
+const readConfig = (key) => literal(member(config, key));
+const readStory = (key) => literal(member(story, key));
+const unownCall = after("a.UNOWN=");
+const [letters, ids] = unownCall.callee.body.body[0].declarations;
+const unownIds = literal(ids.init, { [letters.id.name]: literal(letters.init) });
+const pensionBerries = literal(member(member(config, "PENSION"), "BERRIES"));
+bindings.a = { UNOWN: { ids: unownIds }, KALOS: { forms: literal(member(kalos, "forms")) }, CONFIG: { PENSION: { BERRIES: pensionBerries } } };
+
+// The literal Chapter table references the local data declarations just before
+// STORY. Resolve their bindings structurally, since the minifier renames them.
+const localStart = client.lastIndexOf("const ", storyStart);
+const localData = expressionAt(localStart + "const ".length);
+for (const { left, right, operator } of localData.expressions ?? [localData]) {
+  if (left?.type !== "Identifier" || operator !== "=") throw new Error("Unexpected Story data declaration");
+  bindings[left.name] = literal(right);
+}
+
+const formDeclarations = after("a.FORMS=").callee.body.body[0].declarations;
+const formList = formDeclarations.find(({ init }) => init.type === "ArrayExpression").init;
+const forms = formList.elements.flatMap((entry) => {
+  if (entry.type !== "SpreadElement") return [literal(entry)];
+  // Mega forms belong to a separate encounter mode. The normal form list
+  // also spreads them from KALOS, through a filter over the entire Pokédex.
+  if (/^\(a\.KALOS\?\.megas\|\|\[\]\)\.filter\(/.test(client.slice(entry.argument.start, entry.argument.end))) return [];
+  return literal(entry.argument);
+});
+const formBase = Object.fromEntries(forms.map(({ id, base }) => [id, base]));
+const formEvolutions = Object.fromEntries(forms.filter(({ evo }) => evo).map(({ id, evo }) => [id, evo]));
+const formTypes = Object.fromEntries(forms.map(({ id, types }) => [id, types]));
+const formNames = Object.fromEntries(forms.map(({ id, base, form, slug, types, weather, season }) =>
+  [id, { base, form, slug, types, weather: weather || null, season: season || null }]));
+const itemTable = readStory("ITEM_TABLE").map(([weight, row]) =>
+  [row.item ?? (row.money ? "money" : row.stone ? "stone" : null), weight]);
+if (itemTable.some(([key]) => key === null)) throw new Error("Unrecognized chapter item table row");
+
 const dexById = new Map(pokemon.map((entry) => [entry.id, entry]));
-const previous = {};
-for (const [from, list] of Object.entries(evolutions)) {
-  for (const entry of list || []) if (previous[entry.to] == null) previous[entry.to] = { from: +from, ...entry };
+for (const form of forms) dexById.set(form.id, { ...dexById.get(form.base), ...form });
+const previous = new Map();
+const children = new Map();
+for (const [from, rows] of Object.entries({ ...evolutions, ...formEvolutions })) {
+  for (const { to } of rows) if (!previous.has(to)) previous.set(to, +from);
 }
+function predecessor(id) {
+  const from = previous.get(id);
+  return dexById.get(from) && !dexById.get(from).baby ? from : undefined;
+}
+for (const id of previous.keys()) {
+  const from = predecessor(id);
+  if (from === undefined || !dexById.has(id)) continue;
+  if (!children.has(from)) children.set(from, []);
+  if (!dexById.get(id).legendary && !dexById.get(id).mythical) children.get(from).push(id);
+}
+
+// The client's rarity depends on the largest share in any static habitat
+// subset, and on the strongest non-Mega member of the evolution family.
+const largestShare = new Map();
+for (const { base = {}, lv, ...subsets } of Object.values(habitats)) {
+  const pools = [base, ...Object.entries(subsets).filter(([key]) => !key.startsWith("quest:"))
+    .map(([, subset]) => ({ ...base, ...subset }))];
+  for (const pool of pools) {
+    const total = Object.values(pool).reduce((sum, weight) => sum + weight, 0);
+    for (const [id, weight] of Object.entries(pool)) {
+      if (!(weight > 0 && total > 0)) continue;
+      const baseId = formBase[id] ?? +id;
+      largestShare.set(baseId, Math.max(largestShare.get(baseId) || 0, 100 * weight / total));
+    }
+  }
+}
+const statTotal = (id) => Object.values(dexById.get(id)?.stats || {}).reduce((sum, stat) => sum + stat, 0);
+function familyMax(id) {
+  return Math.max(statTotal(id), ...(children.get(id) || []).map(familyMax));
+}
+const tierMin = readConfig("TIER_MIN");
 const tierCache = new Map();
 function tierIndex(id) {
   if (tierCache.has(id)) return tierCache.get(id);
   const entry = dexById.get(id);
-  if (!entry) return 0;
   let tier;
   if (entry.unique) tier = 4;
   else if (entry.legendary || entry.mythical) tier = 3;
+  else if (entry.baby) tier = entry.captureRate <= 45 ? 2 : entry.captureRate <= 120 ? 1 : 0;
   else {
-    tier = entry.captureRate <= 45 ? 2 : entry.captureRate <= 120 ? 1 : 0;
-    if (!entry.baby) {
-      const pre = previous[id]?.from != null && dexById.get(previous[id].from) && !dexById.get(previous[id].from).baby
-        ? previous[id].from : null;
-      const evolves = (evolutions[id] || []).some((next) => dexById.get(next.to) && !dexById.get(next.to).legendary && !dexById.get(next.to).mythical);
-      let stages = 0;
-      for (let current = pre; current != null; current = previous[current]?.from != null && dexById.get(previous[current].from) && !dexById.get(previous[current].from).baby ? previous[current].from : null) stages++;
-      if (pre != null) tier = Math.max(tier, evolves ? 1 : stages >= 2 ? 2 : 1);
-      if (pre != null || !evolves) {
-        const total = Object.values(entry.stats || {}).reduce((sum, value) => sum + value, 0);
-        tier = Math.max(tier, total >= 500 ? 2 : total >= 450 ? 1 : 0);
-      }
-      tier = Math.max(tier, tierMin[id] ?? 0);
-      if (pre != null) tier = Math.max(tier, Math.min(2, tierIndex(pre)));
+    let root = id;
+    let share = largestShare.get(id) || 0;
+    for (let from; (from = predecessor(root)) !== undefined; root = from) {
+      share = Math.max(share, largestShare.get(from) || 0);
     }
+    const shareRank = share >= 15 ? 0 : share >= 5 ? 1 : 2;
+    const score = Math.max(statTotal(id), familyMax(root) - 100);
+    const statsRank = score >= 500 ? 2 : score >= 400 ? 1 : 0;
+    tier = shareRank + statsRank >= 3 ? 2 : shareRank + statsRank === 2 ? 1 : 0;
+    const from = predecessor(id);
+    if (from !== undefined) tier = Math.max(tier, 1, Math.min(2, tierIndex(from)));
+    tier = Math.max(tier, tierMin[id] ?? 0);
   }
   tierCache.set(id, tier);
   return tier;
 }
-const tierIndexById = Object.fromEntries(pokemon.map((entry) => [entry.id, tierIndex(entry.id)]));
-
-const formsStart = client.indexOf("a.FORMS=function(){const h=");
-if (formsStart < 0) throw new Error("Missing a.FORMS");
-const formsArrayStart = client.indexOf("[", formsStart);
-const formsNode = parseExpressionAt(client, formsArrayStart, { ecmaVersion: "latest" });
-const forms = Function(`return (${client.slice(formsArrayStart, formsNode.end)})`)();
-
-const pokedex = new Map(pokemon.map((entry) => [entry.id, entry]));
-const types = {};
-const baby = [];
-const legendary = [];
-const mythical = [];
-for (const entry of pokemon) {
-  if (entry.types) types[entry.id] = entry.types;
-  if (entry.baby) baby.push(entry.id);
-  if (entry.legendary) legendary.push(entry.id);
-  if (entry.mythical) mythical.push(entry.id);
-}
-const formBase = {};
-const formTypes = {};
-const formEvolutions = {};
-const formNames = {};
-for (const form of forms) {
-  formBase[form.id] = form.base;
-  formTypes[form.id] = form.types;
-  formNames[form.id] = { base: form.base, form: form.form, slug: form.slug, types: form.types, weather: form.weather || null, season: form.season || null };
-  if (form.evo) formEvolutions[form.id] = form.evo;
-}
 
 const data = {
-  weather,
-  conditionalWild,
-  timeWeights,
-  forms,
-  formBase,
-  formTypes,
-  formEvolutions,
-  formNames,
-  types,
-  baby,
-  legendary,
-  mythical,
-  unown,
-  chapters,
-  regions,
-  rareWild,
-  rareShare,
-  dailySpots,
-  zoneExtras,
-  phenomena,
-  timeEvolutions,
-  wildEvolvedLevels,
-  stageOdds,
-  maxLevel,
-  trainerItemEvoLevel,
-  tiers: tierNames,
-  tierIndex: tierIndexById,
-  buffBerries,
+  weather: readConfig("WEATHER"),
+  conditionalWild: readConfig("CONDITIONAL_WILD"),
+  timeWeights: readConfig("TIME_WEIGHTS"),
+  forms, formBase, formTypes, formEvolutions, formNames,
+  types: Object.fromEntries(pokemon.map(({ id, types }) => [id, types])),
+  baby: pokemon.filter(({ baby }) => baby).map(({ id }) => id),
+  legendary: pokemon.filter(({ legendary }) => legendary).map(({ id }) => id),
+  mythical: pokemon.filter(({ mythical }) => mythical).map(({ id }) => id),
+  unown: { ids: unownIds, letters: literal(letters.init) },
+  chapters: readStory("CHAPTERS"),
+  regions: readStory("REGIONS"),
+  rareWild: readStory("RARE_WILD"),
+  rareShare: readStory("RARE_SHARE"),
+  dailySpots: readConfig("DAILY_SPOTS"),
+  zoneExtras: readConfig("ZONE_EXTRAS"),
+  phenomena: readConfig("PHENOMENA"),
+  timeEvolutions: readConfig("TIME_EVOLUTIONS"),
+  wildEvolvedLevels: readConfig("WILD_EVOLVED_LEVELS"),
+  stageOdds: readConfig("STAGE_ODDS"),
+  maxLevel: readConfig("MAX_LEVEL"),
+  trainerItemEvoLevel: readConfig("TRAINER_ITEM_EVO_LEVEL"),
+  tiers: readConfig("TIERS"),
+  tierIndex: Object.fromEntries(pokemon.map(({ id }) => [id, tierIndex(id)])),
+  buffBerries: readConfig("BUFF_BERRIES"),
+  berryBadges: readConfig("BERRY_BADGES"),
+  buffMinutes: readConfig("BUFF_MIN"),
+  horde: readConfig("HORDE"),
+  itemTable,
+  phases: [
+    { key: "morning", from: 8, name: "Matin", icon: "🌅" },
+    { key: "day", from: 10, name: "Jour", icon: "☀️" },
+    { key: "night", from: 20, name: "Nuit", icon: "🌙" },
+  ],
+  seasons: [
+    { key: "spring", name: "Printemps", icon: "🌸" },
+    { key: "summer", name: "Été", icon: "☀️" },
+    { key: "autumn", name: "Automne", icon: "🍂" },
+    { key: "winter", name: "Hiver", icon: "❄️" },
+  ],
 };
 
-const block = (object) => {
-  const rows = Object.entries(object).map(([key, value]) =>
-    `    ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
-  return rows.length ? `{\n${rows.join(",\n")}\n  }` : "{}";
-};
-
+const rows = Object.entries(data).map(([key, value]) => {
+  if (key === "chapters") return `    chapters: [\n${value.map((row) => `      ${JSON.stringify(row)}`).join(",\n")}\n    ]`;
+  return `    ${key}: ${JSON.stringify(value)}`;
+});
+const sha = createHash("sha256").update(client).digest("hex");
 console.log(`// Generated from the local PokeCatch client by dev/extract-wild-data.cjs.
+// Client SHA-256: ${sha}
 (function (root) {
   const data = {
-    weather: ${JSON.stringify(weather)},
-    conditionalWild: ${JSON.stringify(conditionalWild)},
-    timeWeights: ${JSON.stringify(timeWeights)},
-    forms: ${JSON.stringify(forms)},
-    formBase: ${JSON.stringify(formBase)},
-    formTypes: ${JSON.stringify(formTypes)},
-    formEvolutions: ${JSON.stringify(formEvolutions)},
-    formNames: ${JSON.stringify(formNames)},
-    types: ${JSON.stringify(types)},
-    baby: ${JSON.stringify(baby)},
-    legendary: ${JSON.stringify(legendary)},
-    mythical: ${JSON.stringify(mythical)},
-    unown: ${JSON.stringify(unown)},
-    chapters: ${JSON.stringify(chapters)},
-    regions: ${JSON.stringify(regions)},
-    rareWild: ${JSON.stringify(rareWild)},
-    rareShare: ${JSON.stringify(rareShare)},
-    dailySpots: ${JSON.stringify(dailySpots)},
-    zoneExtras: ${JSON.stringify(zoneExtras)},
-    phenomena: ${JSON.stringify(phenomena)},
-    timeEvolutions: ${JSON.stringify(timeEvolutions)},
-    wildEvolvedLevels: ${JSON.stringify(wildEvolvedLevels)},
-    stageOdds: ${JSON.stringify(stageOdds)},
-    maxLevel: ${JSON.stringify(maxLevel)},
-    trainerItemEvoLevel: ${JSON.stringify(trainerItemEvoLevel)},
-    tiers: ${JSON.stringify(tierNames)},
-    tierIndex: ${JSON.stringify(tierIndexById)},
-    buffBerries: ${JSON.stringify(buffBerries)},
-    phases: ${JSON.stringify([
-      { key: "morning", from: 8, name: "Matin", icon: "🌅" },
-      { key: "day", from: 10, name: "Jour", icon: "☀️" },
-      { key: "night", from: 20, name: "Nuit", icon: "🌙" },
-    ])},
-    seasons: ${JSON.stringify([
-      { key: "spring", name: "Printemps", icon: "🌸" },
-      { key: "summer", name: "Été", icon: "☀️" },
-      { key: "autumn", name: "Automne", icon: "🍂" },
-      { key: "winter", name: "Hiver", icon: "❄️" },
-    ])},
+${rows.join(",\n")}
   };
   if (typeof module === "object" && module.exports) module.exports = data;
   else root.PokecatchWildData = data;

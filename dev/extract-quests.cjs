@@ -1,39 +1,8 @@
 // Run with Node 22: node --expose-internals dev/extract-quests.cjs app.js lang-zh.js
 // Reads literal client data without executing the game or accessing a server.
-const { readFileSync } = require("node:fs");
-const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
+const { readInputs } = require("./extract-dex-sources.cjs");
 
-const [clientPath, languagePath] = process.argv.slice(2);
-const client = readFileSync(clientPath, "utf8");
-const language = readFileSync(languagePath, "utf8");
-const bindings = { "a.UNOWN.ids": [201] };
-
-function literal(node, source) {
-  if (node.type === "Literal") return node.value;
-  if (node.type === "ArrayExpression") return node.elements.flatMap((entry) =>
-    entry.type === "SpreadElement" ? literal(entry.argument, source) : [literal(entry, source)]);
-  if (node.type === "ObjectExpression") return Object.fromEntries(node.properties.map(({ key, value }) =>
-    [key.name ?? key.value, literal(value, source)]));
-  if (node.type === "UnaryExpression" && node.operator === "!") return !literal(node.argument, source);
-  if (node.type === "UnaryExpression" && node.operator === "-") return -literal(node.argument, source);
-  const key = source.slice(node.start, node.end);
-  if (Object.hasOwn(bindings, key)) return bindings[key];
-  throw new Error(`Unrecognized data expression ${key.slice(0, 100)}`);
-}
-
-function extract(source, anchor) {
-  const start = source.indexOf(anchor);
-  if (start < 0) throw new Error(`Missing ${anchor}`);
-  const node = parseExpressionAt(source, start + anchor.length, { ecmaVersion: "latest" });
-  return literal(node.expressions?.[0] ?? node, source);
-}
-
-bindings.vr = extract(client, 'const vr=');
-const chapters = extract(client, 'CHAPTERS:');
-const pokemon = new Map(extract(client, 'a.POKEDEX=').map((entry) => [entry.id, entry]));
-const zh = extract(language, '["zh-Hans"]=');
-const strings = extract(language, '(window.I18N=window.I18N||{})["zh-Hans"]=');
-const translate = (text) => (text && strings[text]) || text;
+const { chapters, pokemon, zh, translate, provenance } = readInputs(...process.argv.slice(2));
 const pokemonName = (id) => zh.pokemon?.[id]?.[0] || pokemon.get(id)?.name || String(id);
 
 const IDS = [
@@ -134,6 +103,7 @@ quests.sort((a, b) => a.order - b.order);
 // One record per line makes client data updates reviewable.
 const list = (rows) => `[\n${rows.map((row) => `    ${JSON.stringify(row)}`).join(",\n")}\n  ]`;
 console.log(`// Generated from the local PokeCatch client by dev/extract-quests.cjs.
+${provenance}
 (function (root) {
   const data = {
     version: 1,

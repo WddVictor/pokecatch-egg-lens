@@ -5,7 +5,7 @@
     root.PokecatchDexForms = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const COLLECTIBLE_BASES = new Set([479, 412, 413, 422, 423]);
+  const COLLECTIBLE_BASES = new Set([172, 412, 413, 422, 423, 479, 666, 669, 670, 671, 676, 678, 710, 711]);
   const CANDIDATE_BASES = new Set([201, 585, 586]);
   const UNOWN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ?!".split("");
 
@@ -40,7 +40,7 @@
     for (const form of (wildData && wildData.forms) || []) {
       const quest = questByArt.get(form.id);
       const baseName = pokemon[form.base]?.name || `#${form.base}`;
-      const name = quest && quest.name ? quest.name : `${baseName} · ${form.form}`;
+      const name = quest?.name || data?.forms?.[form.id]?.name || `${baseName} · ${form.form}`;
       add({
         id: form.id,
         base: form.base,
@@ -54,8 +54,9 @@
     }
 
     const unownIds = (wildData && wildData.unown && wildData.unown.ids) || [];
+    const unownLetters = wildData?.unown?.letters || UNOWN_LETTERS;
     unownIds.forEach((id, index) => {
-      const letter = UNOWN_LETTERS[index];
+      const letter = unownLetters[index];
       if (!letter) return;
       const name = `未知图腾 ${letter}`;
       add({

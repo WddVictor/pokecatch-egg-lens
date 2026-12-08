@@ -24,16 +24,31 @@ function literal(node, source) {
   throw new Error(`Unrecognized data expression ${key.slice(0, 100)}`);
 }
 
-function extract(source, marker, { eval: evaluate = false, offset } = {}) {
-  const start = source.indexOf(marker);
+function extractNode(source, marker) {
+  const match = typeof marker === "string" ? null : marker.exec(source);
+  const start = typeof marker === "string" ? source.indexOf(marker) : (match?.index ?? -1);
   if (start < 0) throw new Error(`Missing ${marker}`);
-  const parsed = parseExpressionAt(source, start + (offset ?? marker.length), { ecmaVersion: "latest" });
-  const node = parsed.expressions?.[0] ?? parsed;
-  const text = source.slice(node.start, node.end);
-  return evaluate ? runInNewContext(`(${text})`, Object.create(null), { timeout: 2000 }) : literal(
-    parseExpressionAt(text, 0, { ecmaVersion: "latest" }),
-    text,
-  );
+  const parsed = parseExpressionAt(source, start + (match?.[0] ?? marker).length, { ecmaVersion: "latest" });
+  return parsed.expressions?.[0] ?? parsed;
+}
+
+function evaluateNode(node, source, bindings = Object.create(null)) {
+  return runInNewContext(`(${source.slice(node.start, node.end)})`, bindings, { timeout: 2000 });
+}
+
+function extract(source, marker, { eval: evaluate = false } = {}) {
+  const node = extractNode(source, marker);
+  return evaluate ? evaluateNode(node, source) : literal(node, source);
+}
+
+function property(node, key) {
+  return node.properties?.find((item) => (item.key?.name ?? item.key?.value) === key)?.value;
+}
+
+function initializers(marker) {
+  const statement = extractNode(client, marker).callee?.body?.body?.[0];
+  if (statement?.type !== "VariableDeclaration") throw new Error(`Missing initializers for ${marker}`);
+  return statement.declarations.map(({ init }) => init);
 }
 
 function number(source, marker) {
@@ -43,25 +58,65 @@ function number(source, marker) {
 }
 
 const zh = extract(language, '["zh-Hans"]=');
+const strings = extract(language, '(window.I18N=window.I18N||{})["zh-Hans"]=');
 const pokemonList = extract(client, "a.POKEDEX=");
 const moves = extract(client, "a.MOVES=");
 const typeChart = extract(client, "a.TYPE_CHART=");
 const evolutions = extract(client, "a.EVOLUTIONS=");
-const forms = extract(client, "a.FORMS=function(){const h=", {
-  offset: "a.FORMS=function(){const h=".length,
-  eval: true,
+const kalos = extractNode(client, "a.KALOS=");
+const [megaLearnNode, formsNode] = initializers("a.FORMS=");
+const megaLearn = literal(megaLearnNode, client);
+const forms = evaluateNode(formsNode, client, {
+  a: {
+    POKEDEX: pokemonList,
+    KALOS: {
+      forms: literal(property(kalos, "forms"), client),
+      megas: literal(property(kalos, "megas"), client),
+    },
+  },
 });
-const specials = extract(client, "a.SPECIALS=function(){const s=", { offset: "a.SPECIALS=function(){const s=".length });
+const [specialsNode] = initializers("a.SPECIALS=");
+const specials = literal(specialsNode, client);
+for (const [, id, marker] of client.matchAll(/a\.EVOLUTIONS\[(\d+)\]=(\[\.\.\.a\.EVOLUTIONS\[\1\]\|\|\[\],)/g)) {
+  const extra = literal(extractNode(client, `a.EVOLUTIONS[${id}]=${marker}`), client);
+  (evolutions[id] ??= []).push(extra);
+}
+
+const story = extractNode(client, "a.STORY=");
+const regions = literal(property(story, "REGIONS"), client).filter((region) => region.dex);
+const chapters = property(story, "CHAPTERS").elements.map((chapter, index) => {
+  const read = (node, key) => {
+    const value = property(node, key);
+    return value && literal(value, client);
+  };
+  return {
+    index,
+    region: read(chapter, "reg") || "kanto",
+    league: read(chapter, "league"),
+    badge: property(chapter, "steps").elements
+      .map((step) => read(step, "champion") && read(step, "badge"))
+      .find(Boolean),
+  };
+});
+const dailyRegions = regions.map(({ key, dex }) => {
+  const local = chapters.filter((chapter) => chapter.region === key);
+  const finale = local.findLast((chapter) => chapter.league) || local.at(-1);
+  return { key, dex, chapter: finale.index, badge: finale.badge };
+});
+const shinyDex = extract(client, "SHINY_DEX:");
+const shinyDexExcluded = literal(property(extractNode(client, "ONLINE_TRADE:"), "QUEST"), client);
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
-const underground = extract(client, "UNDERGROUND:", { eval: true });
-const statusMoves = extract(client, "a.STATUS=function(){const s=", {
-  offset: "a.STATUS=function(){const s=".length,
-});
-const tastes = extract(client, "TASTES:{MAX:25", {
-  offset: "TASTES:".length,
-  eval: true,
-});
+// Daily-event refreshes carry forward the Underground configuration and casino gates.
+// Write extractor output to a temporary file before replacing battle-data.js.
+const { underground, casinos } = require("../battle-data.js");
+if (createHash("sha256").update(JSON.stringify(underground)).digest("hex") !==
+    "5991d7f7984266646faeeef50cf7dab06722eb7d998a93c097158c192266f32f") {
+  throw new Error("Unexpected Underground baseline in battle-data.js");
+}
+const [statusMovesNode] = initializers("a.STATUS=");
+const statusMoves = literal(statusMovesNode, client);
+const tastes = extract(client, /TASTES:(?=\{MAX:)/);
 const teamApart = extract(client, "TEAM_APART:");
 const accCurve = extract(client, "ACC_CURVE:");
 const multiHit = extract(client, "MULTI_HIT:");
@@ -72,16 +127,14 @@ const signaturePower = extract(client, "SIGNATURE_POWER:");
 const moveLevels = extract(client, "MOVE_LEVELS:", { eval: true });
 const moveStep = extract(client, "MOVE_STEP:");
 const moveRecharge = extract(client, "MOVE_RECHARGE:");
-const critChance = extract(client, "CRIT_CHANCE:", { offset: "CRIT_CHANCE:".length, eval: true });
-const enemyDamage = extract(client, "ENEMY_DAMAGE:", { offset: "ENEMY_DAMAGE:".length, eval: true });
-const statusFx = extract(client, "STATUS_FX:", { offset: "STATUS_FX:".length, eval: true });
-const statusResist = extract(client, "STATUS_RESIST:", { offset: "STATUS_RESIST:".length, eval: true });
-const nightDamage = extract(client, "NIGHT_DAMAGE:", { offset: "NIGHT_DAMAGE:".length, eval: true });
-const statusCaps = extract(client, "na={status:75", { offset: "na=".length, eval: true });
-const statusSignature = extract(client, 'K=new Set(["spore"', { offset: "K=new Set(".length });
-const statusImmunities = extract(client, 'h={burn:["fire"]', { offset: "h=".length });
-const casinos = extract(client, "CASINOS:[", { offset: "CASINOS:".length, eval: true })
-  .map(({ regions, after }) => ({ regions, after }));
+const critChance = extract(client, "CRIT_CHANCE:", { eval: true });
+const enemyDamage = extract(client, "ENEMY_DAMAGE:", { eval: true });
+const statusFx = extract(client, "STATUS_FX:", { eval: true });
+const statusResist = extract(client, "STATUS_RESIST:", { eval: true });
+const nightDamage = extract(client, "NIGHT_DAMAGE:", { eval: true });
+const statusCaps = extract(client, /=(?=\{status:75,damaging:30,signature:75\})/);
+const statusSignature = extract(client, /new Set\((?=\["spore","sacred-fire")/);
+const statusImmunities = extract(client, /=(?=\{burn:\["fire"\],poison:)/);
 const rankStatMatch = /RANK_STAT:([0-9.]+)/.exec(client);
 const rankMaxMatch = /RANK_MAX:([0-9.]+)/.exec(client);
 if (!rankStatMatch || !rankMaxMatch) throw new Error("Missing RANK_STAT or RANK_MAX");
@@ -121,7 +174,7 @@ const config = {
   statusMoveChance: number(client, "STATUS_MOVE_CHANCE:"),
   maxRounds: number(client, "MAX_ROUNDS:"),
   stallRounds: number(client, "STALL_ROUNDS:"),
-  coinsTrainerChance: extract(client, "COINS:{trainerChance:", { offset: "COINS:{trainerChance:".length }),
+  coinsTrainerChance: extract(client, "COINS:{trainerChance:"),
 };
 
 const byBase = new Map(pokemonList.map((entry) => [entry.id, entry]));
@@ -132,6 +185,17 @@ function copyMove(key, type) {
   const move = moves[key];
   if (!move) return null;
   return { ...move, type: type || move.type };
+}
+
+function formName(form, base) {
+  const name = zh.pokemon?.[base.id]?.[0] || base.name;
+  if (form.mega) {
+    const template = form.tag === "P" ? "Primo-{name}" : form.tag.length > 1 ? "Méga-{name} {xy}" : "Méga-{name}";
+    return (strings[template] || template).replace("{name}", name).replace("{xy}", form.tag[1]);
+  }
+  if (!form.kalos) return `${name} (${form.form})`;
+  const label = strings[form.form] || form.form;
+  return form.full ? label : `${name} (${label})`;
 }
 
 for (const entry of pokemonList) {
@@ -151,10 +215,11 @@ for (const form of forms) {
     id: form.id,
     base: form.base,
     num: form.base,
-    name: `${zh.pokemon?.[form.base]?.[0] || base.name} (${form.form})`,
+    name: formName(form, base),
     types: form.types || base.types,
     stats: form.stats || base.stats,
     single: singleBases.has(form.base) || undefined,
+    mega: form.mega || undefined,
     learn: (base.learn || []).map(([level, key]) => [level, key]),
   };
   if (form.plate && moves.judgment) {
@@ -169,6 +234,7 @@ for (const form of forms) {
   }
   const extra = [form.move, ...(form.moves || [])].filter((key) => key && moves[key]);
   if (extra.length) entry.learn.push(...extra.map((key) => [50, key]));
+  if (form.mega) entry.learn.push(...(megaLearn[form.id] || []).filter(([, key]) => moves[key]));
   if (form.evo) evolutions[form.id] = form.evo;
   pokemon.set(form.id, entry);
 }
@@ -181,7 +247,7 @@ for (const special of specials) {
     ...special,
     base: special.base,
     num: special.base,
-    name: special.name,
+    name: special.name || strings[special.label] || special.label,
     types: special.types || base.types,
     stats: special.stats || base.stats,
     learn: special.learn ? special.learn.filter(([, key]) => moves[key]) : base.learn,
@@ -244,7 +310,7 @@ for (const entry of pokemon.values()) {
     .filter(([, key]) => !({ 475: ["feint", "fury-cutter", "false-swipe"] })[entry.id]?.includes(key))
     .map(([level, key]) => [level, key, entry.id]);
   const seen = new Set((entry.learn || []).map(([, key]) => key));
-  for (let id = entry.id, parent; (parent = prevo[id]) && pokemon.has(parent.from); id = parent.from) {
+  for (let id = entry.mega ? entry.base : entry.id, parent; (parent = prevo[id]) && pokemon.has(parent.from); id = parent.from) {
     for (const [level, key] of pokemon.get(parent.from).learn || []) {
       if (!seen.has(key) && entry.id !== 475) {
         seen.add(key);
@@ -361,10 +427,14 @@ const output = {
   pokemon: Object.fromEntries([...pokemon].map(([id, entry]) => [id, entry])),
   moves,
   typeChart,
-  forms: Object.fromEntries(forms.map((form) => [form.id, { base: form.base, single: !!form.single }])),
+  forms: Object.fromEntries(forms.map((form) => [form.id, {
+    base: form.base, single: !!form.single, mega: form.mega || undefined, region: form.region,
+  }])),
   config,
   candyRun,
   blocBoss,
+  dailyRegions,
+  shinyDex: { ...shinyDex, excluded: shinyDexExcluded },
   underground,
   statusMoves,
   statusMeta: { caps: statusCaps, signature: statusSignature, immunities: statusImmunities },

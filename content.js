@@ -197,6 +197,9 @@
     "berry-oran": "橙橙果",
     "berry-pecha": "桃桃果",
     "berry-sitrus": "文柚果",
+    "cheri-berry": "樱子果",
+    "bluk-berry": "墨莓果",
+    "pomeg-berry": "榴石果",
     "razz-berry": "蔓莓果",
     "golden-razz-berry": "金色蔓莓果",
     "nanab-berry": "蕉香果",
@@ -1482,15 +1485,16 @@
     const chapterLabel = [regionName, info.chapterName].filter(Boolean).join(" · ") || "当前章节";
 
     const battle = save && save.adv && save.adv.battle;
-    const currentEnemy = battle && battle.kind === "wild" && Array.isArray(battle.enemies)
+    const battleHorde = info.battleHorde;
+    const currentEnemy = battleHorde?.displayEnemy || (battle && battle.kind === "wild" && Array.isArray(battle.enemies)
       ? battle.enemies[0]
-      : null;
+      : null);
     const currentNode = save && save.adv && Array.isArray(save.adv.nodes)
       ? save.adv.nodes[save.adv.node] || null
       : null;
     const current = currentEnemy && currentEnemy.id != null
       ? {
-        n: Math.max(0, hunt.readWildN(save).value - 1),
+        n: battleHorde ? null : Math.max(0, hunt.readWildN(save).value - 1),
         place: currentNode && currentNode.name ? currentNode.name : "",
         name: huntName(currentEnemy.id),
         baseId: huntBaseOf(currentEnemy.id),
@@ -1499,7 +1503,6 @@
       }
       : null;
 
-    const battleShinyNote = info.battleShiny ? "当前这只就是闪；捕获或离开战斗后再看下一只。" : "";
 
     // Legacy empty state: only unavailable node reasons render; the normal
     // in-chapter/next-shiny text is not duplicated here.
@@ -1555,6 +1558,7 @@
     }
 
     const runList = info.run && Array.isArray(info.run.nodes) ? info.run.nodes : [];
+    const hordePossible = !!info.run?.hordePossible || !!battleHorde;
     const scanNextShiny = (rate) => {
       try {
         return typeof hunt.nextShiny === "function" ? hunt.nextShiny(save, Date.now(), { rate }) : null;
@@ -1562,16 +1566,17 @@
         return null;
       }
     };
-    const plainFound = scanNextShiny(plainRate);
+    const canCompareNextShiny = !info.battleShiny && !hordePossible;
+    const plainFound = canCompareNextShiny ? scanNextShiny(plainRate) : null;
     const plainN = plainFound && plainFound.n != null ? plainFound.n : null;
     let berryFound = null;
-    if (pace && pace.perMinute > 0 && typeof hunt.nextShinyWithin === "function") {
+    if (canCompareNextShiny && pace && pace.perMinute > 0 && typeof hunt.nextShinyWithin === "function") {
       // 果子只持续 BUFF_MIN 分钟；超出这段时间的闪不算喂果收益。
       const windowN = pace.perMinute * (hunt.BUFF_MIN || 60);
       const within = hunt.nextShinyWithin(save, { rate: berryRate }, windowN);
       if (within) berryFound = { n: within.n, start: within.start };
       else if (plainN != null) berryFound = { n: plainN, start: plainFound.start ?? 0 };
-    } else {
+    } else if (canCompareNextShiny) {
       berryFound = scanNextShiny(berryRate);
     }
     const optionOf = (key, label, found, active) => {
@@ -1594,7 +1599,7 @@
     };
     const plainNext = optionOf("plain", "不喂果", plainFound, !berryActive);
     const berryNext = optionOf("berry", "喂星桃果", berryFound, berryActive);
-    const nextShinyOptions = [plainNext, berryNext];
+    const nextShinyOptions = canCompareNextShiny ? [plainNext, berryNext] : [];
     const berryGain = plainNext && berryNext && plainNext.n != null && berryNext.n != null
       ? plainNext.n - berryNext.n
       : null;
@@ -1678,6 +1683,7 @@
           sub = current.level != null ? `Lv.${current.level}` : "";
           if (place) detail.push(`地点：${place}`);
           detail.push(`当前战斗${current.level != null ? ` · Lv.${current.level}` : ""}`);
+          if (battleHorde) detail.push(`${battleHorde.size} 只群聚`);
         } else if (run) {
           const base = run.base || null;
           main = base ? huntName(base.id) : "野生";
@@ -1690,6 +1696,12 @@
             if (probability != null && probability > 0) targetProbability = huntPct(probability);
           }
           if (place) detail.push(`地点：${place}`);
+          if (run.predictionUnavailable === "horde-possible") {
+            shiny = false;
+            detail.push("到达时生成，可能遇到群聚");
+          } else if (run.predictionUnavailable && !base) {
+            detail.push("到达时确认物种与等级");
+          }
           if (Array.isArray(run.stages) && run.stages.length) {
             detail.push(`可能形态：${run.stages
               .map((stage) => `${huntName(stage.id)} ${huntPct(stage.p)}`)
@@ -1806,14 +1818,16 @@
     ].filter(Boolean).join(" · ");
 
     const notes = ["只做预测，不会点击游戏。"];
-    if (rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
-    if (info.node && info.node.available && !info.node.inChapter) {
+    if (hordePossible) notes.push("群聚可能改变下一只闪光，等战斗生成后查看实际结果。");
+    if (nextShinyOptions.length && rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
+    if (nextShinyOptions.length && info.node && info.node.available && !info.node.inChapter) {
       notes.push("下一只闪不在本章，距离按当前加成估算。");
     }
 
     return {
       ok: true,
       battleShiny: !!info.battleShiny,
+      battleHorde,
       chapterLabel,
       chapterText,
       nodes: nodeHistory.merge({
@@ -1835,8 +1849,8 @@
       sourceText: info.source === "battles" ? "存档没有 wildN，按战斗次数估算" : "",
       paceText: pace ? `最近约 ${pace.perMinute.toFixed(1)} 场/分` : "速度观测中",
       conditionsText,
-      note: [battleShinyNote, ...notes].filter(Boolean).join(" "),
-      caveatText: conditions.indoor
+      note: notes.join(" "),
+      caveatText: hordePossible ? "" : conditions.indoor
         ? HUNT_CAVEAT
         : !weatherKnown
           ? HUNT_CAVEAT_WEATHER_UNKNOWN
@@ -2851,6 +2865,9 @@
   }
 
   function recommendSignature(context) {
+    const shinyDex = Object.entries(context?.save?.dex || {})
+      .filter(([, entry]) => entry?.shiny)
+      .map(([id]) => id).join(",");
     const mons = (context?.save?.mons || []).map((mon) => JSON.stringify([
       mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
       mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
@@ -2866,7 +2883,7 @@
       JSON.stringify(context?.save?.under?.used || {}),
       JSON.stringify(context?.save?.under?.slots || []),
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
-      context?.save?.link?.to, mons,
+      context?.save?.link?.to, shinyDex, mons,
     ].join(";");
   }
 

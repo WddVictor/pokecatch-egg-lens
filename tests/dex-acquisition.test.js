@@ -183,3 +183,31 @@ test("天气查询：后续条件未满足时不给转天气时间", () => {
   assert.match(source.detail, /缺 1 个fire-stone/);
   assert.doesNotMatch(source.detail, /预计/);
 });
+
+test("卡洛斯初始伙伴、道路、固定遇敌与后日谈来源使用游戏章节", () => {
+  const before = { dex: {}, adv: { chapter: 83, unlocked: 83 } };
+  const kalos = { dex: {}, adv: { chapter: 84, unlocked: 84 } };
+  assert.equal(dex(kalos, "kalos").length, 72);
+  assert.equal(at(dex(before, "kalos"), 650, "朝香镇", "gift").regionOpen, false);
+  assert.equal(at(dex(kalos, "kalos"), 650, "朝香镇", "gift").status, "ready");
+  const bunnelby = at(dex(kalos, "kalos"), 659, "2号道路", "wild");
+  assert.equal(bunnelby.index, 84);
+  assert.equal(bunnelby.region, "卡洛斯");
+  assert.equal(bunnelby.status, "ready");
+  assert.equal(at(dex(kalos, "kalos"), 696, "闪耀洞窟", "gift").index, 87);
+  assert.equal(at(dex(kalos, "kalos"), 650, "朋友狩猎", "wild").status, "blocked");
+  const snorlax = acquisition.sourcesFor(143, kalos, DAY).find((s) => s.regionKey === "kalos" && s.kind === "static");
+  assert.equal(snorlax.index, 86);
+});
+
+test("野外来源区分卡洛斯花色、南瓜尺寸与随客户端变化的花纹", () => {
+  const save = { dex: {}, adv: { chapter: 101, unlocked: 101 } };
+  const yellow = acquisition.sourcesFor(66901, save, DAY);
+  assert.ok(yellow.some((source) => source.index === 85 && source.place === "4号道路" && source.status === "ready"));
+  assert.ok(!yellow.some((source) => source.place === "7号道路"));
+  const pumpkin = (now) => acquisition.sourcesFor(71001, save, now).find((source) =>
+    source.place === "16号道路");
+  assert.equal(pumpkin(DAY).status, "blocked");
+  assert.equal(pumpkin(NIGHT).status, "ready");
+  assert.equal(at(dex(save, "kalos"), 666, "朋友狩猎").status, "conditional");
+});

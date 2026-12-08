@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PokecatchQuest = factory();
 })(typeof self !== "undefined" ? self : this, function () {
-  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众", kalos: "卡洛斯" };
   const WEATHER = {
     storm: "雷雨", rain: "雨天", sun: "晴天", blizzard: "暴风雪",
     ash: "火山灰", snow: "下雪", fog: "雾天", sand: "沙暴",

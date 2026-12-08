@@ -1,10 +1,10 @@
 // Run with Node 22: node --expose-internals dev/extract-habitat-data.cjs app.js > dex-habitat-data.js
 // Reads literal client data without executing the game or accessing a server.
+const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
 const client = readFileSync(process.argv[2], "utf8");
-const bindings = {};
 
 function literal(node, source) {
   if (node.type === "Literal") return node.value;
@@ -15,7 +15,6 @@ function literal(node, source) {
   if (node.type === "UnaryExpression" && node.operator === "!") return !literal(node.argument, source);
   if (node.type === "UnaryExpression" && node.operator === "-") return -literal(node.argument, source);
   const key = source.slice(node.start, node.end);
-  if (Object.hasOwn(bindings, key)) return bindings[key];
   throw new Error(`Unrecognized data expression ${key.slice(0, 100)}`);
 }
 
@@ -23,7 +22,9 @@ function extract(source, anchor) {
   const start = source.indexOf(anchor);
   if (start < 0) throw new Error(`Missing ${anchor}`);
   const node = parseExpressionAt(source, start + anchor.length, { ecmaVersion: "latest" });
-  return literal(node.expressions?.[0] ?? node, source);
+  const object = node.type === "SequenceExpression" ? node.expressions[0] : node;
+  if (object.type !== "ObjectExpression") throw new Error(`Expected object after ${anchor}`);
+  return literal(object, source);
 }
 
 const habitats = extract(client, "a.HABITATS=");
@@ -54,7 +55,9 @@ const variantsBlock = () => {
   return rows.length ? `{\n${rows.join(",\n")}\n  }` : "{}";
 };
 
+const sha = createHash("sha256").update(client).digest("hex");
 console.log(`// Generated from the local PokeCatch client by dev/extract-habitat-data.cjs.
+// Client SHA-256: ${sha}
 (function (root) {
   const data = {
     habitats: ${block(keyed)},

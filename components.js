@@ -672,6 +672,7 @@
       const target = data.target || null;
       const targetShiny = data.targetShiny || null;
       const nextShinyOptions = Array.isArray(data.nextShinyOptions) ? data.nextShinyOptions : [];
+      const battleHorde = data.battleHorde;
       const nodes = Array.isArray(data.nodes) ? data.nodes : [];
       const rateOptions = Array.isArray(data.rateOptions) ? data.rateOptions : [];
       const rateHtml = rateOptions.length
@@ -783,7 +784,9 @@
       return `<div class="hunt" data-state="ok">`
         + `<div class="hunt-chapter"><span>当前</span><b>${esc(data.chapterLabel || "—")}</b></div>`
         + (data.chapterText ? `<p class="hunt-chapter-eta">${esc(data.chapterText)}</p>` : "")
-        + (data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
+        + (battleHorde
+          ? `<p class="hunt-current">当前群聚战 · ${esc(battleHorde.size)} 只${battleHorde.shinyCount ? ` · ${esc(battleHorde.shinyCount)} 只闪光` : ""}</p>`
+          : data.battleShiny ? `<p class="hunt-current">当前这只就是闪</p>` : "")
         + targetCard
         + nextShinyRow
         + (data.distanceText ? `<div class="hunt-next"><span>下一只闪</span><b>${esc(data.distanceText)}</b></div>` : "")

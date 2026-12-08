@@ -17,6 +17,15 @@
     const candy = data.candyRun;
     const bloc = data.blocBoss;
     const rankMax = cfg.rankMax ?? 5;
+    const regions = data.dailyRegions || [];
+    const shinyDex = data.shinyDex;
+    const shinyExcluded = new Set(shinyDex?.excluded);
+    const shinySpecies = regions.map(({ key, dex: [first, last] }) => ({
+      key,
+      ids: Object.values(dex).filter(({ id, legendary, mythical }) =>
+        id >= first && id <= last && !legendary && !mythical && !shinyExcluded.has(id))
+        .map(({ id }) => id),
+    }));
 
     function entryOf(id) {
       return dex[id] || null;
@@ -38,11 +47,31 @@
       return 1 + gain - (stat === taste.h ? cfg.tastes.DIS0 : 0);
     }
 
-    function statsOf(mon) {
+    function ownedShinyBonus(progress) {
+      if (!shinyDex?.ON) return () => cfg.shinyStatBonus;
+      const shinyBases = new Set(Object.entries(progress || {})
+        .filter(([, entry]) => entry?.shiny)
+        .map(([id]) => data.forms?.[id]?.base ?? Number(id)));
+      const bonuses = new Map(shinySpecies.map(({ key, ids }) => {
+        const count = ids.filter((id) => shinyBases.has(id)).length;
+        const steps = Math.min(shinyDex.STEPS, Math.floor(count * shinyDex.STEPS / Math.max(1, ids.length)));
+        return [key, steps * (shinyDex.MAX / shinyDex.STEPS)];
+      }));
+      return (mon) => {
+        const id = dex[mon.id]?.num ?? mon.id;
+        const region = data.forms?.[mon.id]?.region ||
+          regions.find(({ dex: [first, last] }) => id >= first && id <= last)?.key;
+        return bonuses.get(region) ?? 0;
+      };
+    }
+
+    // Candy Run copies and legacy callers use the flat bonus. Pokéblock Boss
+    // passes the owned Pokémon's regional bonus, which can be zero.
+    function statsOf(mon, shinyBonus = cfg.shinyStatBonus) {
       const entry = entryOf(mon?.id);
       if (!entry) return { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
       const level = levelOf(mon);
-      const multiplier = (mon?.shiny ? 1 + cfg.shinyStatBonus : 1) *
+      const multiplier = (mon?.shiny ? 1 + shinyBonus : 1) *
         (Number(mon?.statMult) || 1) * cfg.rankStat ** rankOf(mon);
       const stat = (key) => Math.floor(
         (Math.floor(2 * entry.stats[key] * level / 100) + 5) *
@@ -57,8 +86,8 @@
       };
     }
 
-    function maxHp(mon) {
-      const stats = statsOf(mon);
+    function maxHp(mon, shinyBonus) {
+      const stats = statsOf(mon, shinyBonus);
       const scale = Math.min(cfg.hpLevelMax, 1 + cfg.hpLevelScale * levelOf(mon) / 100);
       return Math.floor(stats.hp * scale * cfg.hpBoost * (Number(mon?.hpMult) || 1));
     }
@@ -167,10 +196,11 @@
         .filter(([id, entry]) => eligible(Number(id), entry))
         .map(([id]) => Number(id));
       const preferred = all.filter((id) => !(data.evolutions[id] || [])
-        .some((evolution) => evolution.to <= cap && dex[evolution.to]));
+        .some((evolution) => evolution.to <= cap));
       if (preferred.length >= candy.SIZE) return preferred;
       if (all.length) return all;
-      const next = [151, 251, 386, 493, 649].find((value) => value > cap);
+      // The pinned client only tries these caps when the current type pool is empty.
+      const next = [151, 251, 386, 493].find((value) => value > cap);
       return next ? candyPool(type, next) : [];
     }
 
@@ -184,7 +214,7 @@
         : Math.min(rankMax, 1 + Math.floor((target - candy.RANK_FROM) / candy.RANK_EVERY));
       const statMult = 1 + candy.OVER_AFTER *
         Math.max(0, target - (candy.RANK_FROM + (rankMax - 1) * candy.RANK_EVERY));
-      const team = Array.from({ length: candy.SIZE }, () => pool[Math.floor(seed() * pool.length)]);
+      const team = pool.length ? Array.from({ length: candy.SIZE }, () => pool[Math.floor(seed() * pool.length)]) : [];
       seed(); // trainer class draw, kept for the same RNG sequence shape
       return { floor: target, type, level, rank, statMult, team };
     }
@@ -272,7 +302,7 @@
       return Math.floor(Math.floor(Math.floor(2 * level / 5 + 2) * power * attack / Math.max(1, defense)) / 50) + 2;
     }
 
-    function blocBossPlan(team, boss, taste, day = "") {
+    function blocBossPlan(team, boss, taste, day = "", shinyBonusOf) {
       const entry = entryOf(boss);
       if (!entry) return { step: 0, pct: 1, dmg: 0, got: 0, rb: 0, allKo: false, dur: 0, items: {} };
       const random = rng(hash(`${day}|${team.map((mon) => mon.uid).join()}`));
@@ -285,15 +315,17 @@
       const events = [];
       const fighters = team.map((mon) => {
         const move = bestMoveAgainst(mon, entry.types);
+        const shinyBonus = shinyBonusOf?.(mon);
+        const hp = maxHp(mon, shinyBonus);
         return {
           mon,
-          stats: statsOf(mon),
+          stats: statsOf(mon, shinyBonus),
           move,
           cat: move.cat === "spec" ? "spa" : "atk",
           level: Math.min(100, levelOf(mon)),
           stab: entryOf(mon.id)?.types?.includes(move.type) ? 1.5 : 1,
-          hp: maxHp(mon),
-          max: maxHp(mon),
+          hp,
+          max: hp,
           ko: null,
           hitAt: 0.3,
           specialAt: bloc.SPECIAL_S * 0.35,
@@ -393,6 +425,7 @@
     }
 
     return {
+      ownedShinyBonus,
       statsOf,
       maxHp,
       curHp,

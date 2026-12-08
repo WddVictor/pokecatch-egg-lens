@@ -160,8 +160,8 @@ test("wild model：rare/dex buff 按进化线期望倍率缩放池权重", () =>
   const weights = Object.fromEntries(info.pool.map((entry) => [entry.id, +entry.w.toFixed(4)]));
   assert.equal(weights[261], 20);
   assert.equal(weights[263], 20);
-  // 265 -> 266 -> 267 中 267 是 rare：0.7 + 0.25 + 0.05 * 2 = 1.05
-  assert.equal(weights[265], 26.25);
+  // v0.6.01 classifies 267 as uncommon, so Nanab leaves its line unchanged.
+  assert.equal(weights[265], 25);
 });
 
 test("wild model：按章节和时间取任意天气", () => {
@@ -170,4 +170,29 @@ test("wild model：按章节和时间取任意天气", () => {
   assert.equal(model.weather.chapterAt(40, NOW), ["storm", "sun"][fixedSlot]);
   assert.equal(model.weather.chapterAt(0, NOW), model.weather.current({ ch: 0, bg: "forest" }));
   assert.equal(model.weather.chapterAt(999, NOW), undefined);
+});
+
+test("habitat merges an underleveled evolution into its available predecessor", () => {
+  const model = makeModel(saveFor(84), { phase: "day" });
+  const node = { name: "Forêt de Neuvartault", areas: ["xy:santalune-forest-area"], lv: [3, 4] };
+  const { pool } = model.poolFor(node, 84);
+  assert.equal(pool.some(({ id }) => id === 11), false);
+  assert.deepEqual(pool.find(({ id }) => id === 10), { id: 10, min: 3, max: 4, w: 16.8, when: ["day"], on: true });
+  assert.ok(pool.some(({ id }) => id === 664));
+  assert.deepEqual(model.stageOdds(66901, 20, 84).map(({ id }) => id), [66901, 67001]);
+});
+
+test("habitat pool distinguishes new berry tiers and retains the pool if Cheri zeros every weight", () => {
+  const node = { name: "Test", habitat: "test", lv: [5, 5] };
+  const customHabitat = { habitatsByKey: { test: { base: { 16: 10, 25: 10, 133: 10 } }, rareOnly: { base: { 133: 5 } } } };
+  const customWild = { ...wild, tierIndex: { 16: 0, 25: 1, 133: 2 } };
+  const pool = (key, habitat = "test", caught = {}) => wildModel.create({
+    wild: customWild, habitat: customHabitat, pokemon: dex.pokemon, evolutions: dex.evolutions,
+    save: { ...saveFor(0), dex: caught, buffs: { [key === "enigma-berry" ? "dex" : "rare"]: { key, until: NOW + 1 } } },
+    now: NOW, conditions: { phase: "day" },
+  }).poolFor({ ...node, habitat }, 0).pool.map(({ id, w }) => [id, Math.round(w)]);
+  assert.deepEqual(pool("cheri-berry"), [[16, 10]]);
+  assert.deepEqual(pool("bluk-berry"), [[16, 10], [25, 20], [133, 10]]);
+  assert.deepEqual(pool("enigma-berry", "test", { 16: { regs: { kanto: 1 } } }), [[16, 10], [25, 30], [133, 30]]);
+  assert.deepEqual(pool("cheri-berry", "rareOnly"), [[133, 5]]);
 });

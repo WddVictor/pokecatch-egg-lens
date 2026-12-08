@@ -12,11 +12,13 @@
     hoenn: { name: "丰缘", start: 31, league: [43, 47], caps: [[31, 18], [32, 22], [33, 27], [34, 32], [35, 37], [36, 42], [37, 47], [38, 52], [39, 57], [40, 62], [41, 67], [42, 72], [43, 83], [44, 88], [45, 93], [46, 95]] },
     sinnoh: { name: "神奥", start: 48, league: [60, 64], caps: [[48, 18], [49, 22], [50, 27], [51, 32], [52, 37], [53, 42], [54, 47], [55, 52], [56, 57], [57, 62], [58, 67], [59, 72], [60, 83], [61, 88], [62, 93], [63, 95]] },
     unova: { name: "合众", start: 66, league: [77, 82], caps: [[66, 18], [67, 22], [68, 27], [69, 32], [70, 38], [71, 43], [72, 48], [73, 55], [74, 58], [75, 63], [76, 70], [77, 83], [78, 88], [79, 93], [80, 95]] },
+    kalos: { name: "卡洛斯", start: 84, league: [96, 100], champion: "Maître Kalos", caps: [[84, 18], [85, 22], [86, 27], [87, 32], [88, 37], [89, 42], [90, 47], [91, 52], [92, 57], [93, 62], [94, 67], [95, 72], [96, 83], [97, 88], [98, 93], [99, 95]] },
   };
   const REGION_KEYS = Object.keys(STORY);
-  const NIGHT = new Set([197, 358, 414, 461, 472]);
-  const DAY = new Set([113, 196, 315, 413, 448]);
+  const NIGHT = new Set([197, 358, 414, 461, 472, 675, 699]);
+  const DAY = new Set([113, 196, 315, 413, 448, 697, 41301, 41302]);
   const PARTY = { 226: 223, 589: 616, 617: 588 };
+  const WEATHER = { rain: "雨天", storm: "雷雨", fog: "雾天" };
   const ITEM_NAMES = {
     "dawn-stone": "觉醒之石", "deep-sea-scale": "深海鳞片", "deep-sea-tooth": "深海之牙",
     "dragon-scale": "龙之鳞片", "dusk-stone": "暗之石", electirizer: "电力增幅器",
@@ -25,9 +27,22 @@
     "metal-coat": "金属膜", "moon-stone": "月之石", "oval-stone": "浑圆之石",
     "prism-scale": "美丽鳞片", protector: "护具", "razor-claw": "锐利之爪",
     "razor-fang": "锐利之牙", "reaper-cloth": "灵界之布", "shed-shell": "美丽空壳",
+    sachet: "香袋", "whipped-dream": "泡沫奶油",
     "shiny-stone": "光之石", "soothe-bell": "安抚之铃", "sun-stone": "日之石",
     "thunder-stone": "雷之石", "up-grade": "升级数据", "water-stone": "水之石",
   };
+
+  function evolutionConditions(edge, flipEvolutions) {
+    const { to, party, weather } = edge;
+    return {
+      phase: NIGHT.has(to) ? "night" : DAY.has(to) ? "day" : null,
+      party: party ?? PARTY[to],
+      weather,
+      weatherLabel: weather?.map((key) => WEATHER[key] || key).join("或"),
+      manual: flipEvolutions[to] ? "在游戏内翻转卡片后进化" : null,
+      form: to === 666 ? "花纹受时区与个体影响" : to === 678 || to === 67801 ? "进化形态由个体决定" : null,
+    };
+  }
 
   function normalize(save) {
     return save && saveWire && typeof saveWire.unpack === "function"
@@ -66,6 +81,16 @@
     const hour = new Date(now).getHours();
     const night = !(chapter === 0 && unlocked <= 0) && (hour >= 20 || hour < 8);
     return { current, open, night, capFor: (key) => save.link ? capOf(key) : cap };
+  }
+
+  function liveWeatherAt(query, chapter) {
+    if (!Number.isInteger(chapter)) return undefined;
+    try {
+      const result = query?.at?.(chapter);
+      return result?.source === "live" ? result : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   function count(items, key) {
@@ -156,15 +181,17 @@
 
   function create(data) {
     const nameOf = (id) => data.pokemon[id]?.name || `#${id}`;
+    const flipEvolutions = data.flipEvolutions || { 687: true };
 
-    function analyze(save, now = Date.now(), regionKey) {
+    function analyze(save, now = Date.now(), regionKey, weatherQuery) {
       save = normalize(save);
       if (!save || !save.dex || typeof save.dex !== "object") return null;
       const pc = pcMons(save);
       if (!pc) return null;
 
       const story = storyState(save, now);
-      const region = Object.hasOwn(regions, regionKey) ? regionKey : story.current;
+      const currentRegion = Object.hasOwn(regions, story.current) ? story.current : "kanto";
+      const region = Object.hasOwn(regions, regionKey) ? regionKey : currentRegion;
       const [firstId, lastId] = regions[region];
       const party = new Set([...(save.team || []), ...(save.road || [])]);
       const team = new Set(pc.filter((mon) => party.has(mon?.uid)).map((mon) => mon.id));
@@ -183,7 +210,8 @@
         const bag = otherSide ? stash : save.items;
         const evolutionCap = story.capFor(reg);
 
-        for (const { to: targetId, level, item } of data.evolutions[mon.id] || []) {
+        for (const edge of data.evolutions[mon.id] || []) {
+          const { to: targetId, level, item } = edge;
           if (targetId < firstId || targetId > lastId || save.dex[targetId]) continue;
           // 游戏保留多边兽进化家族的关系，但禁用了这两条进化。
           if ((mon.id === 137 && targetId === 233) || (mon.id === 233 && targetId === 474)) continue;
@@ -193,9 +221,9 @@
           const needsLevel = !!level && mon.level < level;
           const reasons = [];
           const chips = [];
-          const wait = (kind, label) => {
+          const wait = (kind, label, state = "waiting") => {
             reasons.push(label);
-            chips.push({ kind, label, state: "waiting" });
+            chips.push({ kind, label, state });
           };
           if (!story.open.has(region)) wait("region", `先解锁${STORY[region].name}`);
           if (needsItem) {
@@ -206,9 +234,18 @@
             wait("level", `还差 ${level - mon.level} 级（需 Lv.${level}）`);
             if (evolutionCap < level) wait("cap", `当前等级上限 Lv.${evolutionCap}，先推进剧情`);
           }
-          if (NIGHT.has(targetId) && !story.night) wait("phase", "需要夜晚");
-          if (DAY.has(targetId) && story.night) wait("phase", "需要白天");
-          if (PARTY[targetId] && !team.has(PARTY[targetId])) wait("party", `队伍需要${nameOf(PARTY[targetId])}`);
+          const { phase, party, weather, weatherLabel, manual, form } = evolutionConditions(edge, flipEvolutions);
+          if (phase === "night" && !story.night) wait("phase", "需要夜晚");
+          if (phase === "day" && story.night) wait("phase", "需要白天");
+          if (party && !team.has(party)) wait("party", `队伍需要${nameOf(party)}`);
+          if (weather?.length) {
+            const current = liveWeatherAt(weatherQuery, save.adv?.chapter);
+            if (!current) wait("weather", `需要${weatherLabel}，请看当前游戏天气`, "unknown");
+            else if (!weather.includes(current.key)) wait("weather", `需要${weatherLabel}`);
+            else chips.push({ kind: "weather", label: `当前：${WEATHER[current.key] || current.key}`, state: "met" });
+          }
+          if (manual) wait("manual", manual);
+          if (form) wait("form", form, "unknown");
           if (mon.rank > 0) wait("rank", "个体已升阶，无法进化");
           if (otherSide) wait("side", "先切换到该宝可梦所属地区");
           if (where) wait("storage", where);
@@ -266,10 +303,11 @@
   }
 
   function regionDone(save, regionKey) {
-    const league = STORY[regionKey]?.league;
-    if (!league) return false;
-    return (save?.adv?.unlocked ?? 0) > league[1];
+    const story = STORY[regionKey];
+    if (!story?.league) return false;
+    return (save?.adv?.unlocked ?? 0) > story.league[1]
+      || !!(story.champion && save?.adv?.badges?.includes(story.champion));
   }
 
-  return { create, currentRegion, regionDone, STORY };
+  return { create, currentRegion, regionDone, evolutionConditions, STORY };
 });

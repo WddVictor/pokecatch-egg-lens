@@ -598,7 +598,7 @@ test("itemOdds：按徽章解锁树果，概率总和为 1", () => {
   assert.equal(keys.includes("berry-pecha"), false);
   assert.equal(keys.includes("golden-razz-berry"), false);
   const money = early.find((entry) => entry.key === "money");
-  assert.ok(Math.abs(money.p - 29.75 / 71.75) < 1e-9);
+  assert.ok(Math.abs(money.p - 25.75 / 67.75) < 1e-9);
   assert.ok(Math.abs(early.reduce((sum, entry) => sum + entry.p, 0) - 1) < 1e-9);
 
   const later = hunt.itemOdds(51); // 3 枚徽章后解锁桃桃果与金色蔓莓果
@@ -734,4 +734,40 @@ test("activePool：wild-model 使用天气/条件池", () => {
 
   const dry = hunt.activePool(node, chapter, NOW, { phase: "night", season: "autumn" }, save);
   assert.ok(dry.pool.length > 0);
+});
+
+test("Horde-ready runs keep ordinary wild slots and omit the future species and level", () => {
+  const hunt = makeHunt({ wildData, qs: () => 0 });
+  const node = { type: "wild", name: "Route 43", pool: [{ id: 161, min: 20, max: 25, w: 1 }] };
+  const save = baseSave({
+    travel: { to: ["kalos"] },
+    adv: { unlocked: 84, nodes: [node, node] },
+  });
+  const result = hunt.upcomingWild(save, NOW);
+  assert.deepEqual(result.nodes.map(({ n, base, stages }) => [n, base, stages]), [[35, null, []], [36, null, []]]);
+  assert.equal(hunt.mapNode(save, 1, NOW).nodeIndex, 1);
+  assert.equal(hunt.analyze(save, NOW, { targetId: 161 }).targetShiny, null);
+});
+
+test("a shiny member other than the lead is detected in an active Horde", () => {
+  const hunt = makeHunt({ wildData, qs: () => 0.5 });
+  const save = baseSave({ adv: { battle: {
+    kind: "wild",
+    horde: true,
+    enemies: [{ id: 703, level: 24 }, { id: 703, level: 24, shiny: true }],
+  } } });
+  const result = hunt.analyze(save, NOW);
+  assert.deepEqual(result.battleHorde, { size: 2, shinyCount: 1, displayEnemy: { id: 703, level: 24, shiny: true } });
+  assert.equal(result.battleShiny, true);
+  assert.equal(result.nextN, null);
+});
+
+test("item odds use Cheri at the first badge and unlock Bluk after three badges", () => {
+  const hunt = makeHunt({ wildData });
+  const first = new Map(hunt.itemOdds(0).map(({ key, p }) => [key, p]));
+  const later = new Map(hunt.itemOdds(3).map(({ key, p }) => [key, p]));
+  assert.ok(first.get("cheri-berry") > 0);
+  assert.equal(first.has("bluk-berry"), false);
+  assert.equal(first.has("razz-berry"), false);
+  assert.ok(later.get("bluk-berry") > 0);
 });

@@ -26,6 +26,34 @@ test("candyFloor：同一天同层稳定生成，训练家随机消耗不偏移�
   assert.equal(later.team.length, 6);
 });
 
+test("Candy fairy pool uses the exact base-species list at the Kalos cap", () => {
+  assert.deepEqual(battle.candyPool("fairy", 649), [36, 40, 122, 184, 210, 282, 303, 468, 547]);
+  assert.deepEqual(battle.candyPool("fairy", 721), [
+    36, 40, 122, 184, 210, 282, 303, 468, 547, 671, 683, 685, 700, 702, 703, 707,
+  ]);
+});
+
+test("owned shiny bonus counts regional dex steps, matching forms and excluding quest species", () => {
+  const partialKalos = Object.fromEntries([650, 651, 652, 653, 654, 655, 66601, 716].map((id) => [id, { shiny: 1 }]));
+  const regionalBonus = battle.ownedShinyBonus(partialKalos);
+  assert.equal(regionalBonus({ id: 70061 }), 0.02);
+  assert.equal(regionalBonus({ id: 658 }), 0.02);
+  assert.equal(regionalBonus({ id: 6 }), 0);
+  assert.equal(battle.ownedShinyBonus({ ...partialKalos, 666: { shiny: 1 } })({ id: 658 }), 0.02);
+
+  const partialUnova = Object.fromEntries([495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 610, 611, 612, 636, 637].map((id) => [id, { shiny: 1 }]));
+  assert.equal(battle.ownedShinyBonus(partialUnova)({ id: 495 }), 0);
+});
+
+test("daily stats can use zero or a regional shiny bonus while run copies retain the flat bonus", () => {
+  const mon = { id: 70061, level: 100, shiny: true };
+  const base = battle.statsOf({ ...mon, shiny: false });
+  assert.deepEqual(battle.statsOf(mon, 0), base);
+  assert.equal(battle.statsOf(mon, 0.02).atk, Math.floor(base.atk * 1.02));
+  assert.equal(battle.statsOf(mon).atk, Math.floor(base.atk * 1.1));
+  assert.equal(battle.maxHp(mon, 0), battle.maxHp({ ...mon, shiny: false }));
+});
+
 test("bestMoveAgainst：ban 掉最强招式后选择下一招", () => {
   const normal = battle.bestMoveAgainst({ id: 25, level: 50 }, ["water"]);
   const banned = battle.bestMoveAgainst({ id: 25, level: 50, ban: [normal.key] }, ["water"]);

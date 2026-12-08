@@ -57,6 +57,57 @@ test("parentsOf：玛纳霏与百变怪可配对，产物为霏欧纳", () => {
   assert.equal(a.parents[0].eggId, 489);
 });
 
+test("第二只百变怪可以产蛋，保留寄养顺序和实际槽位", () => {
+  const ordinary = { id: 133 };
+  const firstDitto = { id: 132 };
+  const secondDitto = { id: 132, shiny: true };
+  const save = makeSave({ mons: [ordinary, firstDitto, secondDitto].map((mon) => ({ mon })) });
+  const result = eng.analyze(save, NOW, { lookahead: 1 });
+  assert.deepEqual(result.parents.map(({ slot, eggId }) => [slot, eggId]), [[0, 133], [2, 132]]);
+  const dittoOnly = makeSave({ mons: [firstDitto, secondDitto].map((mon) => ({ mon })) });
+  assert.equal(eng.analyze(dittoOnly, NOW, { lookahead: 1 }).timeline[0]?.natural.speciesId, 132);
+});
+
+test("卡洛斯亲本按本地区进化链或形态产蛋", () => {
+  require("../data.js");
+  const { create } = require("../engine.js");
+  const engine = create(self.PokecatchEggData);
+  const save = makeSave({
+    mons: [{ mon: { id: 132 } }, { mon: { id: 652 } }, { mon: { id: 67104 } }, { mon: { id: 707 } }],
+  });
+  save.travel.to = ["kalos"];
+  const result = engine.analyze(save, NOW, { lookahead: 1 });
+  assert.deepEqual(result.openRegions, ["kanto", "kalos"]);
+  assert.deepEqual(result.parents.map(({ eggId }) => eggId), [650, 66904]);
+  assert.equal(engine.nameOf(650), "哈力栗");
+});
+
+test("已领取任务的洛托姆形态可产同形态的蛋", () => {
+  require("../data.js");
+  const { create } = require("../engine.js");
+  const engine = create(self.PokecatchEggData);
+  const save = makeSave({ mons: [{ mon: { id: 132 } }, { mon: { id: 47901 } }] });
+  save.travel.to = ["sinnoh"];
+  save.adv = { gifts: { "rotom-tv": true } };
+  assert.equal(engine.analyze(save, NOW, { lookahead: 1 }).timeline.length, 0);
+  save.adv.gifts["rotom-heat"] = true;
+  assert.equal(engine.analyze(save, NOW, { lookahead: 1 }).timeline[0]?.natural.speciesId, 47901);
+});
+
+test("刺刺耳皮丘是独立蛋形态，沿用原有闪光判定", () => {
+  require("../data.js");
+  const { create } = require("../engine.js");
+  const engine = create(self.PokecatchEggData);
+  const save = makeSave({ laid: 75, mons: [{ mon: { id: 132 } }, { mon: { id: 25 } }] });
+  save.travel.to = ["johto"];
+  const open = engine.analyze(save, NOW, { lookahead: 1 }).timeline[0].natural;
+  save.travel.to = [];
+  const closed = engine.analyze(save, NOW, { lookahead: 1 }).timeline[0].natural;
+  assert.equal(open.speciesId, 17201);
+  assert.equal(closed.speciesId, 25);
+  assert.equal(open.shiny, closed.shiny);
+});
+
 test("待用果覆盖的蛋用喂果结果，且不再进入喂果方案", () => {
   const a = eng.analyze(makeSave({ laid: 36, bx: 1 }), NOW, { lookahead: 5, scan: 300 });
   assert.equal(a.timeline[0].k, 36);

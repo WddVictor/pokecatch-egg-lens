@@ -27,9 +27,10 @@
     "razor-fang": "锐利之牙", "reaper-cloth": "灵界之布", "shed-shell": "美丽空壳",
     "shiny-stone": "光之石", "soothe-bell": "安抚之铃", "sun-stone": "日之石",
     "thunder-stone": "雷之石", "up-grade": "升级数据", "water-stone": "水之石",
+    sachet: "香袋", "whipped-dream": "泡沫奶油",
   };
 
-  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众", kalos: "卡洛斯" };
   const QUEST_STATUS = { ready: "ready", conditional: "conditional", blocked: "blocked", done: "used" };
   const SEASON_NAMES = { spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
   const WEATHER_NAMES = {
@@ -315,6 +316,9 @@
       const parts = [];
       if (edge.level) parts.push(`练到 Lv.${edge.level}`);
       if (edge.item) parts.push(`使用${itemName(edge.item)}`);
+      if (edge.party) parts.push(`队伍带上${nameOf(edge.party)}`);
+      if (edge.weather?.length) parts.push(edge.weather.map((key) => WEATHER_NAMES[key] || key).join("或"));
+      if (data?.flipEvolutions?.[edge.to]) parts.push("在详情翻转宝可梦");
       return parts.length ? parts.join(" · ") : "进化";
     }
 

@@ -11,10 +11,12 @@ const { create } = require("../dex-forms.js");
 
 const forms = create({ data, wildData, questData });
 
-test("形态注册表：51 个形态 + 28 个未知图腾字母", () => {
-  assert.equal(wildData.forms.length, 51);
-  assert.equal(forms.list.filter((form) => !form.unown).length, 51);
+test("形态注册表包含卡洛斯形态和 28 个唯一未知图腾字母", () => {
+  assert.equal(forms.list.filter((form) => !form.unown).length, wildData.forms.length);
   assert.equal(forms.list.filter((form) => form.unown).length, 28);
+  assert.equal(new Set(forms.list.map((form) => form.id)).size, forms.list.length);
+  assert.equal(forms.familyOf(666).length, 19);
+  assert.equal(forms.list.find((form) => form.id === 71001).collectible, true);
 });
 
 test("可收集标记：洛托姆/结草儿/海兔东计入，飘浮泡泡不计入", () => {
@@ -29,7 +31,10 @@ test("可收集标记：洛托姆/结草儿/海兔东计入，飘浮泡泡不计
 test("中文优先：洛托姆家电用任务名，其他回退基础名 + 形态名", () => {
   assert.equal(forms.label(47904), "旋转洛托姆");
   assert.match(forms.label(58501), /四季鹿/);
-  assert.equal(forms.label(20101), "未知图腾 A");
+  assert.equal(forms.label(201), "未知图腾 A");
+  assert.equal(forms.label(20101), "未知图腾 B");
+  assert.equal(forms.label(20126), "未知图腾 !");
+  assert.equal(forms.label(66901), "花蓓蓓（黄花）");
 });
 
 test("归属：礼物/存档/个体，未知时返回 unknown", () => {

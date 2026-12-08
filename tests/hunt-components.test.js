@@ -70,6 +70,16 @@ test("huntPanel：当前战斗就是闪时不显示下一只", () => {
   assert.doesNotMatch(html, /hunt-next/);
 });
 
+test("huntPanel：当前群聚战显示已生成数量与闪光数量", () => {
+  const html = comp.huntPanel(model({
+    battleShiny: true,
+    battleHorde: { size: 5, shinyCount: 2 },
+    distanceText: "",
+  }));
+  assert.match(html, /当前群聚战 · 5 只 · 2 只闪光/);
+  assert.doesNotMatch(html, /当前这只就是闪/);
+});
+
 test("huntPanel：本章不足与回退来源", () => {
   const html = comp.huntPanel(model({
     nodeText: "本章还剩 12 场普通野外，下一只闪在更后面",

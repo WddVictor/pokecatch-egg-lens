@@ -37,7 +37,8 @@
     const isLegend = (id) => legendary.has(+id) || mythical.has(+id);
     const unownIds = new Set(wild.unown?.ids || []);
     const regionKey = (chapter) => chapters[chapter]?.reg || "kanto";
-    const regionDex = (chapter) => REGION_DEX[regionKey(chapter)] || [1, 649];
+    const regionTable = Object.fromEntries((wild.regions || []).filter(({ dex }) => dex).map(({ key, dex }) => [key, dex]));
+    const regionDex = (chapter) => regionTable[regionKey(chapter)] || REGION_DEX[regionKey(chapter)] || [1, 151];
     const regionOf = (chapter) => ({ key: regionKey(chapter), dex: regionDex(chapter) });
     const firstChapterOf = (key) => chapters.findIndex((entry) => entry.reg === key);
     const bandOf = (chapter) => {
@@ -82,7 +83,7 @@
     };
     const weight = (id, base, time, area) => {
       if (indoorArea(area)) return time ? Math.max(...time) : base;
-      const index = phaseIndex(new Date(now));
+      const index = phases.findIndex((entry) => entry.key === phase());
       if (time) return time[index];
       const table = wild.timeWeights?.[id];
       return table ? base * table[index] : base;
@@ -206,31 +207,24 @@
     const tierIndexById = wild.tierIndex || {};
     const buffBerries = wild.buffBerries || {};
     const tierOf = (id) => tierList[tierIndexById[baseOf(+id)] ?? tierIndexById[+id] ?? 0] || { key: "common" };
-    const buffMult = (family) => {
+    const activeBerry = (family) => {
       const active = save.buffs?.[family];
-      if (!active || !(active.until > now)) return 1;
-      const berry = buffBerries[active.key];
-      if (!berry) return 1;
-      if (active.side === "from" && save.link?.side === "to") return 1;
-      return berry.mult;
+      if (!active || !(active.until > now) || (active.side === "from" && save.link?.side === "to")) return null;
+      const berry = Object.hasOwn(buffBerries, active.key) ? buffBerries[active.key] : null;
+      return berry?.family === family ? berry : null;
     };
+    const rareBerry = activeBerry("rare");
+    const dexMult = activeBerry("dex")?.mult ?? 1;
     const caughtHere = (id) => !!save.dex?.[id]?.regs?.[regionKey(save.adv?.chapter ?? 0)];
     const buffsActive = () => {
       const adv = save.adv || {};
-      return !adv.event && !adv.zone && !adv.league && (buffMult("rare") > 1 || buffMult("dex") > 1);
+      return !adv.event && !adv.zone && !adv.league && (!!rareBerry || dexMult > 1);
     };
-    const familyMult = (id) => !buffsActive() ? 1
-      : (tierOf(id).key === "rare" ? buffMult("rare") : 1) * (caughtHere(id) ? 1 : buffMult("dex"));
-    const p = {
-      DEX,
-      PREVO,
-      isLegend,
-      S: save,
-      fixedRoll: () => 0,
-      buffMult,
-      tierOf,
-      caughtHere,
-      groupOf: () => null,
+    const familyMult = (id) => {
+      const tier = tierOf(id).key;
+      const rareMult = rareBerry?.only ? Number(tier === rareBerry.only)
+        : tier === rareBerry?.tier ? rareBerry.mult : 1;
+      return rareMult * (caughtHere(id) ? 1 : dexMult);
     };
     const config = {
       WEATHER: W,
@@ -262,16 +256,17 @@
     };
     const h = story;
     const s = config;
-    const z = () => save.adv || {};
-    const g = (to, chapter) => baseOf(+to) <= (regionOf(chapter)?.dex?.[1] ?? 649);
+    const g = (to, chapter) => baseOf(+to) <= regionDex(chapter)[1];
 
     const habitatKey = (node) => node?.habitat || (node?.areas?.length ? `${node.name}|${node.areas.join("+")}` : (node?.species?.length ? `${node.name}|species` : null));
-    const sameKey = (aKey, bKey) => aKey === bKey || (bKey && bKey.startsWith(aKey + "|"));
+    const sameKey = (aKey, bKey) => aKey && (aKey === bKey || (bKey && bKey.startsWith(aKey + "|")));
+    const rotatingPool = (key) => (s.DAILY_SPOTS || []).some((spot) =>
+      spot.zones?.length > 1 && spot.zones.some((zone) => sameKey(zone, key)));
     function H(node) {
       const key = habitatKey(node);
       const base = a.HABITATS[key] || null;
       const extras = [
-        ...(s.DAILY_SPOTS || []).filter((spot) => sameKey(habitatKey(spot), key)),
+        ...(s.DAILY_SPOTS || []).filter((spot) => spot.zones?.length === 1 && sameKey(spot.zones[0], key)),
         ...Object.entries(s.ZONE_EXTRAS || {}).filter(([day]) => sameKey(day, key)).map(([, spot]) => spot),
       ];
       if (!base || !extras.length) return base;
@@ -295,16 +290,17 @@
       for (const area of areas || []) {
         const entries = a.ENCOUNTERS[area] || [];
         const staticOnly = entries.every((entry) => /static/.test(entry[4]));
-        for (const [id, , max, baseWeight, method, time] of entries) {
+        for (const [id, min, max, baseWeight, method, time] of entries) {
           if ((/gift|static|npc-trade|pokeflute|squirt-bottle|roaming|honey-tree|pokemon-ranger|feebas-tile/.test(method)
             && !/walk|surf|rod/.test(method) && !(staticOnly && /static/.test(method))) || max >= 100) continue;
           let value = DAYTIME.weight(id, baseWeight, time, area);
           if (!value) continue;
           const walk = /walk/.test(method);
-          if (/rod/.test(method) && !walk && !/surf/.test(method)) { value *= 0.15; } else if (/surf/.test(method) && !walk) { value *= 0.5; } else if (/headbutt|rock-smash/.test(method) && !walk) { value *= 0.25; }
+          const rodOnly = /rod/.test(method) && !walk && !/surf/.test(method);
+          if (rodOnly) { value *= 0.15; } else if (/surf/.test(method) && !walk) { value *= 0.5; } else if (/headbutt|rock-smash/.test(method) && !walk) { value *= 0.25; }
           if (isLegend(id) || DEX[id]?.baby) continue;
           if (lv) out.push({ id, min: lv[0], max: lv[1], w: value });
-          else out.push({ id, min: levelAt(chapter, max), max: levelAt(chapter, max), w: value });
+          else out.push({ id, min: levelAt(chapter, min), max: levelAt(chapter, rodOnly ? Math.min(max, min + 10) : max), w: value });
         }
       }
       const rare = (areas || []).flatMap((area) => h.RARE_WILD[area] || []);
@@ -313,8 +309,10 @@
         const min = Math.min(...out.map((entry) => entry.min));
         const max = Math.max(...out.map((entry) => entry.max));
         for (const item of rare) {
-          const id = typeof item === "number" ? item : item.id;
-          const share = typeof item === "number" ? (h.RARE_SHARE || 0) : (item.share ?? h.RARE_SHARE ?? 0);
+          const original = typeof item === "number" ? item : item.id;
+          const id = lv ? L(original, (lv[0] + lv[1]) / 2, chapter) : original;
+          const finalShare = id !== original && !(evoAll[id] || []).length ? item.final : undefined;
+          const share = finalShare ?? item.share ?? h.RARE_SHARE;
           out.push({ id, min, max, w: total * share });
         }
       }
@@ -424,7 +422,26 @@
         if (!allowed(+id) || quest.has(+id) || pool.some((entry) => entry.id === +id)) continue;
         pool.push({ id: +id, ...levelOf(+id), w: 0, off: true, on: false, when: whens[id], wOn: onWeights[id] });
       }
-      return pool;
+      // A species whose entire level range is below its level evolution
+      // becomes its predecessor. Merge overlapping rows in client pool order.
+      const merged = new Map();
+      for (const entry of pool) {
+        for (let previous = PREVO[entry.id];
+          previous?.level > 1 && DEX[previous.from] && !DEX[previous.from].baby && entry.max < previous.level;
+          previous = PREVO[entry.id]) {
+          Object.assign(entry, { id: previous.from, ...levelOf(previous.from) });
+        }
+        const existing = merged.get(entry.id);
+        if (!existing || (existing.off && !entry.off)) {
+          merged.set(entry.id, entry);
+        } else if (!entry.off) {
+          existing.w += entry.w;
+          existing.min = Math.min(existing.min, entry.min);
+          existing.max = Math.max(existing.max, entry.max);
+          existing.when = existing.when && entry.when ? [...new Set([...existing.when, ...entry.when])] : undefined;
+        }
+      }
+      return [...merged.values()];
     }
     const ra = (node) => {
       const set = new Set();
@@ -433,6 +450,7 @@
       set.add(current === "morning" ? "day" : current);
       const weather = weatherCurrent(node);
       if (weather) set.add(weather);
+      set.add(season());
       return set;
     };
     const ce = (node) => node.pool || (node.species && node.lv ? node.species.filter((id) => !DEX[id]?.baby).map((id) => ({ id, min: node.lv[0], max: node.lv[1], w: 1 })) : null);
@@ -572,21 +590,34 @@
       const total = stages.reduce((sum, value) => sum + value, 0);
       return line.map((id, index) => ({ id, p: stages[index] / total }));
     };
-    const stageOdds = (id, level, chapter) => odds(ge(id, level, chapter));
-    // The client's ia(): with a rare/dex buff active, each pool weight is
+    const stageOdds = (id, level, chapter) => {
+      const stages = odds(ge(id, level, chapter));
+      if (!buffsActive()) return stages;
+      const weighted = stages.map(({ id, p }) => ({ id, p: p * familyMult(id) }));
+      const total = weighted.reduce((sum, { p }) => sum + p, 0);
+      return total > 0 ? weighted.map(({ id, p }) => ({ id, p: p / total })) : stages;
+    };
+    // With a rare/dex buff active, each pool weight is
     // multiplied by the expected tier/dex multiplier of its evolution line.
     const scalePool = (pool, chapter) => {
       if (!buffsActive()) return pool;
-      return pool.map((entry) => {
+      const weighted = pool.map((entry) => {
         const expected = odds(ge(entry.id, entry.max, chapter))
           .reduce((sum, stage) => sum + stage.p * familyMult(stage.id), 0);
         return expected === 1 ? entry : { ...entry, w: entry.w * expected };
       });
+      return weighted.some(({ w }) => w > 0) ? weighted : pool;
     };
 
-    const poolFor = (node, chapter, options = {}) => {
-      const pool = scalePool(ba(node, chapter), chapter);
-      return { pool, source: sourceOf(node), conditions: conditions(node) };
+    const poolFor = (node, chapter) => {
+      if (!node) return { pool: [], source: "missing", conditions: conditions(node) };
+      const pool = scalePool(ba(node, chapter), chapter).filter(({ w }) => w > 0);
+      return {
+        pool,
+        source: sourceOf(node),
+        conditions: conditions(node),
+        predictionUnavailable: rotatingPool(habitatKey(node)) ? "rotating-pool" : null,
+      };
     };
 
     return { poolFor, sourceOf, stageOdds, DEX, FORMS, weather: WEATHER, day: DAYTIME, conditions, baseOf, isForm, seasonOf, label: formLabel };

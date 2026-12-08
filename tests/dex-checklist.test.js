@@ -570,10 +570,11 @@ test("行动清单：家族形态进度按可收集与归属统计", () => {
   assert.deepEqual(family.familyProgress, { owned: 3, total: 5, unknown: 0 });
 });
 
-test("build：天气查询传给来源与路径", () => {
+test("build：天气查询传给来源、进化与路径", () => {
   const query = { at() {}, next() {} };
   let sourceWeather = null;
   let pathWeather = null;
+  let evolutionWeather = null;
   const fakePaths = {
     prepare: (id, ctx) => {
       pathWeather = ctx.weatherQuery;
@@ -583,7 +584,10 @@ test("build：天气查询传给来源与路径", () => {
     finalize: () => ({ status: "unknown", group: "unknown", next: null, paths: [], forms: [] }),
   };
   const checklist = make({
-    planner: { analyze: () => emptyPlan() },
+    planner: { analyze: (save, now, region, weather) => {
+      evolutionWeather = weather;
+      return emptyPlan();
+    } },
     acquisition: {
       missing: (save, region, now, weather) => {
         sourceWeather = weather;
@@ -594,5 +598,6 @@ test("build：天气查询传给来源与路径", () => {
   });
   checklist.build(makeSave(), NOW, "kanto", { weatherQuery: query });
   assert.equal(sourceWeather, query);
+  assert.equal(evolutionWeather, query);
   assert.equal(pathWeather, query);
 });

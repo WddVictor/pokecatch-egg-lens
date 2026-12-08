@@ -150,6 +150,9 @@
     const wildData = deps && deps.wildData;
     const wildForms = new Map(((wildData && wildData.forms) || []).map((form) => [+form.id, form]));
     const wildFormBase = (wildData && wildData.formBase) || {};
+    const officialRegions = new Map((wildData?.regions || []).filter(({ key }) => key).map((region) => [region.key, region]));
+    const hordeRegion = wildData?.horde?.REGION;
+    const hordeChapter = hordeRegion ? wildData.chapters?.findIndex(({ reg }) => reg === hordeRegion) : -1;
     if (typeof qs !== "function") throw new Error("hunt: qs is required");
 
     function wildFor(save, now, conditions) {
@@ -173,11 +176,12 @@
     function badgesBefore(chapterIndex) {
       const list = wildData && Array.isArray(wildData.chapters) ? wildData.chapters : [];
       const chapter = list[chapterIndex];
-      if (!chapter || !chapter.reg) return 0;
+      if (!chapter) return 0;
+      const region = chapter.reg || "kanto";
       let badges = 0;
       for (let index = 0; index < chapterIndex; index++) {
         const entry = list[index];
-        if (!entry || entry.reg !== chapter.reg) continue;
+        if (!entry || (entry.reg || "kanto") !== region) continue;
         if (Array.isArray(entry.steps)
           && entry.steps.some((step) => step && step.kind === "gym" && step.badge)) {
           badges += 1;
@@ -190,8 +194,9 @@
     // 所以只能给出概率，不能确定具体道具。
     function itemOdds(chapterIndex) {
       const badges = badgesBefore(chapterIndex);
-      const rows = ITEM_TABLE
-        .map(([key, weight]) => ({ key, weight: badges < (BERRY_BADGES[key] || 0) ? 0 : weight }))
+      const badgesByBerry = wildData?.berryBadges || BERRY_BADGES;
+      const rows = (wildData?.itemTable || ITEM_TABLE)
+        .map(([key, weight]) => ({ key, weight: badges < (badgesByBerry[key] || 0) ? 0 : weight }))
         .filter((row) => row.weight > 0);
       const total = rows.reduce((sum, row) => sum + row.weight, 0);
       if (!total) return [];
@@ -236,11 +241,15 @@
 
     function chapterOf(save) {
       const index = Number.isInteger(save?.adv?.chapter) ? save.adv.chapter : 0;
-      return chapters[index] || null;
+      const chapter = chapters[index] || null;
+      const official = wildData?.chapters?.[index];
+      return official && (!chapter || chapter.region !== official.reg)
+        ? { ...official, region: official.reg }
+        : chapter;
     }
 
     function regionDexComplete(save, regionKey) {
-      const range = Object.prototype.hasOwnProperty.call(regions, regionKey) ? regions[regionKey] : null;
+      const range = officialRegions.get(regionKey)?.dex || (hasOwn(regions, regionKey) ? regions[regionKey] : null);
       if (!range) return false;
       for (let id = range[0]; id <= range[1]; id++) {
         if (!save?.dex?.[id]) return false;
@@ -363,6 +372,7 @@
           })),
           source: result.source,
           conditions: result.conditions,
+          predictionUnavailable: result.predictionUnavailable,
         };
       }
       const chapter = chapters[chapterIndex] || null;
@@ -485,7 +495,7 @@
       const buffMult = buff && Object.prototype.hasOwnProperty.call(SHINY_BUFFS, buff.key)
         ? SHINY_BUFFS[buff.key]
         : null;
-      const active = buff && +buff.until > now && buffMult ? buffMult : 1;
+      const active = buff && +buff.until > now && buffMult && !(buff.side === "from" && save.link?.side === "to") ? buffMult : 1;
       const rate = Math.min(1, Math.min(1, base * regionBonus) * active);
       return {
         base,
@@ -504,13 +514,19 @@
       return roll(seed, n) < rate;
     }
 
+    function hordesUnlocked(save) {
+      if (!(hordeChapter >= 0)) return false;
+      return save?.adv?.chapter >= hordeChapter
+        || (save?.adv?.unlocked >= hordeChapter && Array.isArray(save.travel?.to) && save.travel.to.includes(hordeRegion));
+    }
+
     // Nodes only consume N when they are wild and not a free roamer; phenom and
     // way nodes count too, matching the adventure's own wildN accounting.
     function upcomingWild(save, now = Date.now(), rateAtN, conditions = null) {
       const start = readWildN(save);
       const adv = save?.adv;
       const chapterIndex = Number.isInteger(adv?.chapter) ? adv.chapter : 0;
-      const chapter = chapters[chapterIndex] || null;
+      const chapter = chapterOf(save);
       const defaultRate = rateFor(save, chapter?.region || null, now).rate;
       const rateAt = typeof rateAtN === "function" ? rateAtN : () => defaultRate;
       const seed = seedOf(save);
@@ -520,6 +536,7 @@
       const startIndex = Math.max(0, Math.min(nodes.length, current + (adv?.battle ? 1 : 0)));
 
       const list = [];
+      const hordePossible = hordesUnlocked(save);
       let counted = 0;
       for (let nodeIndex = startIndex; nodeIndex < nodes.length; nodeIndex++) {
         const node = nodes[nodeIndex];
@@ -532,13 +549,13 @@
         const place = node.name || "";
 
         if (node.phenom) {
-          list.push({ nodeIndex, place, n, poolSource: "phenomenon", base: null, stages: [], shiny });
+          list.push({ nodeIndex, place, n, poolSource: "phenomenon", base: null, stages: [], shiny, predictionUnavailable: "phenomenon" });
           continue;
         }
 
         if (node.way) {
           // way skips the mythical check, so saltOffset stays 0.
-          const base = Array.isArray(node.pool)
+          const base = !wildData?.horde && Array.isArray(node.pool)
             ? pickBase(node.pool.map((entry) => ({
               id: +entry.id,
               w: +entry.w,
@@ -554,13 +571,20 @@
             base,
             stages: base ? [{ id: base.id, p: 1 }] : [],
             shiny,
+            ...(base ? {} : { predictionUnavailable: "regional-rules" }),
           });
           continue;
         }
 
         const pool = activePool(node, chapterIndex, now, conditions, save, model);
-        // Ordinary wild and caught-roamer nodes consume Za() first.
-        const base = pickBase(pool.pool, seed, n, 1);
+        const region = officialRegions.get(chapter?.region);
+        const unavailable = pool.predictionUnavailable
+          || (hordePossible && !node.event ? "horde-possible" : null)
+          || (wildData?.horde && (!region?.mythical || node.event) ? "regional-rules" : null)
+          || (wildData?.horde && (!pool.pool.length || pool.approximate || pool.source === "chapter") ? "pool-unavailable" : null);
+        // Keep the existing ordinary encounter preview only when its inputs
+        // still apply. The Horde decision and its level are separate.
+        const base = unavailable ? null : pickBase(pool.pool, seed, n, 1);
         list.push({
           nodeIndex,
           place,
@@ -571,10 +595,11 @@
             ? (model ? model.stageOdds(base.id, base.level, chapterIndex) : stageOdds(base.id, base.level, chapterIndex))
             : [],
           shiny,
+          ...(base ? {} : { predictionUnavailable: unavailable || "pool-unavailable" }),
         });
       }
 
-      return { start: start.value, source: start.source, nodes: list };
+      return { start: start.value, source: start.source, nodes: list, hordePossible };
     }
 
     function nextShiny(save, now = Date.now(), rateOverride = null) {
@@ -731,18 +756,23 @@
       const chapter = chapterOf(save);
       const chapterName = chapter?.name || "";
       const regionKey = chapter?.region || null;
-      const battleShiny = !!(
-        adv.battle
-        && adv.battle.kind === "wild"
-        && Array.isArray(adv.battle.enemies)
-        && adv.battle.enemies.some((enemy) => enemy && enemy.shiny)
-      );
+      const battle = adv.battle;
+      const enemies = battle?.kind === "wild" && Array.isArray(battle.enemies) ? battle.enemies.filter(Boolean) : [];
+      const shinyCount = enemies.filter((enemy) => enemy.shiny).length;
+      const battleShiny = shinyCount > 0;
+      const leadEnemy = enemies.find((enemy) => enemy.shiny) || enemies[0];
+      const battleHorde = battle?.kind === "wild" && battle.horde ? {
+        size: enemies.length,
+        shinyCount,
+        displayEnemy: leadEnemy ? { id: leadEnemy.id, level: leadEnemy.level ?? null, shiny: !!leadEnemy.shiny } : null,
+      } : null;
 
       if (adv.event || adv.zone || adv.tower || adv.league) {
         return {
           ok: false,
           reason: "special",
           battleShiny,
+          battleHorde,
           chapterIndex: adv.chapter,
           chapterName,
           regionKey,
@@ -754,6 +784,7 @@
         return {
           ok: true,
           battleShiny: true,
+          battleHorde,
           chapterIndex: adv.chapter,
           chapterName,
           regionKey,
@@ -778,6 +809,7 @@
           ok: false,
           reason: "scan-limit",
           battleShiny,
+          battleHorde,
           chapterIndex: adv.chapter,
           chapterName,
           regionKey,
@@ -821,6 +853,7 @@
       return {
         ok: true,
         battleShiny,
+        battleHorde,
         chapterIndex: adv.chapter,
         chapterName,
         regionKey,
@@ -861,7 +894,7 @@
       baseOf,
       STAGE_ODDS,
       SHINY_BUFFS,
-      BUFF_MIN,
+      BUFF_MIN: wildData?.buffMinutes ?? BUFF_MIN,
       phaseOf,
       seasonOf,
       chapterWeather,

@@ -139,3 +139,45 @@ test("压缩存档：完整解包的等阶阻止进化且不修改输入", () =>
   assert.ok(blocked.chips.some((chip) => chip.kind === "rank"));
   assert.equal(JSON.stringify(save), before);
 });
+
+test("卡洛斯章节 84–101，冠军完成和等级上限跟随实际进度", () => {
+  assert.equal(currentRegion({ adv: { chapter: 83 } }, day), "unova");
+  assert.equal(currentRegion({ adv: { chapter: 84 } }, day), "kalos");
+  assert.equal(currentRegion({ adv: { chapter: 101 } }, day), "kalos");
+  assert.equal(regionDone({ adv: { unlocked: 100 } }, "kalos"), false);
+  assert.equal(regionDone({ adv: { unlocked: 100, badges: ["Maître Kalos"] } }, "kalos"), true);
+  const analyze = (chapter) => planner.analyze(localSave({
+    adv: { chapter, unlocked: chapter },
+    mons: [{ id: 651, uid: "quilladin", level: 18, reg: "kalos" }],
+  }), day);
+  assert.equal(analyze(84).region, "卡洛斯");
+  assert.match(analyze(84).blocked.find(({ targetId }) => targetId === 652).detail, /等级上限 Lv\.18/);
+  assert.match(analyze(86).blocked.find(({ targetId }) => targetId === 652).detail, /等级上限 Lv\.27/);
+  assert.ok(!analyze(88).blocked.find(({ targetId }) => targetId === 652).chips.some(({ kind }) => kind === "cap"));
+});
+
+test("卡洛斯特殊进化保留真实时段、天气、翻转和消耗品", () => {
+  const save = localSave({
+    adv: { chapter: 95, unlocked: 95 },
+    mons: [
+      { id: 705, level: 50, reg: "kalos" }, { id: 674, level: 32, reg: "kalos" },
+      { id: 686, level: 30, reg: "kalos" }, { id: 696, level: 39, reg: "kalos" },
+      { id: 698, level: 39, reg: "kalos" }, { id: 682, level: 30, reg: "kalos" },
+      { id: 684, level: 30, reg: "kalos" }, { id: 665, level: 12, reg: "kalos" },
+    ],
+    items: { "whipped-dream": 1 },
+  });
+  const result = planner.analyze(save, day);
+  const blocked = (id) => result.blocked.find(({ targetId }) => targetId === id);
+  assert.deepEqual(result.ready.map(({ targetId }) => targetId), [685, 697]);
+  assert.match(blocked(683).detail, /香袋/);
+  assert.match(blocked(687).detail, /翻转/);
+  assert.match(blocked(675).detail, /夜晚/);
+  assert.match(blocked(699).detail, /夜晚/);
+  assert.ok(blocked(706).chips.some(({ kind, state }) => kind === "weather" && state === "unknown"));
+  assert.ok(blocked(666).chips.some(({ kind, state }) => kind === "form" && state === "unknown"));
+  const rain = planner.analyze(save, night, "kalos", { at: () => ({ key: "fog", source: "live" }) });
+  assert.deepEqual(rain.ready.map(({ targetId }) => targetId), [675, 685, 699, 706]);
+  const forecast = planner.analyze(save, day, "kalos", { at: () => ({ key: "fog", source: "model" }) });
+  assert.ok(!forecast.ready.some(({ targetId }) => targetId === 706));
+});

@@ -8,8 +8,10 @@
     hoenn: [252, 386],
     sinnoh: [387, 493],
     unova: [494, 649],
+    kalos: [650, 721],
   };
-  const NO_EGG = [137, 442, 479, 47901, 47902, 47903, 47904, 47905, 556];
+  const NO_EGG = [137, 442, 479, 47901, 47902, 47903, 47904, 47905, 556, 707, 17201];
+  const QUEST_EGG = new Set([442, 479]);
   const LAYS = { 490: 489, 489: 489 };
   const DITTO = 132;
   const BASE_RATE = 1 / 512;
@@ -37,6 +39,9 @@
 
   function create(data) {
     const pokemon = data.pokemon || {};
+    const forms = data.forms || {};
+    const questEggs = data.questEggs || {};
+    const eggVariant = data.eggVariant;
     const evolutions = data.evolutions || {};
     const prev = {};
     for (const [from, list] of Object.entries(evolutions)) {
@@ -54,11 +59,11 @@
     }
 
     function nameOf(id) {
-      return pokemon[id]?.name || `#${id}`;
+      return forms[id]?.name || pokemon[forms[id]?.base ?? id]?.name || `#${id}`;
     }
 
     function baseEvolution(id) {
-      let x = id;
+      let x = forms[id]?.base ?? id;
       const seen = new Set();
       while (prev[x] != null && !seen.has(x)) {
         seen.add(x);
@@ -81,7 +86,8 @@
 
     function eggSpecies(parentId, openRegions) {
       if (LAYS[parentId] != null) return LAYS[parentId];
-      let x = parentId;
+      if (forms[parentId]?.egg != null) return forms[parentId].egg;
+      let x = forms[parentId]?.base ?? parentId;
       const seen = new Set();
       while (prev[x] != null && !seen.has(x) && isOpen(prev[x], openRegions)) {
         seen.add(x);
@@ -91,9 +97,10 @@
     }
 
     function regionOf(id, openRegions) {
+      const base = forms[id]?.base ?? id;
       for (const key of openRegions) {
         const range = REGIONS[key];
-        if (range && id >= range[0] && id <= range[1]) return key;
+        if (range && base >= range[0] && base <= range[1]) return key;
       }
       return "kanto";
     }
@@ -103,17 +110,20 @@
       return !!entry && (entry.legendary || entry.mythical);
     }
 
-    function isEligible(mon) {
-      if (!mon || mon.id === DITTO) return false;
-      if (mon.noEgg || NO_EGG.includes(mon.id)) return false;
-      // 与游戏规则保持一致：LAYS 放行的幻兽（玛纳霏）也能产蛋。
-      return canBreed(mon.id);
+    function isEligible(mon, gifts) {
+      if (!mon || mon.noEgg) return false;
+      const base = forms[mon.id]?.base ?? mon.id;
+      if (QUEST_EGG.has(base)) {
+        return !!gifts?.[questEggs[mon.id]] && !!gifts?.[questEggs[base]];
+      }
+      return base === DITTO || canBreed(mon.id);
     }
 
     function canBreed(id) {
-      if (id === DITTO || NO_EGG.includes(id)) return false;
+      const base = forms[id]?.base ?? id;
+      if (base === DITTO || NO_EGG.includes(id) || NO_EGG.includes(base)) return false;
       if (LAYS[id] != null) return true;
-      const entry = pokemon[id];
+      const entry = pokemon[base];
       if (!entry || entry.noEgg) return false;
       return !isLegendary(baseEvolution(id));
     }
@@ -140,6 +150,7 @@
         pension.mons || [],
         pension.eggs || [],
         pension.open || {},
+        parentsOf(save).map((parent) => parent.eggId),
         tick + EGG_GOAL - egg,
         pension.laid ?? null,
         +pension.bx || 0,
@@ -151,19 +162,19 @@
     }
 
     function parentsOf(save) {
-      const mons = [...(save.pension?.mons || [])].sort(
-        (a, b) => (b.mon.id === DITTO) - (a.mon.id === DITTO)
-      );
+      const mons = save.pension?.mons || [];
+      const firstDitto = mons.findIndex((entry) => entry.mon?.id === DITTO);
       const openRegions = openRegionsOf(save);
-      return mons
-        .map((entry, slot) => ({
+      return mons.flatMap((entry, slot) => {
+        if (slot === firstDitto || !isEligible(entry.mon, save.adv?.gifts)) return [];
+        return [{
           slot,
           entry,
           mon: entry.mon,
-          eligible: isEligible(entry.mon),
+          eligible: true,
           eggId: eggSpecies(entry.mon.id, openRegions),
-        }))
-        .filter((row) => row.eligible);
+        }];
+      });
     }
 
     function eggCapacity(save) {
@@ -196,9 +207,11 @@
       if (!ctx.parents.length) return null;
       const parentIndex = Math.floor(roll(ctx.seed, k, 1) * ctx.parents.length);
       const parent = ctx.parents[parentIndex];
+      const isVariant = eggVariant && parent.eggId === eggVariant.egg
+        && eggVariant.parents.includes(parent.mon.id) && roll(ctx.seed, k, 2) < eggVariant.rate;
       const egg = {
         k,
-        id: parent.eggId,
+        id: isVariant ? eggVariant.form : parent.eggId,
         sp: parent.mon.shiny ? 2 : undefined,
         bx: useBerry ? 1 : undefined,
       };

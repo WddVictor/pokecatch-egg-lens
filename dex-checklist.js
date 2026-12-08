@@ -596,7 +596,7 @@
       for (const region of buildRegions) {
         let plan = null;
         try {
-          plan = planner.analyze(save, now, region) || null;
+          plan = planner.analyze(save, now, region, options.weatherQuery) || null;
         } catch (error) {
           plan = null;
         }

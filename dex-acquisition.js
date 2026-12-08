@@ -5,7 +5,7 @@
     root.PokecatchDexAcquisition = factory(root.PokecatchDexSourceData, root.PokecatchEggEngine.REGIONS);
   }
 })(typeof self !== "undefined" ? self : this, function (data, regions) {
-  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众" };
+  const REGION_NAMES = { kanto: "关都", johto: "城都", hoenn: "丰缘", sinnoh: "神奥", unova: "合众", kalos: "卡洛斯" };
   const SEASONS = ["spring", "summer", "autumn", "winter"];
   const WEATHER = { rain: "雨天", storm: "雷雨", snow: "下雪", blizzard: "暴风雪", sun: "晴天",
     ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风" };
@@ -32,7 +32,9 @@
       byId.get(id).push(route);
     }
     for (const { members, ...location } of data.wild) {
-      for (const [id, conditions] of Object.entries(members)) add(+id, { ...location, kind: "wild", conditions });
+      for (const [id, conditions] of Object.entries(members)) {
+        add(+id, { ...location, kind: "wild", conditions, regionalPattern: +id === 666 });
+      }
     }
     for (const reward of data.rewards) for (const id of reward.ids) add(id, reward);
 
@@ -167,6 +169,10 @@
             need(kind, availability.message, availability.status === "conditional" ? "unknown" : "waiting");
           }
         }
+      }
+      if (status === "ready" && route.regionalPattern) {
+        status = "conditional";
+        need("habitat", "花纹由游戏按设备时区决定", "unknown");
       }
       if (route.key && adv.pending?.type === "gift" && adv.pending.gift?.key === route.key) note("pending", "可在当前剧情选项领取");
       else if (route.fight) note("fight", `击败${nameOf(route.fight)}后领取`);
