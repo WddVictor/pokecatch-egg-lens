@@ -64,8 +64,12 @@ const moves = extract(client, "a.MOVES=");
 const typeChart = extract(client, "a.TYPE_CHART=");
 const evolutions = extract(client, "a.EVOLUTIONS=");
 const kalos = extractNode(client, "a.KALOS=");
-const [megaLearnNode, formsNode] = initializers("a.FORMS=");
+const formInitializers = initializers("a.FORMS=");
+const megaLearnNode = formInitializers[0];
+const formLearnNode = formInitializers.length >= 3 ? formInitializers[1] : null;
+const formsNode = formInitializers.at(-1);
 const megaLearn = literal(megaLearnNode, client);
+const formLearn = formLearnNode ? literal(formLearnNode, client) : {};
 const forms = evaluateNode(formsNode, client, {
   a: {
     POKEDEX: pokemonList,
@@ -190,6 +194,7 @@ for (const form of forms) {
     mega: form.mega || undefined,
     learn: (base.learn || []).map(([level, key]) => [level, key]),
   };
+  if (formLearn[form.id]) entry.learn = formLearn[form.id].filter(([, key]) => moves[key]);
   if (form.plate && moves.judgment) {
     const key = `judgment-${form.plate}`;
     moves[key] = copyMove("judgment", form.plate);

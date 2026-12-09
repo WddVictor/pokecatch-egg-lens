@@ -160,7 +160,7 @@ test("wild model：rare/dex buff 按进化线期望倍率缩放池权重", () =>
   const weights = Object.fromEntries(info.pool.map((entry) => [entry.id, +entry.w.toFixed(4)]));
   assert.equal(weights[261], 20);
   assert.equal(weights[263], 20);
-  // v0.6.01 classifies 267 as uncommon, so Nanab leaves its line unchanged.
+  // v0.6.2 classifies 267 as uncommon, so Nanab leaves its line unchanged.
   assert.equal(weights[265], 25);
 });
 

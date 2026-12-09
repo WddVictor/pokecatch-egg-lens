@@ -22,7 +22,7 @@ test("wild data：形态基础映射与进化", () => {
   assert.equal(data.formNames[58502].season, "autumn");
 });
 
-test("v0.6.01 data includes Kalos chapters, forms and habitat weights", () => {
+test("v0.6.2 data includes Kalos chapters, forms and habitat weights", () => {
   assert.deepEqual(data.regions.find((region) => region.key === "kalos").dex, [650, 721]);
   assert.equal(data.chapters.filter((chapter) => chapter.reg === "kalos").length, 18);
   assert.deepEqual(data.formEvolutions[66901], [{ to: 67001, level: 19 }]);
@@ -32,7 +32,7 @@ test("v0.6.01 data includes Kalos chapters, forms and habitat weights", () => {
   assert.equal(habitat.habitatsByKey["Route 1|bw:unova-route-1-area"].day[550], 0);
 });
 
-test("v0.6.01 data exposes separate item weights and berry effects", () => {
+test("v0.6.2 data exposes separate item weights and berry effects", () => {
   assert.deepEqual(data.horde, { REGION: "kalos", CHANCE: 0.025, SIZE: 5, LEVELS: [2, 4], HP: 0.8, RIPOSTE: 0.5, ONLY: [703] });
   assert.equal(data.buffBerries["pomeg-berry"].mult, 2);
   assert.equal(data.buffBerries["enigma-berry"].mult, 3);
