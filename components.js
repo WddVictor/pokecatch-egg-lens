@@ -6,6 +6,19 @@
   const DEFAULT_ASSET_BASE = "https://pokecatch-online.app";
   const PENDING_MAX = 4;
   const EGG_GOAL = 240 * 60 * 1000;
+  const HUNT_NODE_ICONS = {
+    wild: '<circle cx="12" cy="12" r="8"/><path d="M4 12h6m4 0h6"/><circle cx="12" cy="12" r="2"/>',
+    trainer: '<path d="m4 4 16 16M4 4v5m0-5h5m11 0L4 20m16-16v5m0-5h-5M3 17l4 4m10-4 4 4"/>',
+    gym: '<path d="M4 20h16M5 9h14l-7-5-7 5Zm2 0v11m5-11v11m5-11v11"/>',
+    item: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm-8 4.5 8 4.5 8-4.5M12 12v9"/>',
+    heal: '<path d="M12 5v14M5 12h14"/>',
+    npcTrade: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/>',
+    gift: '<path d="M4 10h16v4H4zM6 14v6h12v-6m-6-4v10m0-10C5 9 7 3 10 6l2 4c7-1 5-7 2-4l-2 4Z"/>',
+    riddle: '<path d="M9 8a3 3 0 1 1 5 2c-1.4 1.1-2 1.7-2 4m0 4h.01"/>',
+    static: '<circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
+    event: '<path d="m12 3 2.4 6 6.6.5-5 4.3 1.6 6.4-5.6-3.5-5.6 3.5L8 13.8 3 9.5 9.6 9 12 3Z"/>',
+    way: '<path d="M4 19v-7a8 8 0 0 1 16 0v7M9 19v-7a3 3 0 0 1 6 0v7"/>',
+  };
   const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
     day: "2-digit",
@@ -52,6 +65,55 @@
       default:
         return "";
     }
+  }
+
+  function huntNodeArt(node, name) {
+    if (node.speciesId != null) {
+      return `<img class="hunt-node-art" src="${esc(assetUrl("mon", node.speciesId))}" alt="${name}" loading="lazy" decoding="async">`;
+    }
+    const shape = Object.hasOwn(HUNT_NODE_ICONS, node.type)
+      ? HUNT_NODE_ICONS[node.type]
+      : '<path d="M6 21V4m0 1c4-3 8 3 13 0v9c-5 3-9-3-13 0"/>';
+    return `<svg class="hunt-node-art" viewBox="0 0 24 24" focusable="false">${shape}</svg>`;
+  }
+
+  function huntNodeRows(nodes) {
+    const rows = [];
+    for (let start = 0; start < nodes.length; start += 3) {
+      const buttons = [];
+      const details = [];
+      for (const [column, node] of nodes.slice(start, start + 3).entries()) {
+        const id = `hunt-node-detail-${start + column}`;
+        const name = esc(node.main || "—");
+        const step = esc(node.step);
+        const position = node.past ? "已过" : node.tag === "current" ? "当前" : node.tag === "next" ? "下一只" : "";
+        const status = [position, node.estimated ? "估算" : "", node.shiny ? "闪光" : "", node.statusText].filter(Boolean).join(" · ");
+        const lines = [status, node.sub, ...(Array.isArray(node.detail) ? node.detail : [])].filter(Boolean);
+        if (node.place && !lines.some((line) => line.startsWith("地点："))) lines.push(`地点：${node.place}`);
+
+        buttons.push(`<button class="hunt-node-cell" type="button" data-type="${esc(node.type || "unknown")}"`
+          + ` data-key="${esc(node.key ?? node.index ?? start + column)}"`
+          + (node.estimated ? ' data-estimated="true"' : "")
+          + (node.shiny ? ' data-shiny="true"' : "")
+          + (node.status ? ` data-status="${esc(node.status)}"` : "")
+          + (node.past ? ' data-past="true"' : "")
+          + (position === "当前" ? ' data-current="true" aria-current="step"' : position === "下一只" ? ' data-next="true"' : "")
+          + (status ? ` aria-description="${esc(status)}"` : "")
+          + ` aria-controls="${id}" aria-expanded="false">`
+          + `<span class="hunt-node-icon" aria-hidden="true">${huntNodeArt(node, name)}</span>`
+          + `<span class="hunt-node-label"><span class="hunt-node-step">${step}</span> <b class="hunt-node-main">${name}`
+          + (node.estimated ? '<span class="hunt-node-est" aria-hidden="true">*</span>' : "")
+          + `</b></span>`
+          + `</button>`);
+
+        details.push(`<div class="hunt-node-detail" id="${id}" hidden>`
+          + `<b>${step} ${name}</b>`
+          + (lines.length ? lines.map((line) => `<span>${esc(line)}</span>`).join("") : "<span>暂无详情</span>")
+          + `</div>`);
+      }
+      rows.push(`<div class="hunt-node-row">${buttons.join("")}${details.join("")}</div>`);
+    }
+    return rows.join("");
   }
 
   function dateTime(ms) {
@@ -134,11 +196,11 @@
         ? `<img class="berry" src="${esc(assetUrl("berry"))}" alt="靛莓果">`
         : "";
       const chk = cls.appliedByPending ? `<span class="chk">✓</span>` : "";
-      return `<div class="cell${colorClass}" data-k="${esc(row.k)}">`
-        + `<div class="eggwrap">${berry}<img class="egg" src="${esc(assetUrl("egg"))}" alt="">${chk}</div>`
+      return `<button class="cell${colorClass}" type="button" data-k="${esc(row.k)}">`
+        + `<span class="eggwrap">${berry}<img class="egg" src="${esc(assetUrl("egg"))}" alt="">${chk}</span>`
         + `<img class="mon" src="${esc(assetUrl("mon", row.speciesId))}" alt="${esc(row.speciesName)}">`
         + `<span class="when">${esc(weekdayOf(row.layAt))}</span>`
-        + `</div>`;
+        + `</button>`;
     }
 
     function tooltip(row) {
@@ -183,7 +245,7 @@
         + `<div class="tip-name"><b>${esc(row.speciesName)}</b>${dexLine ? `<em>${dexLine}</em>` : ""}</div>`
         + `${pillText ? `<span class="pill gold">${pillText}</span>` : ""}`
         + `</div>`
-        + `<div class="tip-when">${esc(weekdayOf(row.layAt))} 产出 · ${esc(clockOf(row.hatchAt))} 孵化</div>`
+        + `<div class="tip-when">${esc(weekdayOf(row.hatchAt))} 孵化</div>`
         + `<div class="tip-row"><span>亲本</span><b>${parentMini}`
         + `${esc(parent.name || "—")}（${parent.shiny ? "闪光" : "普通"}）</b></div>`
         + `<div class="tip-row"><span>概率</span><b>自然 ${esc(pct(naturalRate))} · 喂果 ${esc(pct(berryRate))}</b></div>`
@@ -192,20 +254,21 @@
         + `</div>`;
     }
 
-    function laidStrip(eggs, now = Date.now()) {
-      const list = (Array.isArray(eggs) ? eggs : []).slice(0, PENDING_MAX);
+    function laidStrip(eggs, now = Date.now(), capacity = PENDING_MAX) {
+      const list = (Array.isArray(eggs) ? eggs : []).slice(0, capacity);
       const chips = list.map((egg, index) => {
         const remain = egg.remainingMs != null
           ? egg.remainingMs
           : (egg.hatchAt != null ? +egg.hatchAt - now : null);
-        return `<div class="laid-chip" data-laid="${esc(index)}">`
+        return `<button class="laid-chip" type="button" data-laid="${esc(index)}">`
           + `<img class="laid-egg" src="${esc(assetUrl("egg"))}" alt="">`
-          + `<span class="laid-name">${esc(egg.speciesName)}</span>`
+          + (egg.speciesId != null ? `<img class="laid-mon" src="${esc(assetUrl(egg.shiny ? "shiny" : "mon", egg.speciesId))}" alt="${esc(egg.speciesName)}">` : `<span class="laid-name">${esc(egg.speciesName)}</span>`)
           + `<span class="laid-remain">${esc(view.formatRemain(remain))}</span>`
-          + `</div>`;
+          + `</button>`;
       }).join("");
-      return `<div class="laid"><span class="laid-title">蛋槽 <b>${list.length}/${PENDING_MAX}</b></span>`
-        + `<div class="laid-list">${chips}</div></div>`;
+      const empty = '<span class="laid-empty">空槽</span>'.repeat(Math.max(0, capacity - list.length));
+      return `<div class="laid"><span class="laid-title">蛋槽 <b>${list.length}/${capacity}</b></span>`
+        + `<div class="laid-list">${chips}${empty}</div></div>`;
     }
 
     function legend() {
@@ -277,11 +340,9 @@
 
     const actionPathSteps = (steps) => {
       const list = Array.isArray(steps) ? steps : [];
-      const parts = list.slice(0, 4).map((step) =>
+      return list.map((step) =>
         `<span class="dex-path-step" data-status="${esc(step && step.status)}">`
-        + `${esc(step && step.label)}</span>`);
-      if (list.length > 4) parts.push(`<span class="dex-path-more">…</span>`);
-      return parts.join(" → ");
+        + `${esc(step && step.label)}</span>`).join(" → ");
     };
 
     // 条件 chip：等待/未知/已满足都用 data-state 区分，文案全部转义。
@@ -329,9 +390,8 @@
       const entries = Array.isArray(model.entries) ? model.entries : [];
       const allCount = Object.values(actionCounts)
         .reduce((sum, value) => sum + (Number.isFinite(+value) ? +value : 0), 0);
-      const filterChip = (key, label, value, pressed) =>
-        `<button class="dex-chip" type="button" data-dex-filter="${key}"`
-        + ` aria-pressed="${pressed ? "true" : "false"}">${label} ${esc(count(value))}</button>`;
+      const filterOption = (key, label, value) =>
+        `<option value="${key}">${label} ${esc(count(value))}</option>`;
       const modeTab = (key, label, pressed) =>
         `<button class="dex-mode" type="button" data-dex-view="${key}"`
         + ` aria-pressed="${pressed ? "true" : "false"}">${label}</button>`;
@@ -349,28 +409,21 @@
           ? `<div class="dex-form-progress">形态 ${esc(count(model.formProgress.owned))}`
             + `/${esc(count(model.formProgress.total))}</div>`
           : "")
-        + `<div class="dex-status">`
-        + filterChip("all", "全部", allCount, true)
-        + filterChip("direct", "现在就能拿", actionCounts.direct, false)
-        + filterChip("chain", "先抓再进化", actionCounts.chain, false)
-        + filterChip("waiting", "等条件", count(actionCounts.conditional) + count(actionCounts.blocked), false)
-        + filterChip("unknown", "未收录", actionCounts.unknown, false)
-        + filterChip("pending", "待确认", actionCounts.pending, false)
-        + filterChip("used", "机会已用", actionCounts.used, false)
-        + filterChip("forms", "只看形态", formEntryCount, false)
-        + `</div>`
-        + `<div class="dex-modes" role="group" aria-label="图鉴视图">`
-        + modeTab("action", "行动清单", true)
-        + modeTab("route", "按路线", false)
-        + `</div></div>`;
+        + `<div class="dex-toolbar"><div class="dex-modes" role="group" aria-label="图鉴视图">`
+        + modeTab("action", "行动", true)
+        + modeTab("route", "路线", false)
+        + `</div><select class="dex-status-select" aria-label="获取状态">`
+        + filterOption("all", "全部", allCount)
+        + filterOption("direct", "现在就能拿", actionCounts.direct)
+        + filterOption("chain", "先抓再进化", actionCounts.chain)
+        + filterOption("waiting", "等条件", count(actionCounts.conditional) + count(actionCounts.blocked))
+        + filterOption("unknown", "未收录", actionCounts.unknown)
+        + filterOption("pending", "待确认", actionCounts.pending)
+        + filterOption("used", "机会已用", actionCounts.used)
+        + `</select><label class="dex-forms-filter"><input type="checkbox" data-dex-filter-forms>只看形态 ${formEntryCount}</label></div></div>`;
 
       const formWays = (form) => (Array.isArray(form.paths) ? form.paths : [])
-        .map((path) =>
-          `<li class="dex-way" data-status="${esc(path.status)}">`
-          + `<span class="dex-way-path">${actionPathSteps(path.steps)}</span>`
-          + actionStepNotes(path.steps)
-          + (path.alternative ? `<span class="dex-alternative">备选</span>` : "")
-          + `</li>`).join("");
+        .map((path) => actionWayItem({ path })).join("");
 
       const formChip = (form) => {
         const infoOnly = form.collectible === false && form.candidate === false;
@@ -422,20 +475,8 @@
         const formsUnknown = forms.length > 0 && forms.every((form) => form && form.owned === "unknown");
         const pending = group === "pending" || action.pending === true
           || (group === "unknown" && formsUnknown);
-        const noNext = group === "used"
-          ? "机会已用 · 展开查看已用来源"
-          : pending
-            ? "存档未记录形态归属，需在游戏中确认"
-            : action.unknownReason === "legendary"
-              ? "传说/幻兽 · 本地资料未收录获取方式"
-              : "本地资料暂无获取方式";
+        const noNext = pending ? "存档缺少形态记录" : action.unknownReason === "legendary" ? "本地未收录获取方式" : "";
         const hasForms = entry.kind === "family" || forms.length > 0;
-        const best = paths[0] || null;
-        const pathLine = best && Array.isArray(best.steps) && best.steps.length
-          ? `<div class="dex-path">${actionPathSteps(best.steps)}`
-            + (best.alternative ? `<span class="dex-alternative">备选</span>` : "")
-            + `</div>`
-          : "";
         const progress = entry.familyProgress || null;
         const badge = forms.length && progress && progress.total > 0
           ? `<span class="dex-family-badge">${isUnown ? "字母" : "形态"}`
@@ -444,21 +485,15 @@
           : "";
 
         const ways = paths.map((path) => ({ path }));
-        for (const form of forms) {
-          if (Array.isArray(form.paths) && form.paths.length) {
-            for (const path of form.paths) ways.push({ path, prefix: form.label });
-          } else if (form.detail) {
-            ways.push({ prefix: form.label, detail: form.detail });
+        if (isUnown) {
+          for (const form of forms) {
+            if (Array.isArray(form.paths) && form.paths.length) {
+              for (const path of form.paths) ways.push({ path, prefix: form.label });
+            } else if (form.detail) {
+              ways.push({ prefix: form.label, detail: form.detail });
+            }
           }
         }
-        const showToggle = entry.kind === "family" || forms.length > 0 || paths.length > 1;
-        const toggle = showToggle
-          ? `<button class="dex-more" type="button" data-dex-toggle="${esc(key)}"`
-            + ` aria-expanded="false">全部来源 ▾</button>`
-            + `<ul class="dex-ways" data-dex-ways="${esc(key)}" hidden>`
-            + `${ways.map(actionWayItem).join("")}</ul>`
-          : "";
-
         const nextExtra = next && ((Array.isArray(next.chips) && next.chips.length) || next.detail)
           ? `<div class="dex-next-extra">${actionChips(next.chips)}`
             + (next.detail ? `<span class="dex-next-detail">${esc(next.detail)}</span>` : "")
@@ -469,6 +504,11 @@
           .find((way) => way && way.jump)
           || [next, entry.primary].find((way) => way && way.jumpBlocked)
           || null;
+        const detailBody = nextExtra + formsBlock(forms, isUnown)
+          + (ways.length ? `<ul class="dex-ways">${ways.map(actionWayItem).join("")}</ul>` : "");
+        const toggle = detailBody
+          ? `<button class="dex-more" type="button" data-dex-toggle="${esc(key)}" aria-expanded="false">详情</button>`
+          : "";
         return `<div class="dex-action" data-dex-action="${esc(key)}"`
           + ` data-status="${esc(group)}" data-forms="${hasForms ? "1" : "0"}"`
           + ` data-search="${esc(entry.search || "")}">`
@@ -478,15 +518,10 @@
           + `<div class="dex-action-head"><span class="dex-no">#${esc(entry.number)}</span>`
           + `<b class="dex-name">${esc(entry.name)}</b>${badge}`
           + `<span class="dex-pill" data-status="${esc(pending ? "pending" : group)}">`
-          + `${esc(actionLabelOf(pending ? { status: "pending" } : action))}</span>`
-          + `</div>`
-          + (next
-            ? `<div class="dex-next"><span class="dex-next-label">${esc(next.label || "")}</span>`
-              + `${dexJumpButton(jumpSource)}${nextExtra}</div>`
-            : `<div class="dex-next dex-muted">${esc(noNext)}</div>`)
-          + pathLine
-          + formsBlock(forms, isUnown)
-          + toggle
+          + `${esc(pending ? "待确认" : (group === "direct" ? "可获取" : group === "chain" ? "进化" : actionLabelOf(action)))}</span></div>`
+          + `<div class="dex-next"><span class="dex-next-label">${esc(next?.label || noNext)}</span>`
+          + `<span class="dex-row-actions">${toggle}${dexJumpButton(jumpSource)}</span></div>`
+          + (detailBody ? `<div class="dex-entry-details" data-dex-ways="${esc(key)}" hidden>${detailBody}</div>` : "")
           + `</div></div>`;
       };
 
@@ -529,10 +564,10 @@
             + `/${esc(count(model.formProgress.total))}</div>`
           : "")
         + `<div class="dex-modes" role="group" aria-label="图鉴视图">`
-        + modeTab("action", "行动清单", false)
-        + modeTab("route", "按路线", true)
+        + modeTab("action", "行动", false)
+        + modeTab("route", "路线", true)
         + `</div></div>`
-        + `<p class="dex-note">按路线只列直接来源</p>`;
+        + `<p class="dex-note">仅列直接来源</p>`;
 
       const routeRow = (row) =>
         `<li class="dex-route-row" data-status="${esc(row.status)}" data-search="${esc(row.search)}">`
@@ -609,21 +644,23 @@
       const protection = model.protection == null ? 75 : model.protection;
       const info = model.pacingInfo || {};
       return `<div class="roam">`
+        + `<div class="roam-controls">`
+        + (options
+          ? `<select class="roam-target" aria-label="挂机目标"${model.running ? " disabled" : ""}>${options}</select>`
+          : `<span class="roam-muted">暂无可挂机目标</span>`)
+        + `<div class="roam-actions">`
+        + (model.running ? '<button class="roam-btn" type="button" data-act="roam-stop">停止</button>'
+          : `<button class="roam-btn primary" type="button" data-act="roam-start"${model.canStart ? "" : " disabled"}>开始挂机</button>`)
+        + `</div></div>`
         + `<div class="roam-status" data-kind="${esc(model.status.kind || "idle")}">`
         + `<b>${esc(model.status.text || "")}</b>${live}</div>`
         + (model.message ? `<p class="roam-message">${esc(model.message)}</p>` : "")
-        + `<div class="roam-controls">`
-        + `<label class="roam-field"><span>目标</span>`
-        + (options
-          ? `<select class="roam-target"${model.running ? " disabled" : ""}>${options}</select>`
-          : `<span class="roam-muted">暂无可挂机目标</span>`)
-        + `</label>`
-        + `<div class="roam-actions">`
-        + `<button class="roam-btn primary" type="button" data-act="roam-start"`
-        + `${model.running || !model.canStart ? " disabled" : ""}>开始挂机</button>`
-        + `<button class="roam-btn" type="button" data-act="roam-stop"`
-        + `${model.running ? "" : " disabled"}>停止</button>`
-        + `</div></div>`
+        + `<div class="roam-stats">`
+        + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`
+        + `<div><small>累计尝试</small><b>${esc(model.tries && model.tries.total != null ? model.tries.total : "—")}</b></div>`
+        + `<div><small>捕获率</small><b>${esc(model.rateText || "—")}</b></div>`
+        + `</div>`
+        + `<details class="roam-disclosure" data-roam-disclosure="settings"><summary>上限、收工与拟人保护</summary>`
         + `<div class="roam-limits">`
         + `<label class="roam-limit"><span>时间上限</span>`
         + `<input class="roam-limit-input" data-roam-limit="minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(minutes)}">`
@@ -646,19 +683,14 @@
         + `<span data-roam-estimate>${esc(info.estimateText || "")}</span>`
         + `<span data-roam-cycle>${esc(info.cycleText || "")}</span>`
         + `<span data-roam-actual>${esc(info.actualText || "")}</span>`
+        + `<span>捕获果 ${esc(model.rateNote || "无")}</span>`
         + `</div>`
-        + `<div class="roam-stats">`
-        + `<div><small>本次重开</small><b>${esc(model.attempts == null ? 0 : model.attempts)}</b></div>`
-        + `<div><small>累计尝试</small><b>${esc(model.tries && model.tries.total != null ? model.tries.total : "—")}</b></div>`
-        + `<div><small>捕获率</small><b>${esc(model.rateText || "—")}</b></div>`
-        + `<div><small>捕获果</small><b>${esc(model.rateNote || "无")}</b></div>`
-        + `</div>`
-        + `<ul class="roam-list">${rows}</ul>`
+        + `<p class="roam-note">${esc(model.note || "")}</p></details>`
+        + (rows ? `<details class="roam-disclosure" data-roam-disclosure="targets"><summary>游走列表</summary><ul class="roam-list">${rows}</ul></details>` : "")
         + (log
-          ? `<details class="roam-log-wrap" open><summary>日志 · ${(model.log || []).length}</summary>`
+          ? `<details class="roam-disclosure roam-log-wrap" data-roam-disclosure="log"><summary>最近日志 · ${(model.log || []).length}</summary>`
             + `<ol class="roam-log">${log}</ol></details>`
           : "")
-        + `<p class="roam-note">${esc(model.note || "")}</p>`
         + `</div>`;
     }
 
@@ -689,46 +721,17 @@
           + `</span>`)
         .join("");
 
-      const tagHtml = (tag, past) => past
-        ? `<span class="hunt-tag" data-kind="past">已过</span>`
-        : tag === "current"
-          ? `<span class="hunt-tag" data-kind="current">当前</span>`
-          : tag === "next"
-            ? `<span class="hunt-tag" data-kind="next">下一只</span>`
-            : "";
-
-      const nodeCells = nodes.map((node) => `<div class="hunt-node-cell"`
-        + ` data-type="${esc(node.type || "unknown")}"`
-        + ` data-key="${esc(node.key || node.index)}"`
-        + (node.shiny ? ` data-shiny="true"` : "")
-        + (node.status ? ` data-status="${esc(node.status)}"` : "")
-        + (node.past ? ` data-past="true"` : "")
-        + (!node.past && node.tag === "current" ? ` data-current="true"` : !node.past && node.tag === "next" ? ` data-next="true"` : "")
-        + ` role="button" tabindex="0" aria-expanded="false"`
-        + `>`
-        + `<div class="hunt-node-top"><span class="hunt-node-step">${esc(node.step)}</span>${tagHtml(node.tag, node.past)}`
-        + `<span class="hunt-node-more" aria-hidden="true"></span></div>`
-        + `<b class="hunt-node-main">${esc(node.main || "—")}</b>`
-        + (node.sub ? `<span class="hunt-node-sub">${esc(node.sub)}</span>` : "")
-        + (Array.isArray(node.detail) && node.detail.length
-          ? `<div class="hunt-node-detail">${node.detail.map((line) => `<span>${esc(line)}</span>`).join("")}</div>`
-          : "")
-        + `</div>`).join("");
-
-      const nodeLegend = nodes.some((node) => node.status)
-        ? `<div class="hunt-node-legend">`
-          + `<span><i data-status="shiny"></i>闪光</span>`
-          + `<span><i data-status="unseen"></i>未发现</span>`
-          + `<span><i data-status="seen"></i>已发现未收集</span>`
-          + `<span><i data-status="caught"></i>已收集</span>`
-          + `</div>`
-        : "";
-
       const nodesBlock = nodes.length
         ? `<div class="hunt-nodes">`
           + `<div class="hunt-nodes-head"><span>本章节点</span><b>${nodes.length}</b></div>`
-          + `<div class="hunt-node-grid">${nodeCells}</div>`
-          + nodeLegend
+          + `<div class="hunt-node-grid">${huntNodeRows(nodes)}</div>`
+          + (nodes.some((node) => node.status || node.shiny)
+            ? `<div class="hunt-node-legend">`
+              + `<span><i data-shiny="true" aria-hidden="true"></i>闪光</span>`
+              + `<span><i data-status="unseen" aria-hidden="true"></i>未发现</span>`
+              + `<span><i data-status="seen" aria-hidden="true"></i>已发现未收集</span>`
+              + `<span><i data-status="caught" aria-hidden="true"></i>已收集</span>`
+              + `</div>` : "")
           + `</div>`
         : "";
 
@@ -778,6 +781,9 @@
           + (data.nextShinyAdvice
             ? `<span class="hunt-next-advice">${esc(data.nextShinyAdvice)}</span>`
             : "")
+          + (data.nextShinyEstimated
+            ? `<span class="hunt-next-caveat">按普通战估算，群聚会改写</span>`
+            : "")
           + `</div>`
         : "";
 
@@ -816,21 +822,15 @@
       const n = (value) => (value == null ? 0 : value);
       const cards = Array.isArray(model.cards) ? model.cards : [];
 
-      const countsText = `现在能做 ${n(counts.ready)} · 等条件 ${n(counts.conditional)}`
-        + ` · 前置 ${n(counts.blocked)} · 已完成 ${n(counts.done)}`;
       const filterChip = (key, label, count, pressed) =>
         `<button class="quest-chip" type="button" data-quest-filter="${key}" aria-pressed="${pressed ? "true" : "false"}">`
         + `${label} ${n(count)}</button>`;
-      const summary = `<div class="quest-summary">`
-        + `<div class="quest-summary-top"><b class="quest-title">任务宝可梦</b>`
-        + `<span class="quest-counts">${esc(countsText)}</span></div>`
-        + `</div>`
-        + `<div class="quest-filters quest-status">`
+      const summary = `<div class="quest-filters quest-status" role="group" aria-label="任务状态">`
         + filterChip("all", "全部", cards.length, true)
-        + filterChip("ready", "现在能做", counts.ready, false)
+        + filterChip("ready", "可做", counts.ready, false)
         + filterChip("conditional", "等条件", counts.conditional, false)
-        + filterChip("blocked", "前置未完成", counts.blocked, false)
-        + filterChip("done", "已完成", counts.done, false)
+        + filterChip("blocked", "前置", counts.blocked, false)
+        + filterChip("done", "完成", counts.done, false)
         + `</div>`;
 
       const chipTag = (item) =>
@@ -910,34 +910,28 @@
         const progress = done ? "" : (card.progress || []).map(progressRow).join("");
         const singleJump = !done && !forms && !multiLocation && locations.length === 1
           ? jumpButton(locations[0]) : "";
-        const formsToggle = !done && forms
-          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
-            + `${esc(card.totalCount || entries.length)} 个形态 ▾</button>`
-            + `<ul class="quest-entries" data-quest-entries="${esc(card.id)}" hidden>`
-            + `${entries.map(entryRow).join("")}</ul>`
-          : "";
-        const locationToggle = !done && multiLocation
-          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">`
-            + `${esc(locations.length)} 个地点 ▾</button>`
-            + `<ul class="quest-locations" data-quest-entries="${esc(card.id)}" hidden>`
-            + `${locations.map(locationRow).join("")}</ul>`
-          : "";
+        const label = forms ? `${card.totalCount || entries.length} 个形态`
+          : multiLocation ? `${locations.length} 个地点` : "详情";
+        const next = done ? "" : card.next || card.statusReason;
+        const extra = (card.statusReason && card.statusReason !== next ? `<div class="quest-reason">${esc(card.statusReason)}</div>` : "")
+          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
+          + (card.detail ? `<div class="quest-detail">${esc(card.detail)}</div>` : "")
+          + (!done && forms ? `<ul class="quest-entries">${entries.map(entryRow).join("")}</ul>` : "")
+          + (!done && multiLocation ? `<ul class="quest-locations">${locations.map(locationRow).join("")}</ul>` : "");
+        const toggle = extra
+          ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">${esc(label)}</button>` : "";
         return `<div class="quest-card" data-id="${esc(card.id)}" data-status="${esc(card.status)}">`
           + `<img class="quest-art" src="${esc(assetUrl("mon", card.artId))}" alt="${esc(card.name)}">`
           + `<div class="quest-card-main">`
           + `<div class="quest-card-head"><span class="quest-no">#${esc(card.number)}</span>`
           + `<b class="quest-name">${esc(card.name)}</b>`
           + `<span class="quest-pill" data-status="${esc(card.status)}">${esc(card.statusLabel)}</span></div>`
-          + (card.statusReason ? `<div class="quest-reason">${esc(card.statusReason)}</div>` : "")
           + progress
-          + (chips ? `<div class="quest-chips">${chips}</div>` : "")
-          + (card.detail ? `<div class="quest-detail">${esc(card.detail)}</div>` : "")
-          + (card.next ? `<div class="quest-next">${esc(card.next)}</div>` : "")
+          + (next ? `<div class="quest-next">${esc(next)}</div>` : "")
           + missingRow(card.missing)
           + `</div>`
-          + singleJump
-          + formsToggle
-          + locationToggle
+          + ((toggle || singleJump) ? `<div class="quest-row-actions">${toggle}${singleJump}</div>` : "")
+          + (extra ? `<div class="quest-extra" data-quest-entries="${esc(card.id)}" hidden>${extra}</div>` : "")
           + `</div>`;
       };
 
@@ -951,7 +945,6 @@
         const groupCards = cards.filter((card) => card.status === group.status);
         if (!groupCards.length) return "";
         return `<section class="quest-group" data-quest-group="${group.status}">`
-          + `<h3 class="quest-group-title">${group.label} <span>${groupCards.length}</span></h3>`
           + `${groupCards.map(cardHtml).join("")}</section>`;
       }).join("");
       const empty = body
@@ -1133,6 +1126,9 @@
       };
       const scoreLine = (data, key) => key === "candy" && data?.ok && Number.isFinite(data.score)
         ? `<div class="rec-score">相对强度 ${Math.round(data.score)}</div>` : "";
+      const teamOrder = (data, section, key) => section.key === "candy"
+        ? teamGrid(data.team)
+        : `<details class="rec-order-details" data-rec-disclosure="${key}"><summary>出场顺序 · ${data.team.length} 只</summary>${teamGrid(data.team)}</details>`;
       const sectionHtml = (section) => {
         const data = section.data;
         const current = model?.current?.[section.key];
@@ -1141,7 +1137,7 @@
           ? (ctx.type ? `今日属性 ${esc(typeNames[ctx.type] || ctx.type)}` : "未读取当天属性")
           : (ctx.boss ? `首领 #${esc(ctx.boss)}` : "未读取当天首领");
         const currentBody = current?.ok
-          ? teamGrid(current.team) + predictionLine(current.prediction) + scoreLine(current, section.key)
+          ? predictionLine(current.prediction) + scoreLine(current, section.key) + teamOrder(current, section, "current")
           : `<div class="rec-state">${current?.ok === false ? esc(reasonText(current.reason)) : "点击小刷新读取当前队伍。"}</div>`;
         const currentHead = `<div class="rec-subhead"><b>当前队伍</b>`
           + `<button class="rec-current-refresh" data-rec-current-refresh type="button" title="刷新当前队伍预测" aria-label="刷新当前队伍预测">`
@@ -1154,7 +1150,7 @@
         } else if (data?.ok) {
           const warns = (data.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
           recommendedBody = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")
-            + teamGrid(data.team) + predictionLine(data.prediction) + scoreLine(data, section.key);
+            + predictionLine(data.prediction) + scoreLine(data, section.key) + teamOrder(data, section, "recommended");
         } else if (status === "computing") {
           recommendedBody = '<div class="rec-state">正在计算…</div>';
         } else {
@@ -1169,13 +1165,13 @@
             + `<button type="button" data-rec-fill-cancel>取消</button></div>`
           : "";
         return `<section class="rec-section" data-rec-section="${section.key}">`
-          + `<div class="rec-section-head"><h3>${section.title}</h3><span>${meta}${ctx.blockedReason === "played" ? " · 今日已完成" : ""}</span>`
+          + `<div class="rec-section-head"><span>${meta}${ctx.blockedReason === "played" ? " · 今日已完成" : ""}</span>`
           + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
           + currentHead + currentBody
           + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}</section>`;
       };
       return `<div class="recommend-view">`
-        + `<div class="rec-head"><div class="rec-tabs">${tabs}</div>`
+        + `<div class="rec-head"><div class="rec-tabs" role="group" aria-label="队伍视图">${tabs}</div>`
         + `<button class="rec-refresh" data-rec-refresh type="button"${status === "computing" ? " disabled" : ""} title="刷新推荐" aria-label="刷新推荐">${refresh}</button></div>`
         + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页后即可推荐"}</div>`
         + (status === "error" ? `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>` : "")

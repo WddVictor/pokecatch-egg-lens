@@ -173,6 +173,25 @@ test("huntPanel：本轮没有目标闪时明确说明，不假装即将到来",
   assert.doesNotMatch(html, /即将到来/);
 });
 
+test("huntPanel：群聚估算的野生节点带星号与说明", () => {
+  const html = comp.huntPanel(model({
+    nodes: [
+      {
+        key: "101:10", index: 10, step: 11, type: "wild", speciesId: 168,
+        main: "阿利多斯", estimated: true, tag: "next", shiny: false,
+        sub: "Lv.100 · N 102596",
+        detail: ["地点：Safari des Amis", "按普通战估算，群聚可能替换"],
+      },
+    ],
+  }));
+  const tile = html.match(/<button class="hunt-node-cell"[^>]*data-key="101:10"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.ok(tile, "节点使用原生按钮");
+  assert.match(tile, /data-estimated="true"/);
+  assert.match(tile, /aria-description="下一只 · 估算"/);
+  assert.match(tile, /阿利多斯<span class="hunt-node-est"/);
+  assert.match(html, /按普通战估算，群聚可能替换/);
+});
+
 test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置", () => {
   const inside = comp.huntPanel(model({
     target: { id: 25, name: "皮卡丘", number: "025" },
@@ -219,19 +238,34 @@ test("huntPanel：下一只闪显示不喂果/喂果两档、精确 N 与位置"
   assert.match(same, /推荐/);
 });
 
+test("huntPanel：群聚解锁后下一只闪仍显示 N，但标记为估算", () => {
+  const html = comp.huntPanel(model({
+    target: null,
+    targetShiny: null,
+    nextShinyEstimated: true,
+    nextShinyOptions: [
+      { key: "plain", label: "不喂果", active: true, n: 103396, distanceText: "还差 788 场", etaText: "约 5 小时", inRun: false, place: "", baseName: "", level: null },
+    ],
+    nodes: [],
+  }));
+  assert.match(html, /下一只闪（任意）/);
+  assert.match(html, /N 103396/);
+  assert.match(html, /按普通战估算，群聚会改写/);
+});
+
 test("huntPanel：无节点时保留空状态提示", () => {
   const html = comp.huntPanel(model({ nodeText: "等待游戏生成节点" }));
   assert.match(html, /class="hunt-node"/);
   assert.match(html, /等待游戏生成节点/);
 });
 
-test("huntPanel：节点可展开显示详情，野生状态有边框与图例", () => {
+test("huntPanel：闪光节点保留收集状态，图标和名称之外的信息放在详情中", () => {
   const html = comp.huntPanel(model({
     nodes: [
       {
-        key: "50:4", index: 4, step: 5, type: "wild", status: "unseen", statusText: "未发现",
-        main: "可达鸭", sub: "Lv.25 · N 81062", tag: "current", shiny: false,
-        detail: ["状态：未发现", "地点：Route 208", "N 81062"],
+        key: "50:4", index: 4, step: 5, type: "wild", speciesId: 54, status: "unseen", statusText: "未发现",
+        main: "可达鸭", sub: "Lv.25", tag: "current", shiny: true,
+        detail: ["地点：Route 208", "N 81062"],
       },
       {
         key: "50:5", index: 5, step: 6, type: "trainer", status: null,
@@ -240,12 +274,21 @@ test("huntPanel：节点可展开显示详情，野生状态有边框与图例",
       },
     ],
   }));
-  assert.match(html, /data-key="50:4"/);
-  assert.match(html, /data-status="unseen"/);
-  assert.match(html, /aria-expanded="false"/);
-  assert.match(html, /class="hunt-node-detail"/);
-  assert.match(html, /状态：未发现/);
-  assert.match(html, /地点：Route 208/);
+  const tile = html.match(/<button class="hunt-node-cell"[^>]*data-key="50:4"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.ok(tile, "节点使用原生按钮");
+  assert.match(tile, /data-shiny="true"/);
+  assert.match(tile, /data-status="unseen"/);
+  assert.match(tile, /aria-expanded="false"/);
+  assert.match(tile, /aria-description="当前 · 闪光 · 未发现"/);
+  assert.match(tile, /\/assets\/pokemon\/art\/still\/54\.png/);
+  assert.match(tile, /class="hunt-node-step">5<\/span>\s*<b class="hunt-node-main">可达鸭<\/b>/);
+  assert.doesNotMatch(tile, /Lv\.25|81062|Route 208|hunt-tag/);
+  const detailId = tile.match(/aria-controls="([^"]+)"/)[1];
+  const details = html.match(new RegExp(`<div class="hunt-node-detail" id="${detailId}" hidden>[\\s\\S]*?<\\/div>`))?.[0];
+  assert.ok(details, "节点按钮关联默认折叠的详情");
+  assert.match(details, /Lv\.25/);
+  assert.match(details, /地点：Route 208/);
+  assert.match(details, /N 81062/);
   assert.match(html, /class="hunt-node-legend"/);
   assert.match(html, /已发现未收集/);
   assert.match(html, /data-status="caught"/);
@@ -268,28 +311,28 @@ test("huntPanel：已过节点保留原卡片并单独标记，当前和下一�
       },
     ],
   }));
-  const cells = html.split('<div class="hunt-node-cell"').slice(1);
+  const cells = html.match(/<button class="hunt-node-cell"[\s\S]*?<\/button>/g);
   assert.equal(cells.length, 3);
   assert.match(cells[0], /data-past="true"/);
-  assert.match(cells[0], /data-kind="past">已过</);
+  assert.match(cells[0], /aria-description="已过 · 闪光 · 已发现未收集"/);
   assert.doesNotMatch(cells[0], /data-current=|data-next=/);
-  assert.doesNotMatch(cells[1], /data-past=|data-kind="past"/);
+  assert.doesNotMatch(cells[1], /data-past=|已过/);
   assert.match(cells[1], /data-current="true"/);
-  assert.doesNotMatch(cells[2], /data-past=|data-kind="past"/);
+  assert.doesNotMatch(cells[2], /data-past=|已过/);
   assert.match(cells[2], /data-next="true"/);
   assert.match(html, /本章节点/);
   assert.match(html, /金色可达鸭/);
 });
 
-test("huntPanel：当前节点和下一只野生用不同 tag 标出", () => {
+test("huntPanel：当前节点和下一只野生提供无障碍状态", () => {
   const html = comp.huntPanel(model({
     nodes: [
       { step: 12, type: "trainer", main: "训练家", sub: "Lv.22–23", shiny: false, tag: "current" },
       { step: 13, type: "wild", main: "甲", sub: "Lv.5 · N 100", shiny: false, tag: "next" },
     ],
   }));
-  assert.match(html, /data-kind="current"/);
-  assert.match(html, /data-kind="next"/);
+  assert.match(html, /aria-description="当前"/);
+  assert.match(html, /aria-description="下一只"/);
   assert.match(html, />甲</);
   assert.match(html, /data-current="true"/);
   assert.match(html, /data-next="true"/);

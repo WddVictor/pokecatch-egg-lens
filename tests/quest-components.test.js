@@ -20,15 +20,15 @@ const model = (cards) => ({
   cards,
 });
 
-test("quest components：摘要、筛选、分组和 ready 卡", () => {
+test("quest components：状态筛选和可展开的 ready 卡", () => {
   const html = comp.questChecklist(model([card()]));
-  assert.match(html, /任务宝可梦/);
+  assert.match(html, /role="group" aria-label="任务状态"/);
   assert.match(html, /现在能做/);
-  assert.match(html, /data-quest-filter="ready"/);
+  assert.match(html, /data-quest-filter="ready"[^>]*>可做 1/);
   assert.match(html, /data-quest-group="ready"/);
   assert.match(html, /#610/);
   assert.match(html, /牙牙/);
-  assert.match(html, /去刷碎牙/);
+  assert.match(html, /data-quest-entries="axew-nest" hidden>.*去刷碎牙/);
   assert.match(html, /集满 10 个碎牙/);
   assert.match(html, /data-dex-jump/);
   assert.match(html, /data-ch="72"/);

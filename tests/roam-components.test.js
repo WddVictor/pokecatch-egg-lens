@@ -45,16 +45,17 @@ test("roamPanel：目标选择、状态、统计与开始/停止", () => {
   assert.match(html, /class="roam-status" data-kind="here"/);
   assert.match(html, /雷公 在本章/);
   assert.match(html, /data-roam-live>城都 · 第2章 · 1:00/);
-  assert.match(html, /<select class="roam-target">/);
+  assert.match(html, /<select class="roam-target" aria-label="挂机目标">/);
   assert.match(html, /<option value="243" selected>雷公 · 城都 · 第2章<\/option>/);
   assert.match(html, /data-act="roam-start"/);
-  assert.match(html, /data-act="roam-stop" disabled/);
+  assert.doesNotMatch(html, /data-act="roam-stop"/);
   assert.match(html, /本次重开/);
   assert.match(html, /<b>2<\/b>/);
   assert.match(html, /累计尝试/);
   assert.match(html, /<b>5<\/b>/);
   assert.match(html, /6\.0%/);
   assert.match(html, /金色蔓莓果/);
+  assert.match(html, /<details class="roam-disclosure" data-roam-disclosure="settings">/);
   assert.match(html, /data-roam-limit="minutes"[^>]*value="0"/);
   assert.match(html, /data-roam-limit="attempts"[^>]*value="50"/);
   assert.match(html, /分钟 · 0 = 不限/);
@@ -73,10 +74,10 @@ test("roamPanel：roster 带目标、状态、倒计时与 aria-current", () => 
 
 test("roamPanel：运行中目标锁定、上限与滑条可调，启用停止", () => {
   const html = comp.roamPanel(model({ running: true }));
-  assert.match(html, /<select class="roam-target" disabled>/);
+  assert.match(html, /<select class="roam-target" aria-label="挂机目标" disabled>/);
   assert.doesNotMatch(html, /data-roam-limit="minutes"[^>]*disabled/);
   assert.doesNotMatch(html, /data-roam-limit="attempts"[^>]*disabled/);
-  assert.match(html, /data-act="roam-start" disabled/);
+  assert.doesNotMatch(html, /data-act="roam-start"/);
   assert.match(html, /data-act="roam-stop">停止/);
 });
 

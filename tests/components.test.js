@@ -147,12 +147,13 @@ const ratedRow = {
   effective: sim(false, false, 1 / 512),
 };
 
-test("tooltip：闪光用 shiny 图，含产出/孵化、亲本、两种概率、喂果窗口与第 k 颗", () => {
+test("tooltip：闪光图、孵化时间、亲本、两种概率、喂果窗口与第 k 颗", () => {
   const html = comp.tooltip(ratedRow);
   assert.match(html, /class="tip"/);
   assert.match(html, /shiny\/still\/133\.png/);
   assert.match(html, /伊布/);
-  assert.match(html, /周三 01:14 产出 · 05:14 孵化/);
+  assert.match(html, /周三 05:14 孵化/);
+  assert.doesNotMatch(html, /产出|4 小时|\+4h/);
   assert.match(html, /亲本/);
   assert.match(html, /伊布（普通）/);
   assert.match(html, /自然 0\.195% · 喂果 0\.391%/);

@@ -96,10 +96,9 @@ test("wiring：styles.js 有巡猎样式且无动画", () => {
 test("wiring：styles.js 有巡猎目标与节点网格样式", () => {
   assert.match(styles, /\.hunt-target-bar/);
   assert.match(styles, /\.hunt-node-grid/);
-  assert.match(styles, /\.hunt-node-cell\[data-shiny="true"\]/);
-  assert.match(styles, /\.hunt-node-cell\[data-type="trainer"\]/);
-  assert.match(styles, /\.hunt-node-cell\[data-status="unseen"\]/);
-  assert.match(styles, /\.hunt-node-cell\[data-open="true"\]/);
+  assert.match(styles, /\.hunt-node-row\{[^}]*grid-template-columns:repeat\(3,/);
+  assert.match(styles, /\.hunt-node-art/);
+  assert.match(styles, /\.hunt-node-cell\[aria-expanded="true"\]/);
   assert.match(styles, /\.hunt-node-detail/);
   assert.match(styles, /\.hunt-rate-opt\[data-active="true"\]/);
   assert.match(styles, /\.hunt-next-advice/);
@@ -107,34 +106,28 @@ test("wiring：styles.js 有巡猎目标与节点网格样式", () => {
   assert.match(content, /huntExpandedKey/);
   assert.match(content, /nextShinyAdvice/);
   assert.match(content, /\.hunt-node-cell/);
-  assert.match(styles, /\.hunt-tag/);
-  assert.match(styles, /\.hunt-tag\[data-kind="current"\]/);
-  assert.match(styles, /\.hunt-tag\[data-kind="next"\]/);
   assert.doesNotMatch(styles, /\banimation\s*:/);
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);
 });
 
-test("wiring：巡猎卡片用整圈状态边框，进度轮廓不覆盖闪光", () => {
-  for (const [status, color] of Object.entries({
-    unseen: "#8fb3ff",
-    seen: "#ffb37a",
-    caught: "#6f9a7a",
-    shiny: "#ffc24a",
-  })) {
-    const selector = new RegExp(`\\.hunt-node-cell\\[data-status="${status}"\\]\\{([^}]*)\\}`);
+test("wiring：巡猎底色表达收集状态，闪光边框与进度轮廓可叠加", () => {
+  for (const status of ["unseen", "seen", "caught"]) {
+    const selector = new RegExp(`\\.hunt-nodes \\[data-status="${status}"\\]\\{([^}]*)\\}`);
     const rule = styles.match(selector);
-    assert.ok(rule, `缺少 ${status} 状态边框`);
-    assert.match(rule[1], new RegExp(`border-color:${color}(?:;|$)`));
-    assert.doesNotMatch(rule[1], /border-(?:top|right|bottom|left)-color/);
+    assert.ok(rule, `缺少 ${status} 状态底色`);
+    assert.match(rule[1], /--hunt-node-fill:/);
+    assert.doesNotMatch(rule[1], /border/);
   }
-  assert.match(styles, /\.hunt-node-cell\[data-shiny="true"\]\{[^}]*border-color:#ffc24a/);
+  const shiny = styles.match(/\.hunt-nodes \[data-shiny="true"\]\{([^}]*)\}/);
+  assert.ok(shiny);
+  assert.match(shiny[1], /border-color:/);
+  assert.doesNotMatch(shiny[1], /background|--hunt-node-fill/);
   assert.match(styles, /\.hunt-node-cell\[data-past="true"\]\{[^}]*background:/);
-  assert.match(styles, /\.hunt-node-cell\[data-current="true"\]\{[^}]*outline:/);
-  assert.match(styles, /\.hunt-node-cell\[data-next="true"\]\{[^}]*outline:/);
+  assert.match(styles, /\.hunt-node-cell\[data-current="true"\][^{]*\{[^}]*outline:/);
+  assert.match(styles, /\.hunt-node-cell\[data-next="true"\][^{]*\{[^}]*outline:/);
   assert.doesNotMatch(styles, /\.hunt-node-cell\[data-current="true"\][^{]*\{[^}]*border-(?:top|right|bottom|left|)-?color/);
   assert.doesNotMatch(styles, /\.hunt-node-cell\[data-next="true"\][^{]*\{[^}]*border-(?:top|right|bottom|left|)-?color/);
-  assert.match(styles, /\.hunt-tag\[data-kind="past"\]/);
   assert.doesNotMatch(styles, /\banimation\s*:/);
   assert.doesNotMatch(styles, /\btransition\s*:/);
   assert.doesNotMatch(styles, /@keyframes/);
@@ -277,7 +270,8 @@ test("wiring：图鉴行动视图接线徽章、等条件筛选、路线重置�
   assert.match(content, /actionCounts\.chain/);
   assert.match(content, /可做 \$\{/);
   assert.match(content, /dexStatus === "waiting"/);
-  assert.match(content, /dexStatus === "forms"/);
+  assert.match(content, /dexFormsOnly = target\.checked/);
+  assert.match(content, /!dexFormsOnly \|\| item\.dataset\.forms === "1"/);
   assert.match(content, /status === "conditional" \|\| status === "blocked"/);
   assert.match(content, /item\.dataset\.forms/);
   assert.match(content, /if \(dexView === "route"\) dexStatus = "all";/);

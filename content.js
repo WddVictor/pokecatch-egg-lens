@@ -203,6 +203,7 @@
   let lastDexMinute = "";
   let lastDexHtml = "";
   let dexStatus = "all";
+  let dexFormsOnly = false;
   let dexView = "action";
   const openedDex = new Set();
   let lastQuestHtml = "";
@@ -341,7 +342,7 @@
     const field = key.slice(0, sep);
     const value = key.slice(sep + 1);
     for (const node of shadow.querySelectorAll(`[data-${field}]`)) {
-      if (node.dataset[field] === value) return node;
+      if (node.dataset[field] === value && node.getClientRects().length) return node;
     }
     return null;
   }
@@ -377,7 +378,9 @@
     const hatch = egg.hatchAt != null
       ? `${view.formatWeekdayTime(egg.hatchAt)} 孵化`
       : "孵化时间未知";
-    const remain = egg.remainingMs != null ? ` · 剩余 ${view.formatRemain(egg.remainingMs)}` : "";
+    const remain = egg.hatchAt != null
+      ? `<span class="tip-remain">${esc(laidRemainText(egg, Date.now()))}</span>`
+      : "";
     const parent = eggParent(egg);
     const mini = parent && parent.id != null
       ? `<img class="mini" src="${esc(components.assetUrl(parent.shiny ? "shiny" : "mon", parent.id))}" alt="">`
@@ -392,7 +395,7 @@
       + `<div class="tip-name"><b>${esc(name)}</b>${meta ? `<em>${esc(meta)}</em>` : ""}</div>`
       + `${shiny ? `<span class="pill gold">闪光</span>` : ""}`
       + `</div>`
-      + `<div class="tip-when">${esc(hatch)}${esc(remain)}</div>`
+      + `<div class="tip-when">${esc(hatch)}${remain}</div>`
       + parentRow
       + `<div class="tip-foot">槽内第 ${esc(index + 1)} 颗 · 点击钉住</div>`
       + `</div>`;
@@ -555,24 +558,36 @@
     updateBgSwitch();
   }
 
-  function footer(analysis) {
-    const count = analysis.currentEggs.length;
-    const parts = [`蛋槽 ${count}/${analysis.capacity}`];
-    if (analysis.nextLayAt == null) {
-      parts.push(!analysis.ditto || !analysis.parents.length ? "不会产蛋" : "蛋槽已满");
-    } else {
-      parts.push(`下一颗 ${view.formatWeekdayTime(analysis.nextLayAt)} 产出`);
-    }
-    if (analysis.timeline && analysis.timeline.length) {
-      parts.push("孵化再 +4h", "以下为按当前亲本与 k 的预测");
-    }
-    return `<div class="foot">${esc(parts.join(" · "))}</div>`;
+  function gridView(rows, expanded) {
+    if (!rows.length) return "";
+    const cells = rows.map((row) => components.eggCell(row));
+    const visible = cells.slice(0, 10).join("");
+    const more = cells.slice(10).join("");
+    return `<div class="egg-prediction-head"><b>未来 ${cells.length} 颗</b><span>产出时间</span></div>`
+      + `<div class="grid">${visible}</div>`
+      + (more ? `<details class="egg-more"${expanded ? " open" : ""}><summary>其余 ${cells.length - 10} 颗预测</summary><div class="grid">${more}</div></details>` : "");
   }
 
-  function gridView(analysis, rows) {
-    if (!analysis) return `<div class="empty">没有找到存档</div>`;
-    const cells = (rows || []).map((row) => components.eggCell(row)).join("");
-    return cells ? `<div class="grid">${cells}</div>` : "";
+  function laidRemainText(egg, now) {
+    const time = egg.hatchAt - now;
+    return ` · ${time > 0 ? `剩余 ${view.formatRemain(time)}` : "可孵化"}`;
+  }
+
+  function updateLaidCountdowns() {
+    const now = Date.now();
+    for (const chip of shadow.querySelectorAll(".laid-chip")) {
+      const egg = incubatingEggs[Number(chip.dataset.laid)];
+      if (egg?.hatchAt == null) continue;
+      const countdown = chip.querySelector(".laid-remain");
+      const text = view.formatRemain(egg.hatchAt - now);
+      if (countdown.textContent !== text) countdown.textContent = text;
+    }
+    const key = pinnedKey || activeKey;
+    const tip = shadow.querySelector(".tip-remain");
+    if (tip && key?.startsWith("laid:")) {
+      const text = laidRemainText(incubatingEggs[Number(key.slice(5))], now);
+      if (tip.textContent !== text) tip.textContent = text;
+    }
   }
 
   function updateBar(analysis) {
@@ -606,15 +621,14 @@
     const laidEl = shadow.querySelector(".laid-slot");
     const viewEl = shadow.querySelector(".view");
     const legendEl = shadow.querySelector(".legend-slot");
-    const footEl = shadow.querySelector(".foot-slot");
     const scrollTop = viewEl?.scrollTop ?? 0;
 
     if (actionEl) actionEl.innerHTML = components.actionBar(view.actionState(analysis, now));
-    if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now) : "";
+    if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now, analysis.capacity) : "";
     if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
-    if (footEl) footEl.innerHTML = analysis ? footer(analysis) : "";
+    shadow.querySelector(".egg-guide").hidden = !rows.length;
     if (viewEl) {
-      viewEl.innerHTML = gridView(analysis, rows);
+      viewEl.innerHTML = gridView(rows, !!viewEl.querySelector(".egg-more[open]"));
       viewEl.scrollTop = scrollTop;
     }
     updateBar(analysis);
@@ -622,9 +636,10 @@
   }
 
   function updateDexStatus() {
-    for (const chip of shadow.querySelectorAll("[data-dex-filter]")) {
-      chip.setAttribute("aria-pressed", String(chip.dataset.dexFilter === dexStatus));
-    }
+    const status = shadow.querySelector(".dex-status-select");
+    if (status) status.value = dexStatus;
+    const forms = shadow.querySelector("[data-dex-filter-forms]");
+    if (forms) forms.checked = dexFormsOnly;
     for (const tab of shadow.querySelectorAll("[data-dex-view]")) {
       tab.setAttribute("aria-pressed", String(tab.dataset.dexView === dexView));
     }
@@ -713,16 +728,16 @@
       return;
     }
 
-    const statusMatches = (status, hasForms) => {
+    const statusMatches = (status) => {
       if (dexStatus === "all") return true;
-      if (dexStatus === "forms") return hasForms === "1";
       if (dexStatus === "waiting") return status === "conditional" || status === "blocked";
       return status === dexStatus;
     };
     const items = shadow.querySelectorAll(".dex-action");
     let matches = 0;
     for (const item of items) {
-      const visible = statusMatches(item.dataset.status, item.dataset.forms)
+      const visible = statusMatches(item.dataset.status)
+        && (!dexFormsOnly || item.dataset.forms === "1")
         && (!query || String(item.dataset.search || "").includes(query));
       item.hidden = !visible;
       if (visible) matches++;
@@ -838,6 +853,7 @@
     dexView = "action";
     showScreen("dex");
     dexStatus = "all";
+    dexFormsOnly = false;
     updateDexStatus();
     shadow.querySelector(".dex-filter-query").value = name || `#${id}`;
     filterDex();
@@ -1139,7 +1155,11 @@
     const viewEl = shadow.querySelector(".roam-view");
     if (viewEl) {
       const top = viewEl.scrollTop;
+      const open = new Set([...viewEl.querySelectorAll("details[open]")].map((details) => details.dataset.roamDisclosure));
       viewEl.innerHTML = components.roamPanel(model);
+      for (const details of viewEl.querySelectorAll("details[data-roam-disclosure]")) {
+        details.open = open.has(details.dataset.roamDisclosure);
+      }
       viewEl.scrollTop = top;
     }
     updateRoamLive();
@@ -1424,6 +1444,7 @@
         n: battleHorde ? null : Math.max(0, hunt.readWildN(save).value - 1),
         place: currentNode && currentNode.name ? currentNode.name : "",
         name: huntName(currentEnemy.id),
+        speciesId: currentEnemy.id,
         baseId: huntBaseOf(currentEnemy.id),
         level: currentEnemy.level != null ? currentEnemy.level : null,
         shiny: !!currentEnemy.shiny,
@@ -1493,7 +1514,7 @@
         return null;
       }
     };
-    const canCompareNextShiny = !info.battleShiny && !hordePossible;
+    const canCompareNextShiny = !info.battleShiny;
     const plainFound = canCompareNextShiny ? scanNextShiny(plainRate) : null;
     const plainN = plainFound && plainFound.n != null ? plainFound.n : null;
     let berryFound = null;
@@ -1510,18 +1531,20 @@
       const n = found && found.n != null ? found.n : null;
       const distance = n != null ? Math.max(0, n - (found.start ?? 0)) : null;
       const runNode = n != null ? (runList.find((node) => node.n === n) || null) : null;
+      const runBase = runNode ? (runNode.base || runNode.estimateBase || null) : null;
       return {
         key,
         label,
         active,
         recommended: false,
+        estimated: hordePossible,
         n,
         distanceText: distance != null ? `还差 ${distance} 场` : "5 万场内没有",
         etaText: distance != null ? huntEta(distance, pace) : "",
         inRun: !!runNode,
         place: runNode ? (runNode.place || "") : "",
-        baseName: runNode && runNode.base ? huntName(runNode.base.id) : "",
-        level: runNode && runNode.base && runNode.base.level != null ? runNode.base.level : null,
+        baseName: runBase ? huntName(runBase.id) : "",
+        level: runBase && runBase.level != null ? runBase.level : null,
       };
     };
     const plainNext = optionOf("plain", "不喂果", plainFound, !berryActive);
@@ -1550,9 +1573,6 @@
     const startNode = adv && Number.isInteger(adv.node) ? adv.node : 0;
     const firstWildIndex = runEntries.length ? runEntries[0].nodeIndex : null;
     const itemProbabilities = typeof hunt.itemOdds === "function" ? hunt.itemOdds(info.chapterIndex) : [];
-    const itemSub = itemProbabilities.slice(0, 2)
-      .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
-      .join(" · ");
     const itemDetail = itemProbabilities
       .map((entry) => `${huntItemName(entry.key)} ${huntPct(entry.p)}`)
       .join(" · ");
@@ -1560,14 +1580,13 @@
       ? (node.lv[0] === node.lv[1] ? `Lv.${node.lv[0]}` : `Lv.${node.lv[0]}–${node.lv[1]}`)
       : "");
     const hasKey = (map, id) => !!(map && id != null && Object.prototype.hasOwnProperty.call(map, id));
-    const statusOf = (baseId, shiny) => {
-      if (shiny) return "shiny";
+    const statusOf = (baseId) => {
       if (baseId == null) return null;
       if (hasKey(save && save.dex, baseId)) return "caught";
       if (hasKey(save && save.seen, baseId)) return "seen";
       return "unseen";
     };
-    const STATUS_NAMES = { shiny: "闪光", unseen: "未发现", seen: "已发现未收集", caught: "已收集" };
+    const STATUS_NAMES = { unseen: "未发现", seen: "已发现未收集", caught: "已收集" };
     const nodes = advNodes.map((node, index) => {
       if (!node) return null;
       if (index < startNode) {
@@ -1595,29 +1614,35 @@
       const place = node.name || "";
       const detail = [];
       let main = "";
+      let speciesId = null;
       let sub = "";
       let shiny = false;
       let n = null;
       let targetProbability = "";
       let status = null;
+      let estimated = false;
       if (type === "wild") {
         let baseId = null;
         if (isCurrent && current) {
           main = current.name || "野生";
+          speciesId = current.speciesId;
           n = current.n;
           shiny = !!current.shiny;
           baseId = current.baseId != null ? current.baseId : null;
           sub = current.level != null ? `Lv.${current.level}` : "";
           if (place) detail.push(`地点：${place}`);
-          detail.push(`当前战斗${current.level != null ? ` · Lv.${current.level}` : ""}`);
           if (battleHorde) detail.push(`${battleHorde.size} 只群聚`);
         } else if (run) {
           const base = run.base || null;
-          main = base ? huntName(base.id) : "野生";
+          const estimate = base ? null : (run.estimateBase || null);
+          const displayBase = base || estimate;
+          estimated = !base && !!estimate;
+          main = displayBase ? huntName(displayBase.id) : "野生";
+          speciesId = displayBase?.id ?? null;
           n = run.n;
           shiny = !!run.shiny;
-          baseId = base ? huntBaseOf(base.id) : null;
-          sub = base && base.level != null ? `Lv.${base.level}` : "";
+          baseId = displayBase ? huntBaseOf(displayBase.id) : null;
+          sub = displayBase && displayBase.level != null ? `Lv.${displayBase.level}` : "";
           if (target && base) {
             const probability = huntChainProbability(run, target.id);
             if (probability != null && probability > 0) targetProbability = huntPct(probability);
@@ -1625,17 +1650,19 @@
           if (place) detail.push(`地点：${place}`);
           if (run.predictionUnavailable === "horde-possible") {
             shiny = false;
-            detail.push("到达时生成，可能遇到群聚");
+            detail.push(estimated ? "按普通战估算，群聚可能替换" : "到达时生成，可能遇到群聚");
           } else if (run.predictionUnavailable && !base) {
             detail.push("到达时确认物种与等级");
           }
-          if (Array.isArray(run.stages) && run.stages.length) {
-            detail.push(`可能形态：${run.stages
+          const stages = estimated ? run.estimateStages : run.stages;
+          if (Array.isArray(stages) && stages.length) {
+            detail.push(`可能形态：${stages
               .map((stage) => `${huntName(stage.id)} ${huntPct(stage.p)}`)
               .join(" · ")}`);
           }
         } else if (node.roamer) {
-          main = `游走 ${huntName(node.roamer)}`;
+          main = huntName(node.roamer);
+          speciesId = node.roamer;
           baseId = huntBaseOf(node.roamer);
           if (place) detail.push(`地点：${place}`);
           detail.push("游走战不消耗 N");
@@ -1643,28 +1670,23 @@
           main = "野生";
           if (place) detail.push(`地点：${place}`);
         }
-        status = statusOf(baseId, shiny);
-        if (status) detail.unshift(`状态：${STATUS_NAMES[status]}`);
-        if (n != null) sub = [sub, `N ${n}`].filter(Boolean).join(" · ");
-        if (targetProbability) sub = [sub, `目标 ${targetProbability}`].filter(Boolean).join(" · ");
+        status = statusOf(baseId);
         if (n != null) detail.push(`N ${n}`);
         if (targetProbability) detail.push(`目标概率：${targetProbability}`);
       } else if (type === "trainer") {
         main = node.gymTrainer ? "道馆训练家" : "训练家";
         sub = levelRange(node);
         if (place) detail.push(`地点：${place}`);
-        if (sub) detail.push(sub);
         detail.push("队伍到达时随机生成");
       } else if (type === "gym") {
         main = "道馆";
-        sub = node.gym && node.gym.leader ? node.gym.leader : "";
         if (place) detail.push(`地点：${place}`);
         if (node.gym && node.gym.leader) detail.push(`馆主：${node.gym.leader}`);
       } else if (type === "item") {
         const find = node.find || null;
         if (find && find.item) {
           main = huntItemName(find.item);
-          sub = +find.n > 1 ? `×${find.n}` : "确定";
+          if (+find.n > 1) sub = `×${find.n}`;
           detail.push("已确定");
         } else if (find && find.money != null) {
           main = "金钱";
@@ -1678,13 +1700,11 @@
               return `${huntItemName(key)} ${probability != null ? huntPct(probability) : ""}`.trim();
             });
           main = "道具";
-          sub = lootList.slice(0, 2).join(" · ");
-          detail.push(`普通道具：${itemDetail}`);
+          if (itemDetail) detail.push(`普通道具：${itemDetail}`);
           detail.push(`特殊掉落：${lootList.join(" · ") || "已获得"}`);
         } else {
           main = "道具";
-          sub = itemSub;
-          detail.push(`候选：${itemDetail}`);
+          if (itemDetail) detail.push(`候选：${itemDetail}`);
           detail.push("到达时随机抽取");
         }
         if (place) detail.unshift(`地点：${place}`);
@@ -1704,7 +1724,7 @@
         const questEntry = node.once ? questEntryOf(node.once) : null;
         const named = questEntry?.name || (node.id != null ? huntName(node.id) : null);
         main = named && named !== "—" ? named : "定点";
-        sub = "定点";
+        speciesId = questEntry?.art ?? node.id ?? null;
         if (place) detail.push(`地点：${place}`);
         detail.push(node.once ? "本关定点 · 已生成" : "定点遭遇");
       } else if (type === "event") {
@@ -1724,11 +1744,13 @@
         type,
         place,
         main,
+        speciesId,
         sub,
         detail,
         status,
         statusText: status ? STATUS_NAMES[status] : "",
         shiny,
+        estimated,
         n,
         targetProbability,
         tag: isCurrent ? "current" : (index === firstWildIndex ? "next" : null),
@@ -1768,6 +1790,7 @@
       targetShiny,
       nextShinyOptions,
       nextShinyAdvice,
+      nextShinyEstimated: hordePossible,
       distanceText: "",
       nodeText,
       rateText,
@@ -1785,6 +1808,13 @@
     };
   }
 
+  function setHuntNodeExpanded(cell, expanded) {
+    const detail = shadow.getElementById(cell.getAttribute("aria-controls"));
+    cell.setAttribute("aria-expanded", String(expanded));
+    detail.hidden = !expanded;
+    return detail;
+  }
+
   function renderHunt(save) {
     const model = huntModel(save);
     const key = JSON.stringify(model);
@@ -1794,15 +1824,15 @@
     const results = shadow.querySelector(".hunt-results");
     if (!viewEl || !results) return;
     const top = viewEl.scrollTop;
+    const focusedKey = shadow.activeElement?.matches(".hunt-node-cell") ? shadow.activeElement.dataset.key : null;
     results.innerHTML = components.huntPanel(model);
     if (huntExpandedKey != null) {
-      const open = results.querySelector(`.hunt-node-cell[data-key="${huntExpandedKey}"]`);
-      if (open) {
-        open.setAttribute("data-open", "true");
-        open.setAttribute("aria-expanded", "true");
-      } else {
-        huntExpandedKey = null;
-      }
+      const open = results.querySelector(`.hunt-node-cell[data-key="${CSS.escape(huntExpandedKey)}"]`);
+      if (open) setHuntNodeExpanded(open, true);
+      else huntExpandedKey = null;
+    }
+    if (focusedKey != null) {
+      results.querySelector(`.hunt-node-cell[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
     }
     viewEl.scrollTop = top;
   }
@@ -3553,7 +3583,7 @@
     const title = screen === "eggs"
       ? "蛋镜"
       : screen === "dex"
-        ? "图鉴行动清单"
+        ? "图鉴"
         : screen === "roam"
           ? "游走挂机"
           : screen === "hunt"
@@ -3653,8 +3683,7 @@
           <div class="action"></div>
           <div class="laid-slot"></div>
           <div class="view"></div>
-          <div class="legend-slot"></div>
-          <div class="foot-slot"></div>
+          <details class="egg-guide" hidden><summary>图标说明</summary><div class="legend-slot"></div></details>
         </div>
         <div class="dex-view" hidden>
           <div class="dex-filters" hidden>
@@ -3663,7 +3692,7 @@
               <option value="all">全地图</option>
               ${Object.entries(dexRegions).map(([key, name]) => `<option value="${key}">${esc(name)}</option>`).join("")}
             </select>
-            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="搜索宝可梦 / 形态 / 编号 / 地点">
+            <input class="dex-filter-query" type="search" aria-label="搜索缺失宝可梦" placeholder="名称 / 编号 / 地点">
           </div>
           <div class="dex-results"></div>
         </div>
@@ -3696,6 +3725,16 @@
     });
     setupPositionDragging();
     setupPanelResizing();
+    const panelObserver = new ResizeObserver(() => {
+      if (!screen || positionDrag || panelResize) return;
+      applyAssistantPosition();
+      const key = pinnedKey || activeKey;
+      if (!key) return;
+      const anchor = anchorForKey(key);
+      if (anchor) positionTip(anchor);
+      else unpinAndHide();
+    });
+    panelObserver.observe(shadow.querySelector(".panel"));
     applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
@@ -3745,6 +3784,16 @@
         shadow.querySelector(`[${attribute}]`)?.focus();
         return;
       }
+      if (target.matches(".dex-status-select")) {
+        dexStatus = target.value;
+        filterDex();
+        return;
+      }
+      if (target.matches("[data-dex-filter-forms]")) {
+        dexFormsOnly = target.checked;
+        filterDex();
+        return;
+      }
       const select = target.closest(".roam-target");
       if (select) {
         if (!roamBot.running) setRoamTarget(Number(select.value));
@@ -3773,31 +3822,16 @@
         return;
       }
     });
-    shadow.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      const target = event.target instanceof Element ? event.target : null;
-      const nodeCell = target && target.closest(".hunt-node-cell");
-      if (!nodeCell) return;
-      event.preventDefault();
-      nodeCell.click();
-    });
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
       const nodeCell = target.closest(".hunt-node-cell");
       if (nodeCell) {
-        const key = nodeCell.getAttribute("data-key");
-        const isOpen = nodeCell.getAttribute("data-open") === "true";
-        shadow.querySelectorAll('.hunt-node-cell[data-open="true"]').forEach((cell) => {
-          cell.removeAttribute("data-open");
-          cell.setAttribute("aria-expanded", "false");
-        });
-        if (isOpen) {
-          huntExpandedKey = null;
-        } else {
-          nodeCell.setAttribute("data-open", "true");
-          nodeCell.setAttribute("aria-expanded", "true");
-          huntExpandedKey = key;
+        const open = shadow.querySelector('.hunt-node-cell[aria-expanded="true"]');
+        if (open) setHuntNodeExpanded(open, false);
+        huntExpandedKey = open === nodeCell ? null : nodeCell.dataset.key;
+        if (huntExpandedKey != null) {
+          setHuntNodeExpanded(nodeCell, true).scrollIntoView({ block: "nearest" });
         }
         return;
       }
@@ -3910,13 +3944,6 @@
       const questDex = target.closest("[data-quest-dex]");
       if (questDex) {
         openDexFor(questDex.dataset.region, Number(questDex.dataset.questDex), questDex.dataset.name);
-        return;
-      }
-      const dexFilter = target.closest("[data-dex-filter]");
-      if (dexFilter) {
-        dexStatus = dexFilter.dataset.dexFilter;
-        updateDexStatus();
-        filterDex();
         return;
       }
       const dexViewTab = target.closest("[data-dex-view]");
@@ -4059,9 +4086,9 @@
     const text = readSaveText();
     const changed = text !== lastSaveText;
     if (screen === "eggs") {
-      if (!changed) return;
-      const save = parseSave(text);
-      if (engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
+      const save = changed ? parseSave(text) : lastSave;
+      if (changed && engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
+      else updateLaidCountdowns();
     } else if (screen === "dex") {
       const now = new Date();
       const minute = `${now.getHours()}:${now.getMinutes()}`;

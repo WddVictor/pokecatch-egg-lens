@@ -736,7 +736,7 @@ test("activePool：wild-model 使用天气/条件池", () => {
   assert.ok(dry.pool.length > 0);
 });
 
-test("Horde-ready runs keep ordinary wild slots and omit the future species and level", () => {
+test("Horde-ready runs keep ordinary wild slots and expose an estimate", () => {
   const hunt = makeHunt({ wildData, qs: () => 0 });
   const node = { type: "wild", name: "Route 43", pool: [{ id: 161, min: 20, max: 25, w: 1 }] };
   const save = baseSave({
@@ -745,8 +745,28 @@ test("Horde-ready runs keep ordinary wild slots and omit the future species and 
   });
   const result = hunt.upcomingWild(save, NOW);
   assert.deepEqual(result.nodes.map(({ n, base, stages }) => [n, base, stages]), [[35, null, []], [36, null, []]]);
+  assert.deepEqual(
+    result.nodes.map(({ estimateBase, estimateStages }) => [estimateBase, estimateStages]),
+    [
+      [{ id: 161, level: 20, min: 20, max: 25 }, [{ id: 161, p: 1 }]],
+      [{ id: 161, level: 20, min: 20, max: 25 }, [{ id: 161, p: 1 }]],
+    ],
+  );
   assert.equal(hunt.mapNode(save, 1, NOW).nodeIndex, 1);
   assert.equal(hunt.analyze(save, NOW, { targetId: 161 }).targetShiny, null);
+});
+
+test("Horde-ready town special encounters stay single and keep a base prediction", () => {
+  const hunt = makeHunt({ wildData, qs: () => 0 });
+  const node = { type: "wild", name: "Town", town: true, special: true, pool: [{ id: 161, min: 20, max: 25, w: 1 }] };
+  const save = baseSave({
+    travel: { to: ["kalos"] },
+    adv: { unlocked: 84, nodes: [node] },
+  });
+  const [entry] = hunt.upcomingWild(save, NOW).nodes;
+  assert.equal(entry.predictionUnavailable, undefined);
+  assert.deepEqual(entry.base, { id: 161, level: 20, min: 20, max: 25 });
+  assert.equal(entry.estimateBase, undefined);
 });
 
 test("a shiny member other than the lead is detected in an active Horde", () => {

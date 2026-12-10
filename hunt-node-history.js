@@ -45,7 +45,7 @@
         // ordinary state must not be overwritten by a previous shiny battle.
         const enriched = { ...node };
         if (previous) {
-          for (const field of ["main", "sub", "status", "statusText", "shiny", "n", "targetProbability"]) {
+          for (const field of ["main", "speciesId", "sub", "status", "statusText", "shiny", "estimated", "n", "targetProbability"]) {
             if (!enriched[field] && previous[field]) enriched[field] = previous[field];
           }
           if ((!Array.isArray(enriched.detail) || !enriched.detail.length) && previous.detail) {
@@ -84,6 +84,7 @@
           status: saved.status || null,
           statusText: saved.statusText || "",
           shiny: !!saved.shiny,
+          estimated: !!saved.estimated,
           n: saved.n == null ? null : saved.n,
           targetProbability: saved.targetProbability || "",
           past,

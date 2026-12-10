@@ -579,12 +579,17 @@
         const pool = activePool(node, chapterIndex, now, conditions, save, model);
         const region = officialRegions.get(chapter?.region);
         const unavailable = pool.predictionUnavailable
-          || (hordePossible && !node.event ? "horde-possible" : null)
+          || (hordePossible && !node.event && !(node.town && node.special) ? "horde-possible" : null)
           || (wildData?.horde && (!region?.mythical || node.event) ? "regional-rules" : null)
           || (wildData?.horde && (!pool.pool.length || pool.approximate || pool.source === "chapter") ? "pool-unavailable" : null);
         // Keep the existing ordinary encounter preview only when its inputs
         // still apply. The Horde decision and its level are separate.
         const base = unavailable ? null : pickBase(pool.pool, seed, n, 1);
+        // Hordes are generated at battle start. Keep the normal-battle
+        // prediction as an explicitly-marked estimate instead of dropping it.
+        const estimateBase = unavailable === "horde-possible"
+          ? pickBase(pool.pool, seed, n, 1)
+          : null;
         list.push({
           nodeIndex,
           place,
@@ -594,6 +599,12 @@
           stages: base
             ? (model ? model.stageOdds(base.id, base.level, chapterIndex) : stageOdds(base.id, base.level, chapterIndex))
             : [],
+          ...(estimateBase ? {
+            estimateBase,
+            estimateStages: model
+              ? model.stageOdds(estimateBase.id, estimateBase.level, chapterIndex)
+              : stageOdds(estimateBase.id, estimateBase.level, chapterIndex),
+          } : {}),
           shiny,
           ...(base ? {} : { predictionUnavailable: unavailable || "pool-unavailable" }),
         });

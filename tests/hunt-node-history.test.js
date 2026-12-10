@@ -25,12 +25,13 @@ function merge(history, currentIndex, nodes, chapterIndex = 4, raw = rawNodes) {
 
 test("历史：战斗后保留最后一次可见内容并切走 tag", () => {
   const history = nodeHistory.create();
-  merge(history, 0, [card(0, { main: "小拉达", sub: "Lv.3 · N 42", n: 42, tag: "current" })]);
-  const inBattle = merge(history, 0, [card(0, { main: "闪光小拉达", sub: "Lv.4 · N 43", n: 43, shiny: true, tag: "current" })]);
+  merge(history, 0, [card(0, { main: "小拉达", speciesId: 19, sub: "Lv.3 · N 42", n: 42, tag: "current" })]);
+  const inBattle = merge(history, 0, [card(0, { main: "闪光小拉达", speciesId: 19, sub: "Lv.4 · N 43", n: 43, shiny: true, tag: "current" })]);
   assert.equal(inBattle[0].main, "闪光小拉达");
-  const merged = merge(history, 1, [card(1, { main: "训练家", tag: "current" }), card(2, { tag: "next" })]);
+  const merged = merge(history, 1, [card(0, { main: "" }), card(1, { main: "训练家", tag: "current" }), card(2, { tag: "next" })]);
   assert.equal(merged.length, 4);
   assert.equal(merged[0].main, "闪光小拉达");
+  assert.equal(merged[0].speciesId, 19);
   assert.equal(merged[0].sub, "Lv.4 · N 43");
   assert.equal(merged[0].shiny, true);
   assert.equal(merged[0].past, true);
@@ -98,6 +99,14 @@ test("历史：当前或未来节点的新事实不会被旧闪光和展示字�
   assert.equal(fresh[0].main, "新小拉达");
   assert.equal(fresh[0].n, 10);
   assert.equal(previous[0].n, 9);
+});
+
+test("历史：群聚估算标记随已过节点保留", () => {
+  const history = nodeHistory.create();
+  merge(history, 0, [card(0, { main: "阿利多斯", estimated: true, tag: "current" })]);
+  const merged = merge(history, 1, [card(0, { main: "" }), card(1, { main: "训练家", tag: "current" })]);
+  assert.equal(merged[0].estimated, true);
+  assert.equal(merged[1].estimated, false);
 });
 
 test("历史：重置后不恢复先前快照", () => {

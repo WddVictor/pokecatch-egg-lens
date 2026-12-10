@@ -38,7 +38,7 @@ test("dexChecklist：路线视图只列直接来源并保留视图切换", () =>
   assert.match(html, /全地图图鉴/);
   assert.match(html, /data-dex-view="action" aria-pressed="false"/);
   assert.match(html, /data-dex-view="route" aria-pressed="true"/);
-  assert.match(html, /按路线只列直接来源/);
+  assert.match(html, /仅列直接来源/);
   assert.match(html, /data-dex-route="kanto:0"/);
   assert.match(html, /dex-route-title">关都 · 灰色徽章/);
   assert.match(html, /dex-route-place-title">常青森林<span>1<\/span>/);
@@ -46,7 +46,7 @@ test("dexChecklist：路线视图只列直接来源并保留视图切换", () =>
   assert.match(html, /class="dex-jump" type="button" disabled title="通关联盟后地图显示"/);
   assert.match(html, /class="dex-route-row" data-status="ready"/);
   assert.match(html, /class="dex-route-name">妙蛙种子/);
-  assert.doesNotMatch(html, /data-dex-filter=/);
+  assert.doesNotMatch(html, /dex-status-select|data-dex-filter-forms/);
   assert.doesNotMatch(html, /data-dex-group=/);
 });
 
@@ -98,12 +98,12 @@ test("dexActions：分组、下一步、形态 chip 与字母格", () => {
       search: "479 洛托姆 加热洛托姆",
     }],
   });
-  assert.match(html, /data-dex-filter="chain"/);
-  assert.match(html, /data-dex-filter="waiting"[^>]*>等条件 5/);
-  assert.match(html, /data-dex-filter="forms"/);
-  assert.doesNotMatch(html, /data-dex-filter="conditional"/);
-  assert.doesNotMatch(html, /data-dex-filter="blocked"/);
-  assert.match(html, /data-dex-filter="all"[^>]*>全部 16/);
+  assert.match(html, /<option value="chain">先抓再进化 3/);
+  assert.match(html, /<option value="waiting">等条件 5/);
+  assert.match(html, /type="checkbox" data-dex-filter-forms/);
+  assert.doesNotMatch(html, /<option value="(?:conditional|blocked)"/);
+  assert.match(html, /<option value="all">全部 16/);
+  assert.match(html, /data-dex-ways="species:3" hidden>.*还差 11 级/);
   assert.match(html, /形态 1\/5/);
   assert.match(html, /形态 3\/5/);
   assert.match(html, /data-dex-group="chain"/);
@@ -154,7 +154,7 @@ test("dexActions：未知图腾字母格转义并标状态", () => {
   assert.match(html, /未知图腾 &lt;B&gt;/);
   assert.doesNotMatch(html, /未知图腾 <B>/);
   // 归属未知家族显示待确认，不显示未收录或暂无获取方式。
-  assert.match(html, /存档未记录形态归属，需在游戏中确认/);
+  assert.match(html, /存档缺少形态记录/);
 });
 
 test("dexActions：无下一步说明与形态详情", () => {
@@ -174,8 +174,8 @@ test("dexActions：无下一步说明与形态详情", () => {
       search: "412 结草儿 沙地",
     }],
   });
-  assert.match(html, /传说\/幻兽 · 本地资料未收录获取方式/);
-  assert.match(html, /存档未记录形态归属，需在游戏中确认/);
+  assert.match(html, /本地未收录获取方式/);
+  assert.match(html, /存档缺少形态记录/);
   assert.match(html, /存档未记录该形态/);
   assert.match(html, /data-dex-form="41201" data-status="pending"/);
   // 归属未知的形态家族不能说「本地资料暂无获取方式」。
@@ -263,7 +263,7 @@ test("dexActions 集成：真实模型渲染条件、特殊野外候选区域与
   // 已登记的结草儿家族：形态归属未知，必须显示待确认。
   const burmy = actionRowOf(html, "family:412");
   assert.match(burmy, /待确认/);
-  assert.match(burmy, /存档未记录形态归属，需在游戏中确认/);
+  assert.match(burmy, /存档缺少形态记录/);
   assert.doesNotMatch(burmy, /未收录|本地资料暂无获取方式/);
 });
 
