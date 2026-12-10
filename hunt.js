@@ -408,9 +408,9 @@
       return qs(`${seed}|wildsp|${n}|${salt}`);
     }
 
-    // The game consumes one wildsp roll for the regional mythical/Mew check
-    // before He on every ordinary wild node, so species and level use salt 1
-    // and 2 there. way nodes skip that check and use salt 0/1; saltOffset
+    // A region with a mythical roll consumes one wildsp roll before He, so
+    // ordinary species/level use salt 1/2 there. Kalos has no such roll and
+    // uses salt 0/1. way nodes always skip the mythical check; saltOffset
     // shifts the pair. phenom nodes have no base prediction.
     function pickBase(pool, seed, n, saltOffset = 0) {
       const entries = Array.isArray(pool) ? pool : [];
@@ -578,17 +578,18 @@
 
         const pool = activePool(node, chapterIndex, now, conditions, save, model);
         const region = officialRegions.get(chapter?.region);
+        const saltOffset = region?.mythical ? 1 : 0;
         const unavailable = pool.predictionUnavailable
           || (hordePossible && !node.event && !(node.town && node.special) ? "horde-possible" : null)
           || (wildData?.horde && (!region?.mythical || node.event) ? "regional-rules" : null)
           || (wildData?.horde && (!pool.pool.length || pool.approximate || pool.source === "chapter") ? "pool-unavailable" : null);
         // Keep the existing ordinary encounter preview only when its inputs
         // still apply. The Horde decision and its level are separate.
-        const base = unavailable ? null : pickBase(pool.pool, seed, n, 1);
+        const base = unavailable ? null : pickBase(pool.pool, seed, n, saltOffset);
         // Hordes are generated at battle start. Keep the normal-battle
         // prediction as an explicitly-marked estimate instead of dropping it.
         const estimateBase = unavailable === "horde-possible"
-          ? pickBase(pool.pool, seed, n, 1)
+          ? pickBase(pool.pool, seed, n, saltOffset)
           : null;
         list.push({
           nodeIndex,

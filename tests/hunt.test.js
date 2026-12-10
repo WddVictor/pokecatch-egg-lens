@@ -461,12 +461,27 @@ test("upcomingWild：普通野外用 salt+1，way 节点用 salt 0", () => {
     { type: "wild", name: "normal", pool },
     { type: "wild", name: "way", way: true, pool },
   ];
-  const hunt = makeHunt();
+  const hunt = makeHunt({ wildData });
   const save = baseSave({ wildN: 100, adv: { chapter: 15, node: 0, nodes, battle: null } });
   const result = hunt.upcomingWild(save, NOW);
   const seed = `${SEED.since}:${SEED.id}`;
   assert.deepEqual(result.nodes[0].base, hunt.pickBase(pool, seed, 100, 1));
-  assert.deepEqual(result.nodes[1].base, hunt.pickBase(pool, seed, 101, 0));
+  const wayResult = makeHunt().upcomingWild(save, NOW);
+  assert.deepEqual(wayResult.nodes[1].base, hunt.pickBase(pool, seed, 101, 0));
+});
+
+test("upcomingWild：卡洛斯没有地区幻兽检查，群聚估算用 salt 0", () => {
+  const pool = [
+    { id: 1, min: 2, max: 5, w: 50 },
+    { id: 4, min: 2, max: 5, w: 50 },
+  ];
+  const nodes = [{ type: "wild", name: "Route 2", pool }];
+  const hunt = makeHunt({ wildData });
+  const save = baseSave({ wildN: 100, adv: { chapter: 84, node: 0, nodes, battle: null } });
+  const result = hunt.upcomingWild(save, NOW);
+  const seed = `${SEED.since}:${SEED.id}`;
+  assert.deepEqual(result.nodes[0].estimateBase, hunt.pickBase(pool, seed, 100, 0));
+  assert.notDeepEqual(result.nodes[0].estimateBase, hunt.pickBase(pool, seed, 100, 1));
 });
 
 const POKEMON = { 1: { name: "种子" }, 2: { name: "草" }, 3: { name: "花" }, 25: { name: "皮卡丘" }, 26: { name: "雷丘" } };
