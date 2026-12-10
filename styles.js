@@ -38,7 +38,7 @@
 .panel-resize:focus-visible{outline:2px solid var(--gold);outline-offset:-3px;border-radius:4px}
 .panel[data-resizable="true"] .panel-resize{display:block}
 .panel[data-resizable="true"] .hunt-view{padding-bottom:30px}
-.panel[data-resizable="true"] :is(.recommend-slot,.under-progress-view){padding-bottom:30px}
+.panel[data-resizable="true"] .recommend-slot{padding-bottom:30px}
 .panel [hidden]{display:none}
 
 .bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);
@@ -438,7 +438,7 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .roam-toast[hidden],.dex-toast[hidden]{display:none}
 
 .hunt-view{min-height:0;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark;padding:14px}
-.recommend-slot,.under-progress-view{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark;padding:12px}
+.recommend-slot{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;color-scheme:dark;padding:12px}
 .rec-toast{position:absolute;left:10px;right:10px;bottom:10px;z-index:4;display:flex;align-items:center;gap:8px;
   padding:9px 10px;border:1px solid rgba(159,179,217,.55);border-radius:9px;background:rgba(16,18,24,.97);
   color:#dbe6ff;font-size:11px;line-height:1.4;box-shadow:0 12px 34px rgba(0,0,0,.55)}
@@ -664,12 +664,24 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-tab{flex:1;min-width:86px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:#181c25;color:var(--dim);font:inherit;font-size:11px;cursor:pointer}
 .rec-tab[aria-pressed="true"]{border-color:#e9b85f;color:#f5ddb0;background:#2a2418}
 .rec-updated{color:var(--dim);font-size:10px}
-.under-progress-list{display:grid;gap:8px;list-style:none;margin:0;padding:0}
-.under-progress-squad{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#12151c}
-.under-progress-squad header{display:flex;justify-content:space-between;gap:8px}
-.under-progress-floor{margin:3px 0;color:var(--gold);font-size:15px;font-weight:700}
+.under-predict{display:grid;gap:6px;margin-bottom:8px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:#1a1e27}
+.under-predict-controls{display:flex;gap:5px;flex-wrap:wrap}
+.under-predict-controls select,.under-predict-controls button{min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:5px;color:var(--text);background:#181c25;font:inherit;font-size:11px}
+.under-predict-controls button{margin-left:auto;color:#f5ddb0;border-color:#e9b85f;background:#2a2418;cursor:pointer}
+.under-predict-controls button:disabled{opacity:.55;cursor:default}
+.under-predict-team{display:grid;gap:2px;font-size:11px;padding-top:4px;border-top:1px solid var(--line)}
+.under-predict-team span,.under-predict-note{color:#b1b8c9}
+.under-predict-note{margin:0;font-size:11px}
+.under-sim-progress{display:grid;gap:4px}
+.under-sim-progress progress{width:100%;height:8px;accent-color:#e9b85f}
+.under-progress-list{display:grid;gap:5px;list-style:none;margin:0;padding:0}
+.under-progress-squad{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;
+  border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#1a1e27}
+.under-progress-squad header{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}
+.under-progress-floor{color:var(--gold);font-size:12px;font-weight:650;white-space:nowrap}
 .under-progress-empty{margin:0;text-align:center}
-.under-progress-empty,.under-progress-members,.under-progress-squad header span{color:var(--muted);font-size:12px}
+.under-progress-empty,.under-progress-members,.under-progress-squad header span{color:#b1b8c9;font-size:11px}
+.under-progress-members summary{cursor:pointer}
 .rec-refresh{position:relative;width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#181c25;color:#cfd2db;font:15px/1 system-ui,sans-serif;cursor:pointer}
 .rec-refresh:disabled{opacity:.55;cursor:default}
 .rec-refresh-ic{display:block}

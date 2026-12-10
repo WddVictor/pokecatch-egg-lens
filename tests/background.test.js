@@ -54,6 +54,88 @@ function makeChrome({ attachError = null } = {}) {
 
 const sender = { tab: { id: 7, url: SITE } };
 
+test("地下通道模拟只从游戏顶层页面发给本地程序", async () => {
+  const { chromeApi } = makeChrome();
+  const calls = [];
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    calls.push({ host, request });
+    return { ok: true, result: { start: 25 } };
+  };
+  const manager = background.create(chromeApi);
+  const request = { bay: 0, start: 25 };
+  const message = { type: "underground:predict", request };
+  assert.equal((await manager.handleMessage(message, { tab: { id: 3, url: "https://example.com/" } })).ok, false);
+  assert.equal((await manager.handleMessage(message, { ...sender, frameId: 2 })).ok, false);
+  assert.deepEqual(await manager.handleMessage(message, sender), { ok: true, result: { start: 25 } });
+  assert.deepEqual(calls, [{ host: "com.pokecatch_egg_lens.underground", request }]);
+});
+
+test("地下通道模拟在未注册本地程序时返回安装提示", async () => {
+  const { chromeApi } = makeChrome();
+  chromeApi.runtime.sendNativeMessage = async () => { throw new Error("Specified native messaging host not found."); };
+  const response = await background.create(chromeApi).handleMessage({ type: "underground:predict", request: {} }, sender);
+  assert.equal(response.ok, false);
+  assert.equal(response.code, "setup-required");
+  assert.match(response.error, /安装.*模拟器/);
+});
+
+test("只有游戏顶层页面可打开扩展自己的模拟器安装页", async () => {
+  const { chromeApi } = makeChrome();
+  const opened = [];
+  chromeApi.runtime.getURL = path => `chrome-extension://test-id/${path}`;
+  chromeApi.tabs.create = async ({ url }) => { opened.push(url); };
+  const manager = background.create(chromeApi);
+  const message = { type: "underground:setup", build: "4a1547283b" };
+  assert.equal((await manager.handleMessage(message, { ...sender, frameId: 2 })).ok, false);
+  assert.equal((await manager.handleMessage({ ...message, build: "https://example.org/file.pkg" }, sender)).ok, false);
+  assert.deepEqual(await manager.handleMessage(message, sender), { ok: true });
+  const url = new URL(opened[0]);
+  assert.equal(url.origin, "null");
+  assert.equal(url.hostname, "test-id");
+  assert.equal(url.pathname, "/underground-install.html");
+  assert.equal(url.searchParams.get("build"), message.build);
+  assert.equal(url.searchParams.get("download"), "1");
+  assert.equal(opened.length, 1);
+});
+
+test("安装状态只给原生程序发送版本指纹，不发送存档", async () => {
+  const { chromeApi } = makeChrome();
+  const sent = [];
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    sent.push(request);
+    return { ok: true, ready: true, managed: true, progress: true };
+  };
+  const manager = background.create(chromeApi);
+  const build = "4a1547283b";
+  assert.deepEqual(await manager.handleMessage({ type: "underground:status", build, save: {} }, sender),
+    { ok: true, installed: true, ready: true, progress: true });
+  assert.deepEqual(sent, [{ action: "status", build }]);
+});
+
+test("原生进度只回传给发起计算的顶层标签页，最终结果走原响应", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const draft = { stage: "scout", completed: 4, total: 12 };
+  const result = { ok: true, result: { samples: 24 } };
+  let onMessage;
+  let onDisconnect;
+  let closed = false;
+  chromeApi.runtime.connectNative = () => ({
+    onMessage: { addListener(listener) { onMessage = listener; } },
+    onDisconnect: { addListener(listener) { onDisconnect = listener; } },
+    postMessage(request) {
+      assert.deepEqual(request, { mode: "remaining", progress: true });
+      onMessage({ type: "progress", progress: draft });
+      onMessage(result);
+    },
+    disconnect() { closed = true; onDisconnect(); },
+  });
+  const manager = background.create(chromeApi);
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  assert.deepEqual(await manager.handleMessage({ type: "underground:predict", runId, request: { mode: "remaining" } }, sender), result);
+  assert.deepEqual(calls.messages, [{ tabId: 7, message: { type: "underground:progress", runId, progress: draft } }]);
+  assert.equal(closed, true);
+});
+
 test("开启：attach 1.3 并启用 focus emulation，重复开启不重复连接", async () => {
   const { chromeApi, calls } = makeChrome();
   const manager = background.create(chromeApi);

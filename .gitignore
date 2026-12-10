@@ -16,3 +16,4 @@ dev/roam-spike.js
 # 放 dev/local/pokecatch-app.js 与 dev/local/pokecatch-lang-zh.js；
 # 生成后的 dex-source-data.js / quest-data.js 才提交。
 dev/local/
+underground-predictor/dist/

@@ -1,0 +1,10 @@
+:root{color-scheme:light dark;font-family:system-ui,sans-serif}
+body{margin:0;padding:32px 20px;background:Canvas;color:CanvasText}
+main{max-width:560px;margin:6vh auto;padding:28px;border:1px solid GrayText;border-radius:14px}
+h1{margin:.25em 0 .6em;font-size:clamp(24px,5vw,32px)}
+ol{padding-inline-start:1.5em;line-height:1.75}
+.eyebrow,.note{font-size:.9em;color:GrayText}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.actions a,.actions button{padding:8px 12px;border:1px solid GrayText;border-radius:8px;background:ButtonFace;color:ButtonText;font:inherit;text-decoration:none;cursor:pointer}
+.actions a:hover,.actions button:hover{border-color:LinkText}
+.actions button:disabled{opacity:.55;cursor:wait}

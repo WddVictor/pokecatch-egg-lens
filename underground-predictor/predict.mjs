@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { endianness } from "node:os";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { bundlePath, checkBundle, prepareBundle } from "./bundle-cache.mjs";
+
+const MAX_INPUT = 8 * 1024 * 1024;
+const MAX_OUTPUT = 1024 * 1024;
+const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
+const READABLE = ["worker.mjs", "engine.mjs", "solver.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+  .map(file => fileURLToPath(new URL(file, import.meta.url)));
+
+async function predict(input, bundle, onProgress) {
+  if (process.platform !== "darwin") throw new Error("本地模拟器当前仅支持 macOS");
+  if (!bundle) throw new Error("请用 --bundle 指定本地官方游戏脚本");
+  const bundlePath = realpathSync(bundle);
+  return await new Promise((resolve, reject) => {
+    const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)",
+      process.execPath, "--experimental-permission", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
+      WORKER, bundlePath, ...(onProgress ? ["--progress"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("模拟超时，请用更少的采样次数重试"));
+    }, 120000);
+    let output = "";
+    let response;
+    function consume(line) {
+      const message = JSON.parse(line);
+      if (message.type === "progress") onProgress?.(message);
+      else response = message;
+    }
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", part => {
+      output += part;
+      if (output.length > MAX_OUTPUT) {
+        child.kill("SIGKILL");
+        reject(new Error("模拟输出超过上限"));
+        return;
+      }
+      try {
+        for (let end; (end = output.indexOf("\n")) !== -1;) {
+          consume(output.slice(0, end));
+          output = output.slice(end + 1);
+        }
+      } catch {
+        child.kill("SIGKILL");
+        reject(new Error("隔离模拟进程返回了无效结果"));
+      }
+    });
+    child.stderr.resume();
+    child.on("error", error => {
+      clearTimeout(timer);
+      reject(new Error(`无法启动隔离模拟进程（${error.code || "启动失败"}）`));
+    });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error("隔离模拟进程退出，请检查 Node.js 版本和本地脚本"));
+      try {
+        if (output) consume(output);
+        if (!response) throw new Error();
+        resolve(response);
+      }
+      catch { reject(new Error("隔离模拟进程返回了无效结果")); }
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+async function readNativeMessage() {
+  let data = Buffer.alloc(0);
+  for await (const part of process.stdin) {
+    data = Buffer.concat([data, part]);
+    if (data.length < 4) continue;
+    const size = endianness() === "LE" ? data.readUInt32LE() : data.readUInt32BE();
+    if (!size || size > MAX_INPUT) throw new Error("无效的模拟请求长度");
+    if (data.length >= size + 4) return data.subarray(4, size + 4);
+  }
+  throw new Error("模拟请求不完整");
+}
+
+function writeNativeMessage(message) {
+  const body = Buffer.from(JSON.stringify(message));
+  const header = Buffer.alloc(4);
+  if (endianness() === "LE") header.writeUInt32LE(body.length);
+  else header.writeUInt32BE(body.length);
+  process.stdout.write(Buffer.concat([header, body]));
+}
+
+async function runNative(input, { bundle, cache }) {
+  const { action, build, progress } = JSON.parse(input.toString("utf8"));
+  const managed = Boolean(cache && !bundle);
+  const game = bundle || (managed && build ? bundlePath(cache, build) : null);
+  if (action === "status" || action === "prepare") {
+    if (build !== undefined && (typeof build !== "string" || !/^[a-f0-9]{10}$/.test(build))) {
+      throw new Error("游戏版本指纹无效");
+    }
+    if (action === "prepare" && managed && build) await prepareBundle(cache, build);
+    const ready = Boolean(game && await checkBundle(game, build));
+    return { ok: true, ready, managed, progress: true };
+  }
+  if (managed && (!game || !await checkBundle(game, build))) {
+    return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
+  }
+  return predict(input, game, progress === true ? writeNativeMessage : undefined);
+}
+
+try {
+  const { values: options } = parseArgs({ allowPositionals: true, options: {
+    bundle: { type: "string" }, input: { type: "string" }, output: { type: "string" },
+    native: { type: "boolean" }, cache: { type: "string" }, help: { type: "boolean", short: "h" },
+  } });
+  if (options.native) {
+    try {
+      writeNativeMessage(await runNative(await readNativeMessage(), options));
+    } catch (error) {
+      writeNativeMessage({ ok: false, error: error.message });
+    }
+  } else if (options.help) {
+    process.stdout.write("用法: node underground-predictor/predict.mjs --bundle app.js --input case.json [--output result.json]\n");
+  } else {
+    if (!options.input) throw new Error("请用 --input 指定 JSON 输入文件");
+    const input = readFileSync(options.input);
+    if (input.length > MAX_INPUT) throw new Error("输入文件超过 8 MiB");
+    const response = await predict(input, options.bundle);
+    if (!response?.ok) throw new Error(response?.error || "地下通道模拟失败");
+    const text = JSON.stringify(response.result, null, 2) + "\n";
+    if (options.output) writeFileSync(options.output, text, { flag: "wx", mode: 0o600 });
+    else process.stdout.write(text);
+  }
+} catch (error) {
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+}

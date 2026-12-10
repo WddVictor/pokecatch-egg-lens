@@ -18,6 +18,12 @@
     return floor;
   }
 
+  function finalFloor(slot) {
+    if (Number.isFinite(slot.recalled)) return floorAt(slot, slot.recalled);
+    const total = slot.res?.floors;
+    return Number.isInteger(total) && total >= 0 ? total : null;
+  }
+
   function read(save, now = Date.now()) {
     const slots = save?.under?.slots;
     if (!Array.isArray(slots)) return [];
@@ -25,10 +31,9 @@
       if (!Number.isFinite(slot?.start)) return [];
       const recalled = Number.isFinite(slot.recalled);
       const finished = !recalled && Number.isFinite(slot.end) && now >= slot.end;
-      const total = slot.res?.floors;
-      const result = !recalled && Number.isInteger(total) && total >= 0 ? total : null;
-      const floor = finished && Number.isInteger(total) && total >= 0
-        ? total : floorAt(slot, recalled ? slot.recalled : now);
+      const recorded = finalFloor(slot);
+      const result = recalled ? null : recorded;
+      const floor = recalled || (finished && recorded !== null) ? recorded : floorAt(slot, now);
       const members = Array.isArray(slot.mons)
         ? slot.mons.flatMap((mon) => Number.isInteger(mon?.id) ? [mon.id] : [])
         : [];
@@ -43,5 +48,5 @@
     }).sort((left, right) => left.bay - right.bay);
   }
 
-  return { read };
+  return { read, finalFloor };
 });

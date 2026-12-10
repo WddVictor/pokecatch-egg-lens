@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.21.0",
-  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、活动队伍推荐和地下通道进度。",
+  "version": "0.27.0",
+  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、活动队伍推荐和地下通道层数预测。",
   "permissions": [
-    "debugger"
+    "debugger",
+    "nativeMessaging"
   ],
   "background": {
     "service_worker": "background.js"
@@ -22,6 +23,7 @@
         "battle-model.js",
         "recommend.js",
         "underground-progress.js",
+        "underground-request.js",
         "recommend-controller.js",
         "team-fill.js",
         "dex-planner.js",

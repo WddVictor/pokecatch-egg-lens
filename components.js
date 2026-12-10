@@ -969,11 +969,108 @@
         const reached = result !== null
           ? `最终到达 ${result} 层`
           : (floor === null ? "暂无最终层数" : `最终到达 ${floor} 层`);
-        return '<li class="under-progress-squad">'
-          + `<header><strong>队伍 ${bay + 1}</strong><span>${labels[status]}</span></header>`
+        const memberList = members.length > 3
+          ? `<details class="under-progress-members" data-rec-disclosure="squad-${bay}"><summary>${members.slice(0, 2).map(nameOf).map(esc).join("、")}等 ${members.length} 只</summary>${names}</details>`
+          : (names ? `<div class="under-progress-members">${names}</div>` : "");
+        return '<li class="under-progress-squad"><div>'
+          + `<header><strong>队伍 ${bay + 1}</strong><span>${labels[status]}</span></header>${memberList}</div>`
           + `<div class="under-progress-floor">${reached}</div>`
-          + (names ? `<div class="under-progress-members">${names}</div>` : "") + "</li>";
+          + "</li>";
       }).join("") + "</ul>";
+    }
+
+    function undergroundTeamNames(team, nameOf) {
+      return team.map(mon => `${mon.shiny ? "闪光" : ""}${nameOf(mon.id) || `#${mon.id}`} Lv.${mon.level}${mon.rank ? ` R${mon.rank}` : ""}`).join("、");
+    }
+
+    function undergroundSimulationProgress(progress) {
+      const labels = { loading: "正在启动本地模拟器", scout: "初筛队伍", sample: "模拟候选队伍", refine: "复算入围队伍", combine: "整理推荐结果" };
+      const label = labels[progress?.stage] || labels.loading;
+      const { total, completed, bay } = progress || {};
+      const determinate = Number.isInteger(total) && total > 0 && Number.isInteger(completed) && completed >= 0 && completed <= total;
+      const currentSlot = Number.isInteger(bay) && bay >= 0 && bay < 4 ? ` · 槽位 ${bay + 1}` : "";
+      return `<div class="under-sim-progress"><p class="under-predict-note">${label}${currentSlot}${determinate ? ` · ${completed} / ${total} 局` : ""}</p>`
+        + `<progress aria-label="${label}"${determinate ? ` value="${completed}" max="${total}"` : ""}></progress></div>`;
+    }
+
+    function undergroundRemainingPanel(model, nameOf) {
+      if (!model) return "";
+      const { empty, result, mode, status, message, setup } = model;
+      const busy = status === "computing" || status === "filling" || status === "busy";
+      const disabled = busy ? " disabled" : "";
+      const plan = result?.plans[mode];
+      const number = value => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+      const lootLine = rewards => `${number(rewards.shards)} 碎片 · ${number(rewards.money)} 金币`;
+      const tierNames = ["普通", "少见", "稀有", "传说", "至尊"];
+      const extras = rewards => {
+        const geodes = rewards.geodes.flatMap((count, index) => count ? [`${tierNames[index]} ${number(count)}`] : []);
+        const items = Object.values(rewards.items || {}).reduce((sum, count) => sum + count, 0);
+        return [geodes.length ? `晶洞：${geodes.join(" / ")}` : "",
+          items ? `其他道具 ${number(items)}` : "", rewards.fossils ? `化石 ${number(rewards.fossils)}` : "",
+          rewards.plates ? `石板 ${number(rewards.plates)}` : ""].filter(Boolean).join(" · ");
+      };
+      const reasons = { locked: "尚未解锁", "daily-limit": "今日派遣次数已用完", theme: "请先打开游戏地下通道生成主题",
+        start: "起始层不可用", team: "没有可用的合法三人队" };
+      const filled = new Set(plan?.slots.map(slot => slot.bay));
+      const unavailable = new Set(result?.unavailable.map(slot => slot.bay));
+      const omitted = result?.available.filter(bay => !filled.has(bay) && !unavailable.has(bay)) || [];
+      const setupLabel = { missing: "安装本地模拟器", prepare: "准备当前游戏版本", update: "更新本地模拟器进度支持", check: "检查本地模拟器" }[setup];
+      return '<div class="under-predict under-remaining">'
+        + `<div class="under-predict-controls"><strong>空闲槽位 ${empty} 个</strong><button type="button" data-under-remaining${!empty || busy ? " disabled" : ""}>${status === "computing" ? "计算中…" : "计算剩余槽位"}</button></div>`
+        + (setupLabel ? `<div class="under-predict-controls"><button class="under-setup" type="button" data-under-setup${disabled}>${setupLabel}</button></div>` : "")
+        + (status === "computing" ? undergroundSimulationProgress(model.progress) : "")
+        + (!empty ? '<p class="under-predict-note">没有未出发的槽位</p>' : "")
+        + (message ? `<p class="under-predict-note" role="status">${esc(message)}</p>` : "")
+        + (result ? `<div class="rec-tabs" role="group" aria-label="地下通道推荐目标">${[["climb", "冲层数"], ["loot", "总收益"]]
+          .map(([key, label]) => `<button class="rec-tab" type="button" data-under-mode="${key}" aria-pressed="${key === mode}"${disabled}>${label}</button>`).join("")}</div>`
+          + `<p class="under-predict-note">今日剩余 ${esc(result.remaining)} 次 · ${esc(result.samples)} 局采样${mode === "loot" ? " · 碎片优先" : ""}</p>`
+          + (plan?.slots.length ? `<div class="under-predict-team"><strong>整套预期：${esc(lootLine(plan.rewards))}</strong>`
+            + `<span>突破 ${esc(result.record)} 层纪录：约 ${esc(number(plan.recordChance * 100))}% · 最深一队中位数 ${esc(plan.peakMedian)} 层</span>`
+            + (extras(plan.rewards) ? `<span>${esc(extras(plan.rewards))}</span>` : "") + "</div>" : "")
+          + (plan?.slots || []).map(slot => `<div class="under-predict-team"><div class="under-predict-controls"><strong>槽位 ${esc(slot.bay + 1)} · ${esc(slot.theme)} · ${esc(slot.start)} 层起</strong>`
+            + `<button type="button" data-under-fill="${esc(slot.bay)}"${disabled}>一键填入</button></div>`
+            + `<span>${esc(undergroundTeamNames(slot.team, nameOf))}</span>`
+            + `<span>中位数 ${esc(slot.median)} 层 · P10–P90 ${esc(slot.p10)}–${esc(slot.p90)} 层 · 预计 ${esc(lootLine(slot.rewards))}</span>`
+            + (extras(slot.rewards) ? `<span>${esc(extras(slot.rewards))}</span>` : "") + "</div>").join("")
+          + result.unavailable.map(({ bay, reason }) => `<p class="under-predict-note">槽位 ${esc(bay + 1)}：${esc(reasons[reason] || "不可安排")}</p>`).join("")
+          + (omitted.length ? `<p class="under-predict-note">${esc(omitted.map(bay => `槽位 ${bay + 1}`).join("、"))} 未安排（剩余次数或可用队伍不足）</p>` : "") : "")
+        + "</div>";
+    }
+
+    function undergroundPredictionPanel(model, nameOf) {
+      if (!model) return "";
+      if (!model.bays.length) return '<p class="rec-state">暂无可选槽位</p>';
+      const busy = model.status === "computing";
+      const disabled = busy || model.status === "busy" ? " disabled" : "";
+      const bays = model.bays.map(({ bay, theme, occupied }) =>
+        `<option value="${bay}"${bay === model.bay ? " selected" : ""}>槽位 ${bay + 1}${theme ? ` · ${esc(theme)}` : ""}${occupied ? " · 已出发" : ""}</option>`).join("");
+      const starts = model.starts.map(start =>
+        `<option value="${start}"${start === model.start ? " selected" : ""}>${start} 层起</option>`).join("");
+      const themeSelect = model.themes ? `<select aria-label="假设洞窟主题" data-under-theme${disabled}>${Object.entries(model.themes)
+        .map(([key, label]) => `<option value="${esc(key)}"${key === model.theme ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>` : "";
+      const result = model.result;
+      const actual = result?.actual;
+      const record = actual && (actual.floor == null ? "暂无记录层数"
+        : `${actual.recalled ? "撤回时到达" : "最终到达"} ${actual.floor} 层`);
+      const describe = (title, row) => {
+        return `<div class="under-predict-team"><strong>${title}</strong><span>${esc(undergroundTeamNames(row.team, nameOf))}</span>`
+          + `<span>中位数 ${esc(row.median)} 层 · P10–P90 ${esc(row.p10)}–${esc(row.p90)} 层</span></div>`;
+      };
+      return '<div class="under-predict"><div class="under-predict-controls">'
+        + `<select aria-label="地下通道槽位" data-under-bay${disabled}>${bays}</select>`
+        + themeSelect
+        + `<select aria-label="地下通道起始层" data-under-start${model.occupied ? " disabled" : disabled}>${starts}</select>`
+        + `<button type="button" data-under-predict${disabled}>${busy ? "计算中…" : "计算推荐"}</button></div>`
+        + (busy ? undergroundSimulationProgress(model.progress) : "")
+        + (model.themes ? '<p class="under-predict-note">游戏尚未生成主题，可选择一个洞窟预估</p>' : "")
+        + (model.error ? `<p class="under-predict-note" role="status">${esc(model.error)}</p>` : "")
+        + (result ? (actual ? `<div class="under-predict-team"><strong>游戏记录</strong><span>${esc(record)}</span></div>` : "")
+          + (result.current ? describe(actual ? "已出发队伍 · 模拟" : "当前队", result.current) : "")
+          + (result.recommended ? describe(actual ? "推荐队 · 模拟" : "推荐队", result.recommended)
+            : '<p class="under-predict-note">盒子里暂无可用的推荐队伍</p>')
+          + `<p class="under-predict-note">${esc(result.theme)} · ${esc(result.start)} 层起 · ${result.seeds.length} 局 · ${actual ? "按出发设置模拟" : "出发前估计"}</p>`
+          + (result.currentUnavailable ? `<p class="under-predict-note">${actual ? "已出发队伍记录不完整" : "当前队伍有成员无法派遣"}</p>` : "") : "")
+        + "</div>";
     }
 
     function recommendPanel(model) {
@@ -992,14 +1089,20 @@
         "run-active": "今天的挑战进行中，队伍已锁定。",
         "no-team": "没有可参赛的宝可梦。",
       }[reason] || error || "暂时无法推荐");
-      const tab = model?.tab === "bloc" ? "bloc" : "candy";
+      const tab = model?.tab === "under" || model?.tab === "bloc" ? model.tab : "candy";
       const sections = [
         { key: "candy", title: "糖果工厂", size: 6, data: result?.candy, ctx: context?.candy },
-        { key: "bloc", title: "宝可方块首领", size: 10, data: result?.bloc, ctx: context?.bloc },
+        { key: "bloc", title: "方块首领", size: 10, data: result?.bloc, ctx: context?.bloc },
+        { key: "under", title: "地下通道" },
       ];
       const tabs = sections.map(({ key, title }) => {
         return `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${title}</button>`;
       }).join("");
+      if (tab === "under") {
+        return `<div class="recommend-view"><div class="rec-tabs" role="group" aria-label="队伍视图">${tabs}</div>`
+          + `<section data-rec-section="under">${undergroundRemainingPanel(model.remaining, model.nameOf)}${undergroundPredictionPanel(model.prediction, model.nameOf)}`
+          + `${undergroundProgressPanel(model.squads || [], model.nameOf)}</section></div>`;
+      }
       const refresh = status === "computing"
         ? `<span class="rec-spinner" data-rec-spinner aria-label="计算中"></span>`
         : `<span class="rec-refresh-ic" aria-hidden="true">↻</span>${stale ? '<i class="rec-stale" data-rec-stale></i>' : ""}`;

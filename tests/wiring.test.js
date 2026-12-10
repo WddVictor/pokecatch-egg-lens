@@ -374,20 +374,31 @@ test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {
   assert.match(content, /data-bb-team/);
   assert.match(content, /#recommend-toast/);
   assert.match(content, /showRecommendToast/);
-  assert.match(styles, /\.recommend-slot,\.under-progress-view\{[^}]*overflow-y:auto/);
+  assert.match(styles, /\.recommend-slot\{[^}]*overflow-y:auto/);
   assert.match(styles, /\.rec-toast\{/);
   assert.doesNotMatch(content, /renderRecommend\([^)]*\)\s*\{[^}]*recommendController\.refresh/s);
 });
 
-test("wiring：地下通道从独立入口读取已出发队伍", () => {
-  assert.match(content, /data-act="show-underground-progress"/);
-  assert.match(content, /case "show-underground-progress": showScreen\("underground-progress"\)/);
-  assert.match(content, /PokecatchUndergroundProgress\.read\(save\)/);
-  assert.match(content, /renderUndergroundProgress\(changed \? parseSave\(text\) : lastSave\)/);
+test("wiring：队伍页在地下通道 tab 读取已出发队伍", () => {
+  assert.match(content, /case "show-recommend": showScreen\("recommend"\)/);
+  assert.doesNotMatch(content, /show-underground-progress|renderUndergroundProgress/);
+  assert.match(content, /if \(recommendTab === "under"\) \{\s*const squads = self\.PokecatchUndergroundProgress\.read\(save\)/);
   assert.doesNotMatch(content, /fillUnderTeam|readUnderDomTeam|PokecatchBattleEngine/);
   const scripts = manifest.content_scripts[0].js;
   assert.ok(scripts.includes("underground-progress.js"));
   assert.ok(scripts.indexOf("underground-progress.js") < scripts.indexOf("content.js"));
   assert.ok(!scripts.includes("underground.js"));
   assert.ok(!scripts.includes("battle-engine.js"));
+});
+
+test("wiring：地下模拟从面板发给本机，并校验页面客户端版本", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(manifest.permissions.includes("nativeMessaging"));
+  assert.ok(scripts.includes("underground-request.js"));
+  assert.ok(scripts.indexOf("underground-request.js") < scripts.indexOf("content.js"));
+  assert.match(content, /requestModel\.pageBuild\(Array\.from\(document\.scripts/);
+  assert.match(content, /sendBgMessage\(\{ type: "underground:predict", request:/);
+  assert.match(content, /target\.closest\("\[data-under-predict\]"\)/);
+  assert.match(content, /self\.PokecatchBattleData\.pokemon\[id\]\?\.name \|\| engine\.nameOf\(id\)/);
+  assert.match(content, /const expedition = expeditionAt\(save, bay\)/);
 });

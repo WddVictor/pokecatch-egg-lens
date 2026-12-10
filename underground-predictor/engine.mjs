@@ -1,0 +1,110 @@
+import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
+import { createContext, runInContext } from "node:vm";
+
+const ENVIRONMENT = `
+  class Node {}
+  class CustomEvent {
+    constructor(type, options) { this.type = type; this.detail = options?.detail; }
+  }
+  const data = new Map();
+  const callbacks = new Map();
+  let timerId = 0;
+  const noop = () => {};
+  const drain = () => {
+    for (const [id, callback] of [...callbacks]) {
+      if (callbacks.delete(id)) callback();
+    }
+  };
+  Object.assign(globalThis, {
+    window: globalThis,
+    self: globalThis,
+    Node,
+    CustomEvent,
+    document: { readyState: "loading", hidden: false, documentElement: {}, addEventListener: noop },
+    location: { origin: "http://localhost", hostname: "localhost", pathname: "/", search: "", hash: "" },
+    navigator: { language: "fr", languages: ["fr"] },
+    LANG_PICK: { pref: "fr", lang: "fr", LANGS: ["fr"] },
+    performance: { now: () => Date.now() },
+    addEventListener: noop,
+    dispatchEvent: noop,
+    requestAnimationFrame: noop,
+    setTimeout(callback, delay, ...args) {
+      callbacks.set(++timerId, () => callback(...args));
+      return timerId;
+    },
+    clearTimeout(id) { callbacks.delete(id); },
+    setInterval: noop,
+    clearInterval: noop,
+    localStorage: {
+      getItem: key => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, String(value)),
+      removeItem: key => data.delete(key)
+    }
+  });
+`;
+
+export function loadEngine(source, request) {
+  const hash = createHash("sha256").update(source).digest("hex");
+  if (request.build && !hash.startsWith(request.build)) throw new Error("游戏版本不匹配，请更新模拟器的本地游戏脚本");
+  const clock = source.indexOf("a.TabLock=function");
+  const dex = source.indexOf("a.POKEDEX=", clock);
+  const end = source.indexOf("a.Events=function", dex);
+  if (!source.startsWith("(function(){") || clock < 0 || dex < 0 || end < 0) {
+    throw new Error("不支持此游戏脚本结构，请使用匹配版本的官方 app.js");
+  }
+  const context = createContext({}, { codeGeneration: { strings: false, wasm: false } });
+  const run = script => runInContext(script, context, { timeout: 5000 });
+  context.inputText = JSON.stringify(request.save);
+  context.requestTime = request.asOf;
+  run(ENVIRONMENT + "Date.now = () => requestTime;");
+  run(source.slice(0, clock) + "a.Clock={now:()=>requestTime};" + source.slice(dex, end)
+    + "globalThis.game = a;})();");
+  const { Game, Underground, CONFIG } = context.game;
+  if (typeof Underground?.simulate !== "function" || !CONFIG?.UNDERGROUND || !Game?.DEX) {
+    throw new Error("游戏脚本缺少地下通道模拟入口");
+  }
+  run(`
+    const state = JSON.parse(inputText);
+    state.trainer = { id: "10000", since: 1700000000000 };
+    localStorage.setItem(game.CONFIG.SAVE_KEY, JSON.stringify(state));
+    game.Game.setClock(requestTime);
+    game.Game.load();
+    game.Game.stopSaving();
+    localStorage.removeItem(game.CONFIG.SAVE_KEY);
+    delete globalThis.inputText;
+    callbacks.clear();
+  `);
+  const version = /a\.CHANGELOG=\[\{[^}]{0,300}?title:"[^"\r\n]*?v(\d+(?:\.\d+)+)/.exec(source)?.[1] ?? null;
+
+  async function simulate(team, theme, start, seed, withLoot = false) {
+    let settled = false;
+    let output;
+    let failure;
+    Underground.simulate(team, theme, start, seed).then(result => {
+      output = result;
+      settled = true;
+    }, error => {
+      failure = error;
+      settled = true;
+    });
+    while (!settled) {
+      await setImmediate();
+      if (!settled) run("drain()");
+    }
+    if (failure) throw failure;
+    if (!Number.isInteger(output?.floors) || output.floors < 0 || output.floors > CONFIG.UNDERGROUND.FLOORS) {
+      throw new Error("游戏模拟器未返回有效层数");
+    }
+    if (!withLoot) return output.floors;
+    if (typeof Underground.lootSum !== "function" || !output.loot) throw new Error("游戏脚本未返回地下通道战利品");
+    return { floors: output.floors, loot: Underground.lootSum({ res: output }, output.floors) };
+  }
+
+  function setTime(time) {
+    context.requestTime = time;
+    Game.setClock(time);
+  }
+
+  return { game: context.game, simulate, setTime, hash, version };
+}

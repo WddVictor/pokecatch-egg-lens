@@ -1,0 +1,339 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { tmpdir, endianness } = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const requestShape = require("../underground-request.js");
+
+const cli = path.join(__dirname, "../underground-predictor/predict.mjs");
+const installer = path.join(__dirname, "../underground-predictor/install.mjs");
+const bundle = `(function(){
+const a = {};
+a.TabLock=function(){throw Error("browser boot")};
+a.POKEDEX=[1,4,7,25,150,151,152,153,154,155,156,157,158];
+a.CONFIG={SAVE_KEY:"test-save",UNDERGROUND:{FLOORS:1000}};
+a.Game={
+  DEX:Object.fromEntries(a.POKEDEX.map(id=>[id,{types:["normal"]}])),
+  load(){this.S=JSON.parse(localStorage.getItem("test-save"));},
+  setClock(){},stopSaving(){},
+  statsOf(mon){return {hp:100,atk:mon.id,spa:mon.id,def:100,spd:100};},
+  bestMoveAgainst(){return {power:50,acc:100,cat:"phys",type:"normal"};},
+  holdsOne(team,mon){return team.includes(mon.uid);}
+};
+a.Underground=function(){return {
+  themeOf:key=>({key,types:["normal"]}), theme:()=>({key:"volcanic",types:["normal"]}),
+  starts:()=>[1,25], why:()=>null, unlocked:()=>true, slotsMax:()=>a.Game.S.under.extra ? a.Game.S.under.extra+1 : 2,
+  left:()=>Math.max(0, 8-(a.Game.S.under.sent||0)),
+  lootSum:({res})=>res.loot,
+  canSend:()=>a.Underground.left() ? null : "daily limit",
+  async simulate(team,theme,start,seed){
+    if(typeof fetch!=="undefined"||typeof process!=="undefined")throw Error("unexpected host capability");
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if(a.Game.S.under.best===100){
+      const containsAce=team.some(mon=>mon.id===1);
+      const containsUsed=team.some(mon=>mon.id===150);
+      const floors=containsUsed?900:containsAce?(theme.key==="volcanic"?120:95):90;
+      const shards=containsAce&&theme.key==="crystal"?30:10;
+      const money=theme.key==="crystal"?1200:1000;
+      return {floors,loot:{shards,money,geodes:[1,0,0,0,0],items:{},fossils:[],plates:[]}};
+    }
+    return {floors:start+team.reduce((sum,mon)=>sum+mon.id+(mon.rank||0),0)+Number(seed.split("-").at(-1))+new Date(Date.now()).getHours()};
+  }
+};}(),a.Events=function(){throw Error("online modules loaded")};
+a.CHANGELOG=[{title:"v0.0.1"}];
+})();`;
+
+function fixture(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), "egg-lens-predict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "case.json");
+  const output = path.join(dir, "result.json");
+  const app = path.join(dir, "app.js");
+  const data = {
+    save: {
+      mons: [1, 4, 7, 25, 150].map(id => ({ id, uid: `mon-${id}`, level: 100, egg: id === 25 })),
+      under: { day: "2026-12-10", used: { "mon-150": 1 } },
+    },
+    theme: "volcanic", start: 25, asOf: Date.parse("2026-12-10T12:00:00+08:00"), seeds: 10,
+    currentTeam: ["mon-1", "mon-4", "mon-7"],
+  };
+  writeFileSync(input, JSON.stringify(data));
+  writeFileSync(app, bundle);
+  const invoke = (args, options) => spawnSync(process.execPath, [cli, "--bundle", app, ...args], {
+    encoding: "utf8", timeout: 15000, ...options,
+  });
+  return { data, input, output, app, invoke };
+}
+
+function frame(data) {
+  const payload = Buffer.from(JSON.stringify(data));
+  const length = Buffer.alloc(4);
+  if (endianness() === "LE") length.writeUInt32LE(payload.length);
+  else length.writeUInt32BE(payload.length);
+  return Buffer.concat([length, payload]);
+}
+
+function unframe(buffer) {
+  const messages = [];
+  for (let offset = 0; offset < buffer.length;) {
+    const length = endianness() === "LE" ? buffer.readUInt32LE(offset) : buffer.readUInt32BE(offset);
+    offset += 4;
+    messages.push(JSON.parse(buffer.subarray(offset, offset + length)));
+    offset += length;
+  }
+  return messages;
+}
+
+test("模拟快照保留联动地区结构、孵育个体图鉴字段和形态迁移标记", () => {
+  const save = {
+    rotomForms: 1,
+    trainer: { id: "private-id" },
+    link: { from: "sinnoh", to: "kalos", side: "from", stash: { money: 800, team: ["other-team"] } },
+    pension: { mons: [{ mon: { id: 25, uid: "pension-mon", shiny: true, reg: "sinnoh", ot: "trade", wins: 105 } }] },
+  };
+  assert.deepEqual(requestShape.snapshot(save).link, { from: "sinnoh", to: "kalos", side: "from", stash: {} });
+  assert.deepEqual(requestShape.snapshot(save).pension.mons, [{ mon: { id: 25, uid: "pension-mon", shiny: true, reg: "sinnoh", ot: "trade" } }]);
+  assert.equal(requestShape.snapshot(save).rotomForms, 1);
+  assert.equal(requestShape.snapshot(save).trainer, undefined);
+});
+
+test("一键填入只允许仍然空闲、条件未变且没有个体冲突的原目标槽", () => {
+  const uids = ["a", "b", "c"];
+  const slot = { bay: 1, theme: "volcanic", start: 25, team: uids.map(uid => ({ uid })) };
+  const save = { mons: uids.map(uid => ({ uid })), under: { extra: 2, next: { 1: "volcanic" } },
+    eventTeams: { "under:1": ["old"] } };
+  const when = Date.parse("2026-12-10T01:00:00+08:00");
+  const check = (start = 25) => requestShape.fillBlock(save, slot, start, when);
+  assert.equal(check(), null);
+  assert.match(check(1), /起始层/);
+  save.eventTeams["under:2"] = ["a"];
+  assert.match(check(), /槽位 3/);
+  delete save.eventTeams["under:2"];
+  save.under.day = "2026-12-09";
+  save.under.used = { b: 1 };
+  assert.match(check(), /今天已派出/);
+  save.under.slots = [{ bay: 1, start: when }];
+  assert.match(check(), /槽位 2 已出发/);
+});
+
+test("地下模拟 CLI 只用可派遣个体，重复运行产生同一份逐局结果", { skip: process.platform !== "darwin" }, (t) => {
+  const { input, output, data, invoke } = fixture(t);
+  const first = invoke(["--input", input, "--output", output]);
+  assert.equal(first.status, 0, first.stderr);
+  const result = JSON.parse(readFileSync(output, "utf8"));
+  assert.deepEqual(result.recommended.team.map(mon => mon.id).sort((left, right) => left - right), [4, 7, 25]);
+  assert.equal(result.recommended.floors.length, 10);
+  assert.deepEqual(result.recommended.floors.map((floor, index) => floor - result.current.floors[index]), Array(10).fill(24));
+  const second = invoke(["--input", input]);
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(JSON.parse(second.stdout), result);
+  assert.deepEqual(JSON.parse(readFileSync(input, "utf8")), data);
+});
+
+test("Chrome Native Messaging 包装与 CLI 返回同一份报告", { skip: process.platform !== "darwin" }, (t) => {
+  const { input, data, invoke } = fixture(t);
+  const terminal = invoke(["--input", input]);
+  assert.equal(terminal.status, 0, terminal.stderr);
+  const native = invoke(["--native"], { input: frame(data), encoding: "buffer" });
+  assert.equal(native.status, 0, native.stderr.toString());
+  const message = JSON.parse(native.stdout.subarray(4).toString());
+  assert.deepEqual(native.stdout, frame(message));
+  assert.deepEqual(message, { ok: true, result: JSON.parse(terminal.stdout) });
+});
+
+test("原生进度按真实模拟局数递增，带进度与 CLI 结果相同", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  const save = data.save;
+  save.mons.push({ id: 151, uid: "mon-151", level: 100 }, { id: 152, uid: "mon-152", level: 100 });
+  Object.assign(save.under, { best: 100, next: { 0: "volcanic", 1: "crystal" } });
+  const request = { mode: "remaining", save, seeds: 16, asOf: data.asOf };
+  writeFileSync(input, JSON.stringify(request));
+  const regular = invoke(["--input", input]);
+  assert.equal(regular.status, 0, regular.stderr);
+  const native = invoke(["--native"], { input: frame({ ...request, progress: true }), encoding: "buffer" });
+  assert.equal(native.status, 0, native.stderr.toString());
+  const messages = unframe(native.stdout);
+  assert.deepEqual(messages.pop(), { ok: true, result: JSON.parse(regular.stdout) });
+  const steps = messages.map(message => message.progress);
+  assert.deepEqual([...new Set(steps.map(step => step.stage))], ["loading", "scout", "sample", "refine", "combine"]);
+  for (const stage of ["scout", "sample", "refine"]) {
+    const samples = steps.filter(step => step.stage === stage);
+    assert.equal(samples[0].completed, 0);
+    assert.equal(samples.at(-1).completed, samples[0].total);
+    assert.ok(samples.every((step, index) => step.total === samples[0].total && (!index || step.completed > samples[index - 1].completed)));
+  }
+});
+
+test("模拟器提示存档或游戏版本错误", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  writeFileSync(input, JSON.stringify({ ...data, build: "1111111111" }));
+  const mismatch = invoke(["--input", input]);
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /版本不匹配/);
+  writeFileSync(input, JSON.stringify({ ...data, save: {} }));
+  const invalid = invoke(["--input", input]);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /宝可梦/);
+});
+
+test("槽位推荐排除其他草稿，并提示当日次数已用完", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  data.bay = 0;
+  data.save.eventTeams = { "under:0": ["mon-4"], "under:1": ["mon-25"] };
+  writeFileSync(input, JSON.stringify(data));
+  const free = invoke(["--input", input]);
+  assert.equal(free.status, 0, free.stderr);
+  assert.deepEqual(JSON.parse(free.stdout).recommended.team.map(mon => mon.id), [1, 4, 7]);
+  data.save.under.sent = 8;
+  writeFileSync(input, JSON.stringify(data));
+  const exhausted = invoke(["--input", input]);
+  assert.equal(exhausted.status, 1);
+  assert.match(exhausted.stderr, /次数已用完/);
+});
+
+test("同一时刻按请求的本地时区计算昼夜", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  function floors(timeZone) {
+    writeFileSync(input, JSON.stringify({ ...data, timeZone }));
+    const output = invoke(["--input", input]);
+    assert.equal(output.status, 0, output.stderr);
+    return JSON.parse(output.stdout).recommended.floors;
+  }
+  const shanghai = floors("Asia/Shanghai");
+  const paris = floors("Europe/Paris");
+  assert.deepEqual(shanghai.map((floor, index) => floor - paris[index]), Array(10).fill(7));
+});
+
+test("满槽也能按已出发队伍的原始条件模拟，并返回游戏记录", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  const original = [150, 7, 1].map(id => ({ id, uid: `sent-${id}`, level: 100, rank: 2 }));
+  data.bay = 1;
+  data.timeZone = "Asia/Shanghai";
+  data.save.under.sent = 8;
+  data.save.under.next = { 1: "volcanic" };
+  data.save.under.slots = [
+    { bay: 0, start: data.asOf, mons: [] },
+    { bay: 1, theme: "dark", from: 1, start: data.asOf - 2 * 3600000,
+      team: original.map(mon => mon.uid), mons: original, res: { floors: 165, at: [1, 2, 4] } },
+  ];
+  writeFileSync(input, JSON.stringify(data));
+  const replay = invoke(["--input", input]);
+  assert.equal(replay.status, 0, replay.stderr);
+  const result = JSON.parse(replay.stdout);
+  assert.equal(result.theme, "dark");
+  assert.equal(result.start, 1);
+  assert.deepEqual(result.actual, { floor: 165, recalled: false });
+  assert.deepEqual(result.current.team.map(mon => mon.uid), original.map(mon => mon.uid));
+  assert.equal(result.current.floors[0], 1 + 158 + 6 + 1 + 10);
+  assert.deepEqual(result.recommended.team.map(mon => mon.id).sort((left, right) => left - right), [4, 7, 25]);
+  assert.equal(result.recommended.floors[0], 1 + 36 + 1 + 10);
+
+  data.save.under.slots[1].recalled = data.save.under.slots[1].start + 3 * 2800;
+  data.save.mons = [];
+  writeFileSync(input, JSON.stringify(data));
+  const recalled = invoke(["--input", input]);
+  assert.equal(recalled.status, 0, recalled.stderr);
+  const recalledResult = JSON.parse(recalled.stdout);
+  assert.deepEqual(recalledResult.actual, { floor: 2, recalled: true });
+  assert.equal(recalledResult.recommended, null);
+  assert.equal(recalledResult.current.floors.length, 10);
+});
+
+test("联合推荐跳过已出发槽位，并把同一个体分给最需要的洞窟", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  data.save.mons.push({ id: 151, level: 100, uid: "mon-151" }, { id: 152, level: 100, uid: "mon-152" });
+  Object.assign(data.save.under, { best: 100, sent: 6, extra: 2, next: { 0: "volcanic", 1: "flooded", 2: "crystal" },
+    slots: [{ bay: 1, start: data.asOf, mons: [] }] });
+  data.save.eventTeams = { "under:2": ["mon-1"] };
+  const request = { ...data, mode: "remaining", starts: { 2: 25 }, seeds: 16 };
+  delete request.theme;
+  delete request.start;
+  delete request.currentTeam;
+  function calculate() {
+    writeFileSync(input, JSON.stringify(request));
+    const response = invoke(["--input", input]);
+    assert.equal(response.status, 0, response.stderr);
+    return JSON.parse(response.stdout);
+  }
+  const { plans, remaining } = calculate();
+  assert.equal(remaining, 2);
+  for (const plan of Object.values(plans)) {
+    assert.deepEqual(plan.slots.map(slot => slot.bay), [0, 2]);
+    assert.equal(plan.slots[1].start, 25);
+    assert.deepEqual(plan.slots.map(slot => slot.floors.length), [16, 16]);
+    const uids = plan.slots.flatMap(slot => slot.team.map(mon => mon.uid));
+    assert.equal(new Set(uids).size, 6);
+    assert.ok(!uids.includes("mon-150"));
+  }
+  assert.ok(plans.climb.slots[0].team.some(mon => mon.uid === "mon-1"));
+  assert.equal(plans.climb.recordChance, 1);
+  assert.ok(plans.loot.slots[1].team.some(mon => mon.uid === "mon-1"));
+  assert.equal(plans.loot.rewards.shards, 40);
+  assert.deepEqual(plans.loot.rewards.geodes, [2, 0, 0, 0, 0]);
+  data.save.under.sent = 7;
+  const one = calculate();
+  assert.deepEqual(one.plans.climb.slots.map(slot => slot.bay), [0]);
+  assert.deepEqual(one.plans.loot.slots.map(slot => slot.bay), [2]);
+  data.save.under.sent = 8;
+  const none = calculate();
+  assert.equal(none.plans.climb.slots.length, 0);
+  assert.deepEqual(none.unavailable.map(slot => slot.reason), ["daily-limit", "daily-limit"]);
+});
+
+test("可用个体不足时不重复配队，所有槽位已出发则返回空方案", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, input, invoke } = fixture(t);
+  const { save, asOf } = data;
+  Object.assign(save.under, { best: 100, extra: 3, next: { 0: "volcanic", 1: "crystal", 2: "dark", 3: "flooded" } });
+  const calculate = () => {
+    writeFileSync(input, JSON.stringify({ save, asOf, mode: "remaining", seeds: 10 }));
+    const response = invoke(["--input", input]);
+    assert.equal(response.status, 0, response.stderr);
+    return JSON.parse(response.stdout);
+  };
+  const limited = calculate();
+  assert.deepEqual(limited.available, [0, 1, 2, 3]);
+  assert.equal(limited.plans.climb.slots.length, 1);
+  assert.equal(limited.plans.loot.slots.length, 1);
+  save.under.slots = limited.available.map(bay => ({ bay, start: asOf, mons: [] }));
+  const occupied = calculate();
+  assert.deepEqual(occupied.available, []);
+  assert.deepEqual(occupied.plans.climb.slots, []);
+  assert.deepEqual(occupied.plans.loot.slots, []);
+});
+
+test("安装器登记精确的扩展 ID，并交付可直接启动的本地程序", { skip: process.platform !== "darwin" }, (t) => {
+  const { app, data } = fixture(t);
+  const home = path.dirname(app);
+  const extensionId = "a".repeat(32);
+  const install = spawnSync(process.execPath, [installer, "--bundle", app, "--extension-id", extensionId], {
+    env: { ...process.env, HOME: home }, encoding: "utf8",
+  });
+  assert.equal(install.status, 0, install.stderr);
+  const manifest = JSON.parse(readFileSync(path.join(home, "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.pokecatch_egg_lens.underground.json")));
+  assert.deepEqual(manifest.allowed_origins, [`chrome-extension://${extensionId}/`]);
+  const native = spawnSync(manifest.path, [`chrome-extension://${extensionId}/`], { input: frame(data), timeout: 15000 });
+  assert.equal(native.status, 0, native.stderr.toString());
+  assert.equal(JSON.parse(native.stdout.subarray(4)).ok, true);
+  const status = spawnSync(manifest.path, [`chrome-extension://${extensionId}/`], { input: frame({ action: "status" }), timeout: 15000 });
+  assert.deepEqual(JSON.parse(status.stdout.subarray(4)), { ok: true, ready: true, managed: false, progress: true });
+});
+
+test("已安装模拟器只用匹配指纹的官方脚本，校验失败不会进缓存", async (t) => {
+  const { prepareBundle } = await import("../underground-predictor/bundle-cache.mjs");
+  const { createHash } = require("node:crypto");
+  const cache = mkdtempSync(path.join(tmpdir(), "egg-lens-bundle-cache-"));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
+  const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);
+  const requests = [];
+  const download = async (url, options) => {
+    requests.push({ url, redirect: options.redirect });
+    return new Response(bundle);
+  };
+  await assert.rejects(prepareBundle(cache, "../../app", download), /版本/);
+  await assert.rejects(prepareBundle(cache, build, async () => new Response("not the official build")), /指纹/);
+  const file = await prepareBundle(cache, build, download);
+  assert.equal(readFileSync(file, "utf8"), bundle);
+  assert.equal(await prepareBundle(cache, build, download), file);
+  assert.deepEqual(requests, [{ url: `https://pokecatch-online.app/bundle/app.${build}.js`, redirect: "error" }]);
+});

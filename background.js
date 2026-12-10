@@ -5,10 +5,15 @@
   const DEBUGGER_VERSION = "1.3";
   const FOCUS_COMMAND = "Emulation.setFocusEmulationEnabled";
   const SITE_PATTERN = /^https:\/\/pokecatch-online\.app\//;
+  const UNDERGROUND_HOST = "com.pokecatch_egg_lens.underground";
   const MESSAGE = Object.freeze({
     GET: "bg-tab:get",
     SET: "bg-tab:set",
     STATE: "bg-tab:state",
+    PREDICT: "underground:predict",
+    SETUP: "underground:setup",
+    STATUS: "underground:status",
+    PROGRESS: "underground:progress",
   });
 
   function isAllowedUrl(url) {
@@ -21,6 +26,10 @@
       return "已有调试器连接此标签页，请先关闭 DevTools";
     }
     return text;
+  }
+
+  function nativeSetupRequired(error) {
+    return /not found|forbidden|unavailable/i.test(error?.message || "");
   }
 
   function create(chrome) {
@@ -167,8 +176,87 @@
       }
     }
 
+    function predictWithProgress(tabId, runId, request) {
+      return new Promise((resolve, reject) => {
+        const port = chrome.runtime.connectNative(UNDERGROUND_HOST);
+        let settled = false;
+        const timer = setTimeout(() => finish(reject, new Error("本地模拟器未返回结果")), 125000);
+        function finish(settle, value) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          settle(value);
+          port.disconnect();
+        }
+        port.onMessage.addListener(message => {
+          if (settled) return;
+          if (message?.type !== "progress") {
+            finish(resolve, message);
+            return;
+          }
+          const progress = message.progress;
+          if (!["loading", "scout", "sample", "refine", "combine"].includes(progress?.stage)) return;
+          Promise.resolve(chrome.tabs.sendMessage(tabId, { type: MESSAGE.PROGRESS, runId, progress }, { frameId: 0 })).catch(() => {});
+        });
+        port.onDisconnect.addListener(() => {
+          const error = chrome.runtime.lastError;
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(error?.message || "本地模拟器已断开"));
+        });
+        try { port.postMessage({ ...request, progress: true }); }
+        catch (error) { finish(reject, error); }
+      });
+    }
+
     async function handleMessage(message, sender) {
       const type = message && message.type;
+      if (type === MESSAGE.PREDICT || type === MESSAGE.SETUP || type === MESSAGE.STATUS) {
+        const target = await resolveTab(sender);
+        if (!target || !isAllowedUrl(target.url) ||
+          (sender.url && !isAllowedUrl(sender.url)) || (sender.frameId != null && sender.frameId !== 0)) {
+          return { ok: false, error: "请从 PokeCatch 游戏页面打开" };
+        }
+        if (type === MESSAGE.SETUP || type === MESSAGE.STATUS) {
+          if (message.build != null && (typeof message.build !== "string" || !/^[a-f0-9]{10}$/.test(message.build))) {
+            return { ok: false, error: "游戏版本指纹无效" };
+          }
+        }
+        if (type === MESSAGE.STATUS) {
+          try {
+            if (typeof chrome.runtime.sendNativeMessage !== "function") throw new Error("Native messaging unavailable");
+            const reply = await chrome.runtime.sendNativeMessage(UNDERGROUND_HOST,
+              { action: "status", ...(message.build ? { build: message.build } : {}) });
+            return { ok: true, installed: true, ready: reply?.ok ? reply.ready === true : null, progress: reply?.progress === true };
+          } catch (error) {
+            return nativeSetupRequired(error) ? { ok: true, installed: false } : { ok: false };
+          }
+        }
+        if (type === MESSAGE.SETUP) {
+          const page = new URL(chrome.runtime.getURL("underground-install.html"));
+          page.searchParams.set("download", "1");
+          if (message.build) page.searchParams.set("build", message.build);
+          try {
+            await chrome.tabs.create({ url: page.href });
+            return { ok: true };
+          } catch (error) {
+            return { ok: false, error: "无法打开本地模拟器安装页" };
+          }
+        }
+        try {
+          if (typeof chrome.runtime.connectNative === "function" && typeof message.runId === "string" && /^[a-f0-9-]{36}$/.test(message.runId)) {
+            return await predictWithProgress(target.tabId, message.runId, message.request);
+          }
+          if (typeof chrome.runtime.sendNativeMessage !== "function") throw new Error("Native messaging unavailable");
+          return await chrome.runtime.sendNativeMessage(UNDERGROUND_HOST, message.request);
+        } catch (error) {
+          const needsSetup = nativeSetupRequired(error);
+          return { ok: false, ...(needsSetup ? { code: "setup-required" } : {}), error: needsSetup
+            ? "尚未安装本地模拟器，请点「安装本地模拟器」"
+            : "本地模拟器未返回结果，请用 CLI 检查安装" };
+        }
+      }
       if (type !== MESSAGE.GET && type !== MESSAGE.SET) return undefined;
 
       const target = await resolveTab(sender);

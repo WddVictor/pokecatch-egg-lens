@@ -175,6 +175,20 @@
   let shadow = null;
   let screen = null;
   let recommendTab = "candy";
+  let undergroundBay = null;
+  let undergroundStart = null;
+  let undergroundTheme = "flooded";
+  let undergroundRunning = false;
+  let undergroundReport = null;
+  let undergroundPlanMode = "climb";
+  let undergroundPlanStatus = "idle";
+  let undergroundPlanMessage = "";
+  let undergroundPlans = null;
+  let undergroundSetupState = null;
+  let undergroundSetupChecking = false;
+  let undergroundRunId = null;
+  let undergroundProgress = null;
+  let lastRecommendHtml = "";
   let recommendReading = false;
   let recommendSpinnerTimer = 0;
   let currentRecommend = null;
@@ -2800,13 +2814,182 @@
     }, 80);
   }
 
+  function undergroundPredictionModel(save, squads) {
+    const { themes, expeditionAt } = self.PokecatchUndergroundRequest;
+    const count = Math.min(4, 1 + Math.max(0, Math.floor(Number(save?.under?.extra) || 0)));
+    const indices = new Set(Array.from({ length: count }, (_, bay) => bay));
+    for (const { bay } of squads) if (bay < 4) indices.add(bay);
+    const bays = save ? [...indices].sort((left, right) => left - right).map(bay => {
+      const expedition = expeditionAt(save, bay);
+      return { bay, occupied: Boolean(expedition), theme: themes[expedition?.theme ?? save.under?.next?.[bay]] || "" };
+    }) : [];
+    const bay = (bays.find(row => row.bay === undergroundBay) || bays.find(row => !row.occupied) || bays[0])?.bay;
+    const expedition = expeditionAt(save, bay);
+    const gameBay = bay == null || expedition ? null : document.querySelector(`#screen-underground .ug-bay[data-bay="${bay}"]`);
+    const gameStart = gameBay?.querySelector("[data-ug-from]");
+    const starts = expedition ? [expedition.from ?? 1] : gameStart?.options.length ? Array.from(gameStart.options, option => Number(option.value))
+      .filter(value => Number.isInteger(value) && value > 0)
+      : [1, ...[25, 50, 75, 100, 150].filter(floor => floor <= (save?.under?.best || 0))];
+    const start = [undergroundStart, Number(gameStart?.value)].find(floor => starts.includes(floor)) ?? starts[0] ?? 1;
+    const teamUids = Array.from(gameBay?.querySelectorAll(".ug-team .ally[data-uid]") || [], node => node.dataset.uid);
+    const currentTeam = teamUids.length === 3 && new Set(teamUids).size === 3 ? teamUids : undefined;
+    const generatedTheme = expedition?.theme ?? save?.under?.next?.[bay];
+    const hasGameTheme = Object.hasOwn(themes, generatedTheme);
+    const theme = hasGameTheme ? generatedTheme : undergroundTheme;
+    const key = JSON.stringify([bay, start, theme, currentTeam, expedition?.start, expedition?.recalled]);
+    const report = undergroundReport?.key === key ? undergroundReport : null;
+    return { bays, bay, starts, start, theme, currentTeam, key, occupied: Boolean(expedition), themes: hasGameTheme || expedition ? null : themes,
+      status: undergroundRunning ? "computing" : undergroundPlanStatus === "idle" ? "idle" : "busy", error: report?.error, result: report?.result,
+      progress: undergroundProgress };
+  }
+
+  function undergroundPanelOpen() {
+    return screen === "recommend" && recommendTab === "under";
+  }
+
+  async function refreshUndergroundSetup() {
+    if (!undergroundPanelOpen() || undergroundSetupChecking) return;
+    const build = self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+    undergroundSetupChecking = true;
+    const response = await sendBgMessage({ type: "underground:status", build });
+    undergroundSetupChecking = false;
+    const next = !response.ok ? "check" : !response.installed ? "missing" : !response.progress ? "update"
+      : build && !response.ready ? "prepare" : "ready";
+    if (next === undergroundSetupState) return;
+    if (next === "ready" && undergroundSetupState) {
+      undergroundPlanMessage = "";
+      if (undergroundReport?.code) undergroundReport = null;
+    }
+    undergroundSetupState = next;
+    if (undergroundPanelOpen()) renderRecommend(readSave());
+  }
+
+  function beginUndergroundRun() {
+    undergroundRunId = crypto.randomUUID();
+    undergroundProgress = null;
+    return undergroundRunId;
+  }
+
+  function endUndergroundRun(response) {
+    undergroundRunId = null;
+    undergroundProgress = null;
+    if (response.code === "setup-required") undergroundSetupState = "missing";
+    else if (response.code === "bundle-required") undergroundSetupState = "prepare";
+  }
+
+  async function predictUnderground() {
+    if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    const save = readSave();
+    const selection = undergroundPredictionModel(save, self.PokecatchUndergroundProgress.read(save));
+    if (selection.bay == null) return;
+    const requestModel = self.PokecatchUndergroundRequest;
+    const build = requestModel.pageBuild(Array.from(document.scripts, script => script.src));
+    if (!build) {
+      undergroundReport = { key: selection.key, error: "未识别到当前游戏版本，请刷新游戏页后重试" };
+      renderRecommend(save);
+      return;
+    }
+    undergroundReport = null;
+    undergroundRunning = true;
+    const runId = beginUndergroundRun();
+    renderRecommend(save);
+    const response = await sendBgMessage({ type: "underground:predict", request: {
+      save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
+      currentTeam: selection.currentTeam, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }, runId });
+    undergroundRunning = false;
+    endUndergroundRun(response);
+    const result = response.ok ? response.result : null;
+    undergroundReport = { key: selection.key, result: result && {
+      ...result, theme: requestModel.themes[result.theme] || result.theme,
+    }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
+    if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
+  }
+
+  function undergroundSlotStart(save, bay) {
+    const control = document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] [data-ug-from]`);
+    if (control) return Number(control.value);
+    try {
+      const remembered = Number(JSON.parse(localStorage.getItem("pc-ug-from"))?.[bay]);
+      if ([25, 50, 75, 100, 150].includes(remembered) && remembered <= save?.under?.best) return remembered;
+    } catch (error) {}
+    return 1;
+  }
+
+  async function predictRemainingUnderground() {
+    if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    const save = readSave();
+    const requestModel = self.PokecatchUndergroundRequest;
+    const build = requestModel.pageBuild(Array.from(document.scripts, script => script.src));
+    if (!save || !build) {
+      undergroundPlanMessage = "未读到当前存档或游戏脚本，请刷新游戏页后重试";
+      renderRecommend(save);
+      return;
+    }
+    const starts = Object.fromEntries(undergroundPredictionModel(save, []).bays.filter(row => !row.occupied)
+      .map(({ bay }) => [bay, undergroundSlotStart(save, bay)]));
+    if (!Object.keys(starts).length) return;
+    undergroundPlans = null;
+    undergroundPlanMessage = "";
+    undergroundPlanStatus = "computing";
+    const runId = beginUndergroundRun();
+    renderRecommend(save);
+    const response = await sendBgMessage({ type: "underground:predict", request: {
+      mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }, runId });
+    undergroundPlanStatus = "idle";
+    endUndergroundRun(response);
+    if (response.ok && response.result?.mode === "remaining") undergroundPlans = response.result;
+    else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
+    if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
+  }
+
+  async function openUndergroundSetup() {
+    const build = self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+    const response = await sendBgMessage({ type: "underground:setup", build });
+    if (!response.ok) {
+      undergroundPlanMessage = response.error || "无法打开本地模拟器安装页";
+      renderRecommend(readSave());
+    }
+  }
+
+  function undergroundRemainingModel(save, prediction) {
+    if (!save) return null;
+    const themes = self.PokecatchUndergroundRequest.themes;
+    const result = undergroundPlans && { ...undergroundPlans, plans: Object.fromEntries(Object.entries(undergroundPlans.plans)
+      .map(([key, plan]) => [key, { ...plan, slots: plan.slots.map(slot => ({ ...slot, theme: themes[slot.theme] || slot.theme })) }])) };
+    return { empty: prediction.bays.filter(row => !row.occupied).length, mode: undergroundPlanMode, result,
+      status: undergroundPlanStatus === "idle" && undergroundRunning ? "busy" : undergroundPlanStatus, message: undergroundPlanMessage,
+      setup: undergroundSetupState, progress: undergroundProgress };
+  }
+
   function renderRecommend(save) {
     const slot = shadow?.querySelector(".recommend-slot");
     if (!slot) return;
-    const model = recommendModel(save);
+    let model;
+    if (recommendTab === "under") {
+      const squads = self.PokecatchUndergroundProgress.read(save);
+      const nameOf = id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id);
+      const prediction = undergroundPredictionModel(save, squads);
+      model = { tab: "under", squads, nameOf, prediction, remaining: undergroundRemainingModel(save, prediction) };
+    } else {
+      model = recommendModel(save);
+    }
+    const html = components.recommendPanel(model);
+    if (html === lastRecommendHtml) {
+      if (model.status === "computing") startRecommendSpinner();
+      return;
+    }
+    const sameTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab === recommendTab;
+    const expanded = new Set(sameTab
+      ? [...slot.querySelectorAll("details[open][data-rec-disclosure]")].map((details) => details.dataset.recDisclosure) : []);
     const top = slot.scrollTop;
-    slot.innerHTML = components.recommendPanel(model);
-    slot.scrollTop = top;
+    slot.innerHTML = html;
+    lastRecommendHtml = html;
+    for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
+      details.open = expanded.has(details.dataset.recDisclosure);
+    }
+    slot.scrollTop = sameTab ? top : 0;
     if (model.status === "computing") startRecommendSpinner();
     else stopRecommendSpinner();
   }
@@ -2929,6 +3112,20 @@
 
   async function openTeamPicker(kind) {
     if (document.querySelector("#evt-pick.open")) await closeTeamPicker();
+    if (kind.startsWith("under:")) {
+      const bay = Number(kind.split(":")[1]);
+      const screenSelector = "#screen-underground.active";
+      if (!document.querySelector(screenSelector)) openGameTab("underground");
+      const screen = await waitFor(() => document.querySelector(screenSelector), 3500);
+      if (!screen) throw new Error("请先打开游戏的地下通道探险页");
+      const expeditionTab = screen.querySelector('[data-ug-tab="exp"]');
+      if (expeditionTab && !expeditionTab.classList.contains("on")) pointerActivate(expeditionTab);
+      const slot = screen.querySelector(`.ug-bay.idle[data-bay="${bay}"] [data-ug-slot="${bay}.0"]`);
+      if (!slot) throw new Error(`找不到槽位 ${bay + 1} 的空闲选队入口`);
+      pointerActivate(slot);
+      if (!await waitFor(() => document.querySelector("#evt-pick.open"), 3000)) throw new Error("队伍选择器没有打开");
+      return;
+    }
     const selector = kind === "candy" ? "[data-cr-team]" : "[data-bb-team]";
     if (!document.querySelector(selector)) {
       if (!document.querySelector("#screen-raid.active")) {
@@ -2964,14 +3161,24 @@
     return "推荐队伍不可用";
   }
 
-  async function runTeamFill(kind, result) {
+  function readNativeFillTeam(kind) {
+    if (kind.startsWith("under:")) {
+      const bay = Number(kind.split(":")[1]);
+      const stage = document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] .ug-team`);
+      if (stage) return Array.from(stage.querySelectorAll(".ally[data-uid]"), node => node.dataset.uid);
+    }
+    return readSave()?.eventTeams?.[kind] || [];
+  }
+
+  async function runTeamFill(kind, result, validate) {
     const target = Array.isArray(result.order) ? result.order : [];
-    const capacity = kind === "candy" ? 6 : 10;
+    const underground = kind.startsWith("under:");
+    const capacity = underground ? 3 : kind === "candy" ? 6 : 10;
     const save = readSave();
     const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
     for (const mon of result.team || []) byUid.set(mon.uid, { ...byUid.get(mon.uid), ...mon });
     const monOf = (uid) => byUid.get(uid) || null;
-    const available = new Set(byUid.keys());
+    const available = new Set((save?.mons || []).map(mon => mon.uid));
     await openTeamPicker(kind);
     const original = pickerTeam();
     let restored = false;
@@ -2981,7 +3188,7 @@
         current: original,
         capacity,
         available,
-        keyOf: (uid) => {
+        keyOf: underground ? undefined : (uid) => {
           const mon = byUid.get(uid);
           return mon ? recommender.keyOf(mon) : uid;
         },
@@ -2994,27 +3201,24 @@
         await closeTeamPicker();
         return { ok: true, unchanged: true, count: target.length };
       }
+      const inTeam = new Set(original);
+      for (const uid of target) {
+        if (inTeam.has(uid)) continue;
+        const mon = monOf(uid);
+        const cell = await pickerCell(uid, mon);
+        if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}，未改动原队`);
+        if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选，未改动原队`);
+      }
+      if (validate) validate();
       try {
-        const inTeam = new Set(original);
-        for (const uid of target) {
-          if (inTeam.has(uid)) continue;
-          const mon = monOf(uid);
-          const cell = await pickerCell(uid, mon);
-          if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}`);
-          if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
-        }
         await clearPickerTeam();
         await addPickerTeam(target, monOf);
         if (pickerTeam().join("|") !== target.join("|")) {
           throw new Error("选择器内的顺序与推荐顺序不一致");
         }
         await closeTeamPicker();
-        const verified = await waitFor(() => {
-          const current = readSave();
-          const ids = current?.eventTeams?.[kind] || [];
-          return ids.join("|") === target.join("|") ? true : null;
-        }, 4000);
-        if (!verified) throw new Error("存档里的 eventTeams 与推荐顺序不一致");
+        const verified = await waitFor(() => readNativeFillTeam(kind).join("|") === target.join("|"), 4000);
+        if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
         return { ok: true, count: target.length };
       } catch (error) {
         try {
@@ -3022,8 +3226,7 @@
           await clearPickerTeam();
           await addPickerTeam(original, monOf);
           await closeTeamPicker();
-          const current = readSave();
-          restored = (current?.eventTeams?.[kind] || []).join("|") === original.join("|");
+          restored = await waitFor(() => readNativeFillTeam(kind).join("|") === original.join("|"), 2500);
         } catch (rollbackError) {
           restored = false;
         }
@@ -3034,7 +3237,33 @@
     }
   }
 
+  async function fillUndergroundSlot(bay) {
+    if (undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
+    const slot = undergroundPlans?.plans[undergroundPlanMode]?.slots.find(row => row.bay === bay);
+    if (!slot) return;
+    const validate = () => {
+      const save = readSave();
+      const reason = self.PokecatchUndergroundRequest.fillBlock(save, slot, undergroundSlotStart(save, bay));
+      if (reason) throw new Error(reason);
+    };
+    undergroundPlanStatus = "filling";
+    undergroundPlanMessage = `正在填入槽位 ${bay + 1}…`;
+    renderRecommend(readSave());
+    try {
+      validate();
+      const team = slot.team.map(mon => ({ ...mon, name: self.PokecatchBattleData.pokemon[mon.id]?.name || engine.nameOf(mon.id) }));
+      const outcome = await runTeamFill(`under:${bay}`, { team, order: team.map(mon => mon.uid) }, validate);
+      undergroundPlanMessage = outcome.unchanged ? `槽位 ${bay + 1} 已是推荐队伍` : `已填入槽位 ${bay + 1}，未出发`;
+    } catch (error) {
+      undergroundPlanMessage = error.message || "填入失败";
+    } finally {
+      undergroundPlanStatus = "idle";
+      if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
+    }
+  }
+
   async function fillRecommendedTeam(kind) {
+    if (undergroundPlanStatus === "filling") return;
     const snapshot = recommendController.snapshot();
     const result = snapshot.result?.[kind];
     const context = readRecommendContext(readSave())[kind];
@@ -3087,18 +3316,11 @@
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {
-      if (screen === "recommend") {
+      if (screen === "recommend" && recommendTab !== "under") {
         refreshCurrent(true);
         renderRecommend(readSave());
       }
     });
-  }
-
-  function renderUndergroundProgress(save) {
-    const panel = shadow.querySelector(".under-progress-view");
-    const squads = self.PokecatchUndergroundProgress.read(save);
-    const html = components.undergroundProgressPanel(squads, engine.nameOf);
-    if (panel.innerHTML !== html) panel.innerHTML = html;
   }
 
   function render(save = readSave()) {
@@ -3108,7 +3330,6 @@
     else if (screen === "hunt") renderHunt(save);
     else if (screen === "quest") renderQuest(save);
     else if (screen === "recommend") renderRecommend(save);
-    else if (screen === "underground-progress") renderUndergroundProgress(save);
   }
 
   function viewportSize() {
@@ -3340,10 +3561,8 @@
             : screen === "quest"
               ? "任务"
               : screen === "recommend"
-                ? "队伍推荐"
-                : screen === "underground-progress"
-                  ? "地下通道"
-                  : "助手";
+                ? "队伍"
+                : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
     shadow.querySelector(".assistant-menu").hidden = screen !== "menu";
@@ -3352,7 +3571,6 @@
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
     shadow.querySelector(".recommend-slot").hidden = screen !== "recommend";
-    shadow.querySelector(".under-progress-view").hidden = screen !== "underground-progress";
     const questView = shadow.querySelector(".quest-view");
     if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
@@ -3360,6 +3578,7 @@
     back.hidden = screen === "menu";
     shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
     render();
+    if (undergroundPanelOpen()) void refreshUndergroundSetup();
     if (screen === "hunt") renderHuntTarget();
     if (screen === "menu") {
       renderQuest(readSave());
@@ -3421,11 +3640,7 @@
           </button>
           <button class="assistant-choice" data-act="show-recommend" type="button">
             ${assistantIcon('<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-16a3 3 0 0 1 0 6m2 3.5a4 4 0 0 1 3 4V20"/>')}
-            <span>队伍推荐</span>
-          </button>
-          <button class="assistant-choice" data-act="show-underground-progress" type="button">
-            ${assistantIcon('<path d="m11 10-7 7a2 2 0 0 0 3 3l7-7m-4-7 3-3a12 12 0 0 1 8 8l-3 3a13 13 0 0 0-8-8Z"/>')}
-            <span>地下通道</span>
+            <span>队伍</span>
           </button>
           <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false"
             aria-label="后台继续运行" aria-describedby="assistant-bg-status" title="后台继续运行 · 关闭">
@@ -3463,7 +3678,6 @@
           <div class="hunt-results"></div>
         </div>
         <div class="recommend-slot" hidden></div>
-        <div class="under-progress-view" hidden></div>
         <div class="rec-toast" id="recommend-toast" hidden></div>
         <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
@@ -3516,6 +3730,21 @@
     shadow.addEventListener("change", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      if (target.matches("[data-under-bay], [data-under-start], [data-under-theme]")) {
+        if (target.hasAttribute("data-under-bay")) {
+          undergroundBay = Number(target.value);
+          undergroundStart = null;
+        } else if (target.hasAttribute("data-under-theme")) {
+          undergroundTheme = target.value;
+        } else {
+          undergroundStart = Number(target.value);
+        }
+        undergroundReport = null;
+        renderRecommend(readSave());
+        const attribute = ["data-under-bay", "data-under-start", "data-under-theme"].find(key => target.hasAttribute(key));
+        shadow.querySelector(`[${attribute}]`)?.focus();
+        return;
+      }
       const select = target.closest(".roam-target");
       if (select) {
         if (!roamBot.running) setRoamTarget(Number(select.value));
@@ -3574,8 +3803,36 @@
       }
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
-        recommendTab = recTab.dataset.recTab === "bloc" ? "bloc" : "candy";
+        recommendTab = recTab.dataset.recTab;
+        fillConfirm = null;
         renderRecommend(readSave());
+        if (undergroundPanelOpen()) void refreshUndergroundSetup();
+        shadow.querySelector(`[data-rec-tab="${recommendTab}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+      if (target.closest("[data-under-predict]")) {
+        void predictUnderground();
+        return;
+      }
+      if (target.closest("[data-under-remaining]")) {
+        void predictRemainingUnderground();
+        return;
+      }
+      if (target.closest("[data-under-setup]")) {
+        void openUndergroundSetup();
+        return;
+      }
+      const underMode = target.closest("[data-under-mode]");
+      if (underMode) {
+        undergroundPlanMode = underMode.dataset.underMode === "loot" ? "loot" : "climb";
+        undergroundPlanMessage = "";
+        renderRecommend(readSave());
+        shadow.querySelector(`[data-under-mode="${undergroundPlanMode}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+      const underFill = target.closest("[data-under-fill]");
+      if (underFill) {
+        void fillUndergroundSlot(Number(underFill.dataset.underFill));
         return;
       }
       if (target.closest("[data-rec-toast-close]")) {
@@ -3621,7 +3878,6 @@
           case "show-hunt": showScreen("hunt"); break;
           case "show-quest": showScreen("quest"); break;
           case "show-recommend": showScreen("recommend"); break;
-          case "show-underground-progress": showScreen("underground-progress"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "hunt-clear": setHuntTarget(null); break;
@@ -3785,6 +4041,11 @@
 
     if (bgSupported() && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((message) => {
+        if (message?.type === "underground:progress" && undergroundRunId && message.runId === undergroundRunId) {
+          undergroundProgress = message.progress;
+          if (undergroundPanelOpen()) renderRecommend(readSave());
+          return;
+        }
         if (!message || message.type !== "bg-tab:state") return;
         bgState = message.active ? "on" : (message.error ? "error" : "off");
         bgError = message.active ? "" : (message.error || "");
@@ -3820,8 +4081,6 @@
       }
     } else if (screen === "recommend") {
       renderRecommend(changed ? parseSave(text) : lastSave);
-    } else if (screen === "underground-progress") {
-      renderUndergroundProgress(changed ? parseSave(text) : lastSave);
     }
   }
 
@@ -3837,8 +4096,12 @@
       if (screen === "roam") renderRoam(lastSave);
     }
     // 回到前台强制刷新一次，补上隐藏期间的时间与“剩余”显示。
-    if (screen && document.visibilityState === "visible") render();
+    if (screen && document.visibilityState === "visible") {
+      render();
+      if (undergroundPanelOpen()) void refreshUndergroundSetup();
+    }
   });
+  window.addEventListener("focus", () => { if (undergroundPanelOpen()) void refreshUndergroundSetup(); });
   watchHuntDom();
   setInterval(tick, POLL_MS);
   setInterval(huntFastTick, HUNT_REFRESH_MS);
