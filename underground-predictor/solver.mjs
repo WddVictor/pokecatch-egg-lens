@@ -237,7 +237,13 @@ function countRuns(report, stage, total) {
   return (bay) => report({ stage, completed: ++completed, total, bay });
 }
 
-async function solveRemaining(request, { game, simulate, hash, version }, report) {
+async function mapSequential(items, transform) {
+  const results = [];
+  for (const item of items) results.push(await transform(item));
+  return results;
+}
+
+async function solveRemaining(request, { game, simulate, simulateBatch, hash, version }, report) {
   const { Game, Underground, CONFIG } = game;
   const floorLimit = CONFIG.UNDERGROUND.FLOORS;
   const record = Math.min(floorLimit, Math.max(0, Math.trunc(request.save.under.best || 0)));
@@ -256,6 +262,12 @@ async function solveRemaining(request, { game, simulate, hash, version }, report
   }
   let groups = [];
   if (available.length) {
+    const map = simulateBatch ? (items, transform) => Promise.all(Array.from(items, transform)) : mapSequential;
+    const runBatch = simulateBatch ?? ((team, theme, start, seeds, tick) => mapSequential(seeds, async seed => {
+      const run = await simulate(team, theme, start, seed, true);
+      tick();
+      return run;
+    }));
     const byUid = availableMons(request, game);
     const roster = orderedTeam(byUid.values());
     const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
@@ -282,19 +294,17 @@ async function solveRemaining(request, { game, simulate, hash, version }, report
       if (fallback.has(bay)) alternatives.set(teamKey(fallback.get(bay)), fallback.get(bay));
       for (const [key, team] of alternatives) options.set(key, team);
       const measure = async (team, kind, count, tick, runs = []) => {
-        for (let index = runs.length + 1; index <= count; index++) {
-          runs.push(await simulate(team, theme, start, `egg-lens-bay-${bay}-${theme.key}-${start}-${kind}-${index}`, true));
-          tick(bay);
-        }
-        return runs;
+        const seeds = Array.from({ length: count - runs.length }, (_, index) =>
+          `egg-lens-bay-${bay}-${theme.key}-${start}-${kind}-${runs.length + index + 1}`);
+        return [...runs, ...await runBatch(team, theme, start, seeds, () => tick(bay))];
       };
       shortlists.push({ bay, theme, start, measure, options, alternatives });
     }
     const scout = countRuns(report, "scout", shortlists.reduce((sum, row) => sum + row.options.size * 3, 0));
-    for (const row of shortlists) {
+    await map(shortlists, async row => {
       const { options, measure, alternatives } = row;
-      const scouted = [];
-      for (const [key, team] of options) scouted.push({ key, team, ...summarizeRuns(await measure(team, "scout", 3, scout)) });
+      const scouted = await map(options, async ([key, team]) =>
+        ({ key, team, ...summarizeRuns(await measure(team, "scout", 3, scout)) }));
       const recordHits = row => row.floors.filter(floor => floor > record).length;
       const byClimb = [...scouted].sort((left, right) => recordHits(right) - recordHits(left) || compare(left, right));
       const byLoot = [...scouted].sort((left, right) => compareRewards(left.rewards, right.rewards) || compare(left, right));
@@ -302,7 +312,7 @@ async function solveRemaining(request, { game, simulate, hash, version }, report
         .map(row => [row.key, row.team]));
       for (const [key, team] of alternatives) finalists.set(key, team);
       Object.assign(row, { finalists, byClimb, byLoot });
-    }
+    });
     function candidate(slot, runs) {
       const measured = summarizeRuns(runs);
       const bins = Array(floorLimit + 1).fill(0);
@@ -325,14 +335,14 @@ async function solveRemaining(request, { game, simulate, hash, version }, report
       }
     }
     const sample = countRuns(report, "sample", shortlists.reduce((sum, row) => sum + row.finalists.size * trials, 0));
-    for (const { bay, theme, start, measure, finalists } of shortlists) {
-      const candidates = [];
-      for (const team of finalists.values()) {
+    const sampledGroups = await map(shortlists, ({ bay, theme, start, measure, finalists }) =>
+      map(finalists.values(), async team => {
         const runs = await measure(team, "final", trials, sample);
-        candidates.push(candidate({ bay, theme: theme.key, start, team: team.map(describe) }, runs));
-      }
+        return candidate({ bay, theme: theme.key, start, team: team.map(describe) }, runs);
+      }));
+    for (const [index, candidates] of sampledGroups.entries()) {
       if (candidates.length) groups.push(candidates);
-      else unavailable.push({ bay, reason: "team" });
+      else unavailable.push({ bay: shortlists[index].bay, reason: "team" });
     }
     if (trials < request.seeds && groups.length) {
       const provisional = bestCombinations(groups, remaining, record, floorLimit);
@@ -343,21 +353,15 @@ async function solveRemaining(request, { game, simulate, hash, version }, report
           selected.get(slot.bay).add(teamKey(slot.team));
         }
       }
-      const refined = [];
       const refine = countRuns(report, "refine", [...selected.values()].reduce((sum, teams) => sum + teams.size, 0) * (request.seeds - trials));
-      for (const group of groups) {
+      groups = await map(groups.filter(group => selected.has(group[0].bay)), group => {
         const { bay } = group[0];
-        if (!selected.has(bay)) continue;
         const { measure } = shortlists.find(row => row.bay === bay);
-        const candidates = [];
-        for (const slot of group) {
-          if (!selected.get(bay).has(teamKey(slot.team))) continue;
+        return map(group.filter(slot => selected.get(bay).has(teamKey(slot.team))), async slot => {
           const runs = await measure(slot.team.map(mon => byUid.get(mon.uid)), "final", request.seeds, refine, slot.runs);
-          candidates.push(candidate(slot, runs));
-        }
-        refined.push(candidates);
-      }
-      groups = refined;
+          return candidate(slot, runs);
+        });
+      });
     }
   }
   report({ stage: "combine" });

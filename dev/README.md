@@ -13,7 +13,7 @@
 - `dev/extract-wild-data.cjs` / `dev/extract-habitat-data.cjs`：生成 `dex-wild-data.js` / `dex-habitat-data.js`。
 - `dev/extract-battle-data.cjs`：生成 `battle-data.js`（活动队伍推荐使用的战斗数据）。
 
-扩展 `0.27.1` 的适配输入是官方 `v0.6.22` 客户端和同一加载器指定的简体中文包。
+当前生成数据的输入是官方 `v0.6.22` 客户端和同一加载器指定的简体中文包。
 
 ```text
 pokecatch-app.js       4a1547283bb3a58ef66b3deec431658b12ce1e7b1dd2898da535ad437b848f29

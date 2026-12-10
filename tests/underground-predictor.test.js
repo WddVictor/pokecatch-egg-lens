@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { tmpdir, endianness } = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -165,6 +166,118 @@ test("原生进度按真实模拟局数递增，带进度与 CLI 结果相同", 
   }
 });
 
+test("四槽并行保留串行推荐、逐局层数、收益和各阶段模拟局数", { skip: process.platform !== "darwin" }, async (t) => {
+  const { data, invoke } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const wire = require("../save-wire.js");
+  data.save.mons = [1, 4, 7, 25, 150, 151, 152, 153, 154, 155, 156, 157, 158]
+    .map(id => ({ id, level: 100, uid: `mon-${id}` }));
+  Object.assign(data.save.under, { best: 100, extra: 3, next: ["volcanic", "crystal", "dark", "flooded"] });
+  const request = { mode: "remaining", save: data.save, seeds: 24, asOf: data.asOf, progress: true };
+  const normalized = normalizeRequest(request, wire, requestShape);
+  const counts = {};
+  const serial = await solve(normalized, loadEngine(bundle, normalized), step => { counts[step.stage] = step.total; });
+  const native = invoke(["--native"], { input: frame(request), encoding: "buffer" });
+  assert.equal(native.status, 0, native.stderr.toString());
+  const messages = unframe(native.stdout);
+  const result = messages.pop();
+  assert.deepEqual(result, JSON.parse(JSON.stringify({ ok: true, result: serial })));
+  assert.equal(result.result.plans.climb.slots.length, 4);
+  assert.equal(result.result.plans.loot.slots.length, 4);
+  const steps = messages.map(message => message.progress);
+  assert.deepEqual([...new Set(steps.map(step => step.stage))], ["loading", "scout", "sample", "refine", "combine"]);
+  for (const stage of ["scout", "sample", "refine"]) {
+    const stageSteps = steps.filter(step => step.stage === stage);
+    assert.equal(stageSteps[0].completed, 0);
+    assert.equal(stageSteps.at(-1).completed, counts[stage]);
+  }
+  const status = invoke(["--native"], { input: frame({ action: "status" }), encoding: "buffer" });
+  assert.equal(unframe(status.stdout)[0].remainingWorkers, 4);
+});
+
+test("已登记模拟器跨进程复用逐局结果，变更起始层只重算需要的局", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, app, invoke } = fixture(t);
+  const bundles = path.join(path.dirname(app), "bundles");
+  const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);
+  const journal = path.join(bundles, "trials-v1.jsonl");
+  mkdirSync(bundles);
+  writeFileSync(path.join(bundles, `app.${build}.js`), bundle);
+  data.save.mons.push({ id: 151, uid: "mon-151", level: 100 }, { id: 152, uid: "mon-152", level: 100 });
+  Object.assign(data.save.under, { best: 100, next: { 0: "volcanic", 1: "crystal" } });
+  const input = { mode: "remaining", save: data.save, seeds: 16, asOf: data.asOf, build, progress: true };
+  const run = (request, managed) => {
+    const options = { input: frame(request), encoding: "buffer", timeout: 15000 };
+    const call = managed ? spawnSync(process.execPath, [cli, "--native", "--cache", bundles], options) : invoke(["--native"], options);
+    assert.equal(call.status, 0, String(call.stderr));
+    const messages = unframe(call.stdout);
+    const output = messages.pop();
+    assert.equal(output.ok, true, output.error);
+    return { ...output, steps: messages.map(message => message.progress) };
+  };
+  const cold = run(input, true);
+  assert.equal(cold.cache?.reused, 0);
+  assert.ok(cold.cache.simulated > 0);
+  const cachedText = readFileSync(journal, "utf8");
+  assert.doesNotMatch(cachedText, /mon-150|"mons"|"save"/);
+  const warm = run(input, true);
+  assert.deepEqual(warm.result, cold.result);
+  assert.deepEqual(warm.cache, { reused: cold.cache.simulated, simulated: 0 });
+  assert.deepEqual(warm.steps.at(-1).cache, warm.cache);
+  const changed = { ...input, starts: { 1: 25 } };
+  const partial = run(changed, true);
+  assert.deepEqual(partial.result, run(changed, false).result);
+  assert.ok(partial.cache.reused > 0 && partial.cache.simulated > 0);
+  assert.equal(run({ ...input, asOf: input.asOf + 1000 }, true).cache.reused, 0);
+  writeFileSync(journal, "{not valid}\n");
+  const recovered = run(input, true);
+  assert.deepEqual(recovered.result, cold.result);
+  assert.equal(recovered.cache.reused, 0);
+  rmSync(journal);
+  mkdirSync(journal);
+  const unavailable = run(input, true);
+  assert.deepEqual(unavailable.result, cold.result);
+  assert.equal(unavailable.cache.reused, 0);
+});
+
+test("审计过的客户端按有效规则复用，跨昼夜、天气阶段和掉落池失效", async () => {
+  const { trialContext } = await import("../underground-predictor/trial-cache.mjs");
+  const input = { asOf: 1000, timeZone: "Asia/Shanghai", save: {
+    mons: [{ uid: "unused-mon" }], under: { slots: [], best: 120, sent: 0, used: {} }, dex: { 25: 1 }, updatedAt: 1000,
+  } };
+  let period = "day";
+  let weather = 100;
+  let day = "2026-12-10";
+  let ownsPlate = false;
+  const game = {
+    Game: { owns: () => ownsPlate }, FORMS: { plateForm: () => 493 },
+    CONFIG: { UNDERGROUND: { LOOT: { PLATES: { grass: 1 } } } },
+    DAYTIME: { phase: () => ({ key: period }), season: () => ({ key: "spring" }) },
+    WEATHER: { slot: () => weather }, Underground: { dayKey: () => day },
+  };
+  const engine = { hash: "4a1547283bb3a58ef66b3deec431658b12ce1e7b1dd2898da535ad437b848f29", game };
+  const key = trialContext(input, engine);
+  const next = structuredClone(input);
+  next.asOf += 2000;
+  Object.assign(next.save, { updatedAt: next.asOf, mons: [] });
+  Object.assign(next.save.under, { best: 140, sent: 1, used: { used: 1 }, slots: [{ res: { loot: [] } }] });
+  assert.equal(trialContext(next, engine), key);
+  next.save.under.slots[0].res.loot = [[{ k: "plate", type: "grass" }]];
+  assert.notEqual(trialContext(next, engine), key);
+  ownsPlate = true;
+  assert.notEqual(trialContext(input, engine), key);
+  ownsPlate = false;
+  period = "night";
+  assert.notEqual(trialContext(input, engine), key);
+  period = "day";
+  weather++;
+  assert.notEqual(trialContext(input, engine), key);
+  weather--;
+  day = "2026-12-11";
+  assert.notEqual(trialContext(input, engine), key);
+  assert.notEqual(trialContext(input, { ...engine, hash: "0".repeat(64) }), key);
+});
+
 test("模拟器提示存档或游戏版本错误", { skip: process.platform !== "darwin" }, (t) => {
   const { data, input, invoke } = fixture(t);
   writeFileSync(input, JSON.stringify({ ...data, build: "1111111111" }));
@@ -302,26 +415,34 @@ test("可用个体不足时不重复配队，所有槽位已出发则返回空�
   assert.deepEqual(occupied.plans.loot.slots, []);
 });
 
-test("安装器登记精确的扩展 ID，并交付可直接启动的本地程序", { skip: process.platform !== "darwin" }, (t) => {
+test("单条命令推导解包扩展 ID，并使用已缓存的匹配游戏脚本", { skip: process.platform !== "darwin" }, (t) => {
   const { app, data } = fixture(t);
   const home = path.dirname(app);
-  const extensionId = "a".repeat(32);
-  const install = spawnSync(process.execPath, [installer, "--bundle", app, "--extension-id", extensionId], {
+  const extensionId = createHash("sha256").update(realpathSync(path.join(__dirname, ".."))).digest("hex").slice(0, 32)
+    .replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + Number.parseInt(digit, 16)));
+  const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);
+  const cache = path.join(home, "Library/Application Support/PokeCatch Egg Lens/Simulator/bundles");
+  const install = spawnSync(process.execPath, [installer], {
     env: { ...process.env, HOME: home }, encoding: "utf8",
   });
   assert.equal(install.status, 0, install.stderr);
   const manifest = JSON.parse(readFileSync(path.join(home, "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.pokecatch_egg_lens.underground.json")));
   assert.deepEqual(manifest.allowed_origins, [`chrome-extension://${extensionId}/`]);
-  const native = spawnSync(manifest.path, [`chrome-extension://${extensionId}/`], { input: frame(data), timeout: 15000 });
-  assert.equal(native.status, 0, native.stderr.toString());
-  assert.equal(JSON.parse(native.stdout.subarray(4)).ok, true);
-  const status = spawnSync(manifest.path, [`chrome-extension://${extensionId}/`], { input: frame({ action: "status" }), timeout: 15000 });
-  assert.deepEqual(JSON.parse(status.stdout.subarray(4)), { ok: true, ready: true, managed: false, progress: true });
+  const invoke = request => {
+    const native = spawnSync(manifest.path, manifest.allowed_origins, { input: frame(request), timeout: 15000 });
+    assert.equal(native.status, 0, native.stderr.toString());
+    return unframe(native.stdout)[0];
+  };
+  assert.deepEqual(invoke({ action: "status", build }), { ok: true, ready: false, managed: true, progress: true, remainingWorkers: 4 });
+  assert.equal(invoke({ ...data, build }).code, "bundle-required");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(path.join(cache, `app.${build}.js`), bundle);
+  assert.deepEqual(invoke({ action: "prepare", build }), { ok: true, ready: true, managed: true, progress: true, remainingWorkers: 4 });
+  assert.equal(invoke({ ...data, build }).ok, true);
 });
 
 test("已安装模拟器只用匹配指纹的官方脚本，校验失败不会进缓存", async (t) => {
   const { prepareBundle } = await import("../underground-predictor/bundle-cache.mjs");
-  const { createHash } = require("node:crypto");
   const cache = mkdtempSync(path.join(tmpdir(), "egg-lens-bundle-cache-"));
   t.after(() => rmSync(cache, { recursive: true, force: true }));
   const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);

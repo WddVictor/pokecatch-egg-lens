@@ -87,14 +87,14 @@ test("只有游戏顶层页面可打开扩展自己的模拟器安装页", async
   const manager = background.create(chromeApi);
   const message = { type: "underground:setup", build: "4a1547283b" };
   assert.equal((await manager.handleMessage(message, { ...sender, frameId: 2 })).ok, false);
-  assert.equal((await manager.handleMessage({ ...message, build: "https://example.org/file.pkg" }, sender)).ok, false);
+  assert.equal((await manager.handleMessage({ ...message, build: "https://example.org/other.js" }, sender)).ok, false);
   assert.deepEqual(await manager.handleMessage(message, sender), { ok: true });
   const url = new URL(opened[0]);
   assert.equal(url.origin, "null");
   assert.equal(url.hostname, "test-id");
   assert.equal(url.pathname, "/underground-install.html");
   assert.equal(url.searchParams.get("build"), message.build);
-  assert.equal(url.searchParams.get("download"), "1");
+  assert.deepEqual([...url.searchParams], [["build", message.build]]);
   assert.equal(opened.length, 1);
 });
 
@@ -134,6 +134,31 @@ test("原生进度只回传给发起计算的顶层标签页，最终结果走�
   assert.deepEqual(await manager.handleMessage({ type: "underground:predict", runId, request: { mode: "remaining" } }, sender), result);
   assert.deepEqual(calls.messages, [{ tabId: 7, message: { type: "underground:progress", runId, progress: draft } }]);
   assert.equal(closed, true);
+});
+
+test("持续有进度的模拟可超过原来的总时限，停止报告进度后才断开", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { chromeApi, calls } = makeChrome();
+  const { promise: posted, resolve: markPosted } = Promise.withResolvers();
+  let receive;
+  let closed = 0;
+  chromeApi.runtime.connectNative = () => ({
+    onMessage: { addListener(listener) { receive = listener; } },
+    onDisconnect: { addListener() {} },
+    postMessage: markPosted,
+    disconnect() { closed++; },
+  });
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  const reply = background.create(chromeApi).handleMessage({ type: "underground:predict", runId, request: { mode: "remaining" } }, sender);
+  await posted;
+  t.mock.timers.tick(90000);
+  receive({ type: "progress", progress: { stage: "scout", completed: 33, total: 100 } });
+  t.mock.timers.tick(90000);
+  assert.equal(closed, 0);
+  t.mock.timers.tick(35000);
+  assert.equal(closed, 1);
+  assert.match((await reply).error, /超时.*进度/);
+  assert.equal(calls.messages.length, 1);
 });
 
 test("开启：attach 1.3 并启用 focus emulation，重复开启不重复连接", async () => {

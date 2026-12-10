@@ -180,7 +180,8 @@
       return new Promise((resolve, reject) => {
         const port = chrome.runtime.connectNative(UNDERGROUND_HOST);
         let settled = false;
-        const timer = setTimeout(() => finish(reject, new Error("本地模拟器未返回结果")), 125000);
+        const onTimeout = () => finish(resolve, { ok: false, error: "模拟超时：本地模拟器长时间没有报告进度，请重试" });
+        let timer = setTimeout(onTimeout, 125000);
         function finish(settle, value) {
           if (settled) return;
           settled = true;
@@ -196,6 +197,8 @@
           }
           const progress = message.progress;
           if (!["loading", "scout", "sample", "refine", "combine"].includes(progress?.stage)) return;
+          clearTimeout(timer);
+          timer = setTimeout(onTimeout, 125000);
           Promise.resolve(chrome.tabs.sendMessage(tabId, { type: MESSAGE.PROGRESS, runId, progress }, { frameId: 0 })).catch(() => {});
         });
         port.onDisconnect.addListener(() => {
@@ -235,7 +238,6 @@
         }
         if (type === MESSAGE.SETUP) {
           const page = new URL(chrome.runtime.getURL("underground-install.html"));
-          page.searchParams.set("download", "1");
           if (message.build) page.searchParams.set("build", message.build);
           try {
             await chrome.tabs.create({ url: page.href });

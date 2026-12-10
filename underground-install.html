@@ -3,24 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>安装 PokeCatch 本地模拟器</title>
+  <title>设置 PokeCatch 本地模拟器</title>
   <link rel="stylesheet" href="underground-install.css">
   <script src="underground-install.js" defer></script>
 </head>
 <body>
   <main>
     <p class="eyebrow">PokeCatch Egg Lens</p>
-    <h1>安装地下通道模拟器</h1>
-    <ol>
-      <li>下载安装包，打开 <code>.pkg</code> 并在 macOS 安装器里确认一次。</li>
-      <li>回到这里点「检测安装并准备」，下载当前版本的官方游戏脚本。</li>
-      <li>看到「可以计算」后，回游戏页点「计算剩余槽位」。</li>
-    </ol>
+    <h1>设置地下通道模拟器</h1>
+    <section id="registration" hidden>
+      <p>首次设置时，在已加载为 Chrome 扩展的仓库根目录运行下面的命令一次。需要 macOS 和 Node.js 22+，不用管理员权限。</p>
+      <pre><code id="install-command">node underground-predictor/install.mjs</code></pre>
+      <button id="copy-command" type="button">复制终端命令</button>
+      <output id="copy-status" class="note" aria-live="polite"></output>
+    </section>
     <div class="actions">
-      <a id="download" hidden download>下载安装包</a>
-      <button id="prepare" type="button">检测安装并准备</button>
+      <button id="prepare" type="button" disabled>检测安装并准备</button>
     </div>
-    <p id="package-info" class="note"></p>
     <p id="status" role="status">正在检测本地模拟器…</p>
     <p class="note">游戏脚本只在准备时下载。存档不离开本机，模拟在离线进程运行。</p>
   </main>

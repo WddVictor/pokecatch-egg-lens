@@ -156,21 +156,24 @@ test("剩余槽位提供双目标和所选方案逐槽填入入口", () => {
   const plan = { slots: [slot], peakMedian: 110, recordChance: 0.75, rewards };
   const html = components.recommendPanel({ tab: "under", nameOf: id => `#${id}`, squads: [],
     remaining: { empty: 2, mode: "loot", setup: "missing", result: { record: 100, remaining: 1, samples: 40,
-      available: [0, 1], unavailable: [], plans: { climb: plan, loot: plan } } } });
+      available: [0, 1], unavailable: [], cache: { reused: 518, simulated: 175 }, plans: { climb: plan, loot: plan } } } });
   assert.match(html, /计算剩余槽位/);
   assert.match(html, /data-under-setup[^>]*>安装本地模拟器/);
   assert.match(html, /aria-pressed="true"[^>]*>总收益|data-under-mode="loot"[^>]*aria-pressed="true"/);
   assert.match(html, /31\.5 碎片/);
+  assert.match(html, /已复用 518 局.*本次模拟 175 局/);
   assert.match(html, /槽位 2.*data-under-fill="1"/);
   assert.doesNotMatch(html, /data-under-fill="0"/);
 });
 
 test("本地模拟器已就绪时隐藏安装入口，显示当前阶段的实际完成局数", () => {
   const options = { tab: "under", nameOf: id => `#${id}`, squads: [] };
-  const remaining = { empty: 2, mode: "climb", setup: "ready", status: "computing", progress: { stage: "scout", completed: 12, total: 30 } };
+  const remaining = { empty: 2, mode: "climb", setup: "ready", status: "computing",
+    progress: { stage: "scout", completed: 12, total: 30, cache: { reused: 9, simulated: 3 } } };
   const html = components.recommendPanel({ ...options, remaining });
   assert.doesNotMatch(html, /安装本地模拟器|data-under-setup/);
   assert.match(html, /初筛.*12\s*\/\s*30\s*局/);
+  assert.match(html, /已复用 9 局.*本次模拟 3 局/);
   assert.match(html, /<progress[^>]*value="12"[^>]*max="30"/);
   const unprepared = components.recommendPanel({ ...options, remaining: { ...remaining, status: "idle", setup: "prepare" } });
   assert.match(unprepared, /准备当前游戏版本/);

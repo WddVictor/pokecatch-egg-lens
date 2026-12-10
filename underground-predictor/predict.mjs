@@ -5,31 +5,39 @@ import { endianness } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { bundlePath, checkBundle, prepareBundle } from "./bundle-cache.mjs";
+import { openTrialStore } from "./trial-store.mjs";
 
 const MAX_INPUT = 8 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
+const REMAINING_WORKERS = 4;
+const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "solver.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+const READABLE = ["worker.mjs", "engine.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
   .map(file => fileURLToPath(new URL(file, import.meta.url)));
 
-async function predict(input, bundle, onProgress) {
+async function predict(input, bundle, onProgress, trialDirectory) {
   if (process.platform !== "darwin") throw new Error("本地模拟器当前仅支持 macOS");
   if (!bundle) throw new Error("请用 --bundle 指定本地官方游戏脚本");
   const bundlePath = realpathSync(bundle);
+  const trials = trialDirectory ? openTrialStore(trialDirectory) : null;
+  const payload = trials ? JSON.stringify({ request: JSON.parse(input), trials: trials.entries }) : input;
   return await new Promise((resolve, reject) => {
     const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
     const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)",
-      process.execPath, "--experimental-permission", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
-      WORKER, bundlePath, ...(onProgress ? ["--progress"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
+      process.execPath, "--experimental-permission", "--allow-worker", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
+      WORKER, bundlePath, String(REMAINING_WORKERS), ...(trials ? ["--trial-cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error("模拟超时，请用更少的采样次数重试"));
-    }, 120000);
+      reject(new Error("模拟超时：连续 120 秒没有收到新进度，请重试"));
+    }, PROGRESS_TIMEOUT_MS);
     let output = "";
     let response;
     function consume(line) {
       const message = JSON.parse(line);
-      if (message.type === "progress") onProgress?.(message);
+      if (message.type === "progress") {
+        timer.refresh();
+        onProgress?.(message);
+      } else if (message.type === "trials") trials?.persist(message.runs);
       else response = message;
     }
     child.stdout.setEncoding("utf8");
@@ -66,7 +74,7 @@ async function predict(input, bundle, onProgress) {
       catch { reject(new Error("隔离模拟进程返回了无效结果")); }
     });
     child.stdin.on("error", () => {});
-    child.stdin.end(input);
+    child.stdin.end(payload);
   });
 }
 
@@ -91,7 +99,7 @@ function writeNativeMessage(message) {
 }
 
 async function runNative(input, { bundle, cache }) {
-  const { action, build, progress } = JSON.parse(input.toString("utf8"));
+  const { action, build, progress, mode } = JSON.parse(input.toString("utf8"));
   const managed = Boolean(cache && !bundle);
   const game = bundle || (managed && build ? bundlePath(cache, build) : null);
   if (action === "status" || action === "prepare") {
@@ -100,12 +108,12 @@ async function runNative(input, { bundle, cache }) {
     }
     if (action === "prepare" && managed && build) await prepareBundle(cache, build);
     const ready = Boolean(game && await checkBundle(game, build));
-    return { ok: true, ready, managed, progress: true };
+    return { ok: true, ready, managed, progress: true, remainingWorkers: REMAINING_WORKERS };
   }
   if (managed && (!game || !await checkBundle(game, build))) {
     return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
   }
-  return predict(input, game, progress === true ? writeNativeMessage : undefined);
+  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode === "remaining" ? cache : null);
 }
 
 try {

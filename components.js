@@ -976,13 +976,19 @@
       return team.map(mon => `${mon.shiny ? "闪光" : ""}${nameOf(mon.id) || `#${mon.id}`} Lv.${mon.level}${mon.rank ? ` R${mon.rank}` : ""}`).join("、");
     }
 
+    function undergroundCacheLine(cache) {
+      const { reused, simulated } = cache || {};
+      return Number.isSafeInteger(reused) && reused >= 0 && Number.isSafeInteger(simulated) && simulated >= 0 && reused + simulated > 0
+        ? ` · 已复用 ${reused} 局 · 本次模拟 ${simulated} 局` : "";
+    }
+
     function undergroundSimulationProgress(progress) {
       const labels = { loading: "正在启动本地模拟器", scout: "初筛队伍", sample: "模拟候选队伍", refine: "复算入围队伍", combine: "整理推荐结果" };
       const label = labels[progress?.stage] || labels.loading;
       const { total, completed, bay } = progress || {};
       const determinate = Number.isInteger(total) && total > 0 && Number.isInteger(completed) && completed >= 0 && completed <= total;
       const currentSlot = Number.isInteger(bay) && bay >= 0 && bay < 4 ? ` · 槽位 ${bay + 1}` : "";
-      return `<div class="under-sim-progress"><p class="under-predict-note">${label}${currentSlot}${determinate ? ` · ${completed} / ${total} 局` : ""}</p>`
+      return `<div class="under-sim-progress"><p class="under-predict-note">${label}${currentSlot}${determinate ? ` · ${completed} / ${total} 局` : ""}${undergroundCacheLine(progress?.cache)}</p>`
         + `<progress aria-label="${label}"${determinate ? ` value="${completed}" max="${total}"` : ""}></progress></div>`;
     }
 
@@ -1016,7 +1022,7 @@
         + (message ? `<p class="under-predict-note" role="status">${esc(message)}</p>` : "")
         + (result ? `<div class="rec-tabs" role="group" aria-label="地下通道推荐目标">${[["climb", "冲层数"], ["loot", "总收益"]]
           .map(([key, label]) => `<button class="rec-tab" type="button" data-under-mode="${key}" aria-pressed="${key === mode}"${disabled}>${label}</button>`).join("")}</div>`
-          + `<p class="under-predict-note">今日剩余 ${esc(result.remaining)} 次 · ${esc(result.samples)} 局采样${mode === "loot" ? " · 碎片优先" : ""}</p>`
+          + `<p class="under-predict-note">今日剩余 ${esc(result.remaining)} 次 · ${esc(result.samples)} 局采样${mode === "loot" ? " · 碎片优先" : ""}${undergroundCacheLine(result.cache)}</p>`
           + (plan?.slots.length ? `<div class="under-predict-team"><strong>整套预期：${esc(lootLine(plan.rewards))}</strong>`
             + `<span>突破 ${esc(result.record)} 层纪录：约 ${esc(number(plan.recordChance * 100))}% · 最深一队中位数 ${esc(plan.peakMedian)} 层</span>`
             + (extras(plan.rewards) ? `<span>${esc(extras(plan.rewards))}</span>` : "") + "</div>" : "")

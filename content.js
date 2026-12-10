@@ -2969,7 +2969,7 @@
     }, runId });
     undergroundPlanStatus = "idle";
     endUndergroundRun(response);
-    if (response.ok && response.result?.mode === "remaining") undergroundPlans = response.result;
+    if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, cache: response.cache };
     else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
     if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
   }
