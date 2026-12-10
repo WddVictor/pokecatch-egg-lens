@@ -393,6 +393,7 @@ test("wiring：地下模拟从面板发给本机，并校验页面客户端版�
   assert.match(content, /requestModel\.pageBuild\(Array\.from\(document\.scripts/);
   assert.match(content, /sendBgMessage\(\{ type: "underground:predict", request:/);
   assert.match(content, /target\.closest\("\[data-under-predict\]"\)/);
+  assert.match(content, /target\.closest\("\[data-under-compare\]"\)/);
   assert.match(content, /self\.PokecatchBattleData\.pokemon\[id\]\?\.name \|\| engine\.nameOf\(id\)/);
   assert.match(content, /const expedition = expeditionAt\(save, bay\)/);
 });

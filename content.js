@@ -3016,8 +3016,10 @@
     const top = slot.scrollTop;
     slot.innerHTML = html;
     lastRecommendHtml = html;
-    for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
-      details.open = expanded.has(details.dataset.recDisclosure);
+    if (sameTab) {
+      for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
+        details.open = expanded.has(details.dataset.recDisclosure);
+      }
     }
     slot.scrollTop = sameTab ? top : 0;
     if (model.status === "computing") startRecommendSpinner();
@@ -3842,6 +3844,22 @@
         renderRecommend(readSave());
         if (undergroundPanelOpen()) void refreshUndergroundSetup();
         shadow.querySelector(`[data-rec-tab="${recommendTab}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+      const underCompare = target.closest("[data-under-compare]");
+      if (underCompare) {
+        const bay = underCompare.dataset.underCompare;
+        const compare = shadow.querySelector("#under-single-compare");
+        const select = compare?.querySelector("[data-under-bay]");
+        if (!select || select.disabled || !Array.from(select.options).some(option => option.value === bay)) return;
+        compare.open = true;
+        if (select.value !== bay) {
+          select.value = bay;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        } else {
+          undergroundBay = Number(bay);
+          select.focus();
+        }
         return;
       }
       if (target.closest("[data-under-predict]")) {
