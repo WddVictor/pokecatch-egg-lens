@@ -1649,7 +1649,6 @@
           }
           if (place) detail.push(`地点：${place}`);
           if (run.predictionUnavailable === "horde-possible") {
-            shiny = false;
             detail.push(estimated ? "按普通战估算，群聚可能替换" : "到达时生成，可能遇到群聚");
           } else if (run.predictionUnavailable && !base) {
             detail.push("到达时确认物种与等级");

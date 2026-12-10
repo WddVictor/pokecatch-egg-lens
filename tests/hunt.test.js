@@ -253,6 +253,21 @@ test("analyze：组合章节、闪光编号与节点位置", () => {
   assert.equal(result.battleShiny, false);
 });
 
+test("analyze：当前闪光率与下一只闪的未来投影分开", () => {
+  const hunt = makeHunt();
+  const save = baseSave({
+    wildN: 35,
+    buffs: { shiny: { key: "starf-berry", until: NOW + 1 } },
+  });
+  const paceSamples = [
+    { at: NOW - 60000, wildN: 15, node: 0, nodeCount: 20 },
+    { at: NOW, wildN: 35, node: 6, nodeCount: 20 },
+  ];
+  const info = hunt.analyze(save, NOW, { paceSamples });
+  assert.equal(info.rate.buffMult, 2);
+  assert.equal(info.nextRate.buffMult, 1);
+});
+
 test("analyze：无存档、无冒险进度、特殊模式与扫描上限", () => {
   const hunt = makeHunt();
   assert.equal(hunt.analyze(null, NOW).reason, "no-save");

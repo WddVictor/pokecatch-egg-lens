@@ -178,7 +178,7 @@ test("huntPanel：群聚估算的野生节点带星号与说明", () => {
     nodes: [
       {
         key: "101:10", index: 10, step: 11, type: "wild", speciesId: 168,
-        main: "阿利多斯", estimated: true, tag: "next", shiny: false,
+        main: "阿利多斯", estimated: true, tag: "next", shiny: true,
         sub: "Lv.100 · N 102596",
         detail: ["地点：Safari des Amis", "按普通战估算，群聚可能替换"],
       },
@@ -187,7 +187,8 @@ test("huntPanel：群聚估算的野生节点带星号与说明", () => {
   const tile = html.match(/<button class="hunt-node-cell"[^>]*data-key="101:10"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.ok(tile, "节点使用原生按钮");
   assert.match(tile, /data-estimated="true"/);
-  assert.match(tile, /aria-description="下一只 · 估算"/);
+  assert.match(tile, /data-shiny="true"/);
+  assert.match(tile, /aria-description="下一只 · 估算 · 闪光"/);
   assert.match(tile, /阿利多斯<span class="hunt-node-est"/);
   assert.match(html, /按普通战估算，群聚可能替换/);
 });

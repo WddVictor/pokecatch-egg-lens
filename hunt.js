@@ -815,6 +815,7 @@
         ? (n) => rateFor(save, regionKey, now + (n - start.value) / pace.perMinute * MINUTE).rate
         : () => rateFor(save, regionKey, now).rate;
       const next = nextShinyTimed(save, now, pace);
+      const currentRate = rateFor(save, regionKey, now);
 
       if (next.capped) {
         return {
@@ -873,7 +874,8 @@
         source: next.source,
         nextN: next.n,
         distance: next.distance,
-        rate: next.rate,
+        rate: currentRate,
+        nextRate: next.rate,
         node: mapNode(save, next.distance, now),
         pace,
         run,
