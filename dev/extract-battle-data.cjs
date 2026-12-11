@@ -128,12 +128,20 @@ const chromaName = legendName("ELITE_CHROMA");
 if (!zonesName || !roamName || !adjName || !chromaName) {
   throw new Error("Missing LegendZones export members");
 }
+const doorHelperMatch = /(?:[,;]|const )([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)=>(?=\(?\{\s*cond:\{\s*kind:"door"\s*,\s*key:\2\s*\})/
+  .exec(legendSource);
+if (!doorHelperMatch) throw new Error("Missing door condition helper");
+const doorHelperName = doorHelperMatch[1];
+const doorHelper = evaluateNode(
+  extractNode(legendSource, new RegExp(`(?:[,;]|const )${doorHelperName}=(?=[A-Za-z_$][\\w$]*=>)`)),
+  legendSource);
 const legendBindings = {
   a: { CONFIG: { CELLS: literal(cellsConfig, client) } },
   Ze: extract(legendSource, /(?:[,;]|const )Ze=(?=\{kind:"owns",)/),
   Se: extract(legendSource, /(?:[,;]|const )Se=(?=\{kind:"owns",)/),
   ha: extract(legendSource, /(?:[,;]|const )ha=(?=\{kind:"eggs",)/),
-  ve: evaluateNode(extractNode(legendSource, /(?:[,;]|const )ve=(?=[A-Za-z_$][\w$]*=>)/), legendSource),
+  [doorHelperName]: doorHelper,
+  ve: doorHelper,
 };
 const legendZones = {
   ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${zonesName}=(?=\\[\\{id:)`)),
