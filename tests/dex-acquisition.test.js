@@ -9,6 +9,8 @@ runInNewContext(readFileSync(require.resolve("../data.js"), "utf8"), scope);
 const acquisition = create(scope.self.PokecatchEggData.pokemon);
 const DAY = new Date(2026, 11, 1, 12).getTime();
 const NIGHT = new Date(2026, 11, 1, 23).getTime();
+const FIRE_DAY = new Date(2026, 11, 4, 12).getTime();
+const BUG_DAY = new Date(2026, 11, 6, 12).getTime();
 const dex = (save, region = "kanto", now = DAY, weather) =>
   acquisition.missing(save, region, now, weather);
 const entry = (rows, id) => rows.find((row) => row.id === id);
@@ -200,6 +202,18 @@ test("卡洛斯初始伙伴、道路、固定遇敌与后日谈来源使用游�
   assert.equal(snorlax.index, 86);
 });
 
+test("朋友狩猎按 Paris 日期当天属性过滤", () => {
+  const save = { dex: {}, adv: { chapter: 101, unlocked: 101 } };
+  const steel = at(dex(save, "kalos", DAY), 668, "朋友狩猎", "wild");
+  assert.equal(steel.status, "blocked");
+  assert.match(steel.detail, /今天朋友狩猎：钢属性/);
+  assert.match(steel.detail, /等火/);
+
+  const fire = at(dex(save, "kalos", FIRE_DAY), 668, "朋友狩猎", "wild");
+  assert.equal(fire.status, "ready");
+  assert.match(fire.detail, /今天朋友狩猎：火属性/);
+});
+
 test("野外来源区分卡洛斯花色、南瓜尺寸与随客户端变化的花纹", () => {
   const save = { dex: {}, adv: { chapter: 101, unlocked: 101 } };
   const yellow = acquisition.sourcesFor(66901, save, DAY);
@@ -209,5 +223,5 @@ test("野外来源区分卡洛斯花色、南瓜尺寸与随客户端变化的�
     source.place === "16号道路");
   assert.equal(pumpkin(DAY).status, "blocked");
   assert.equal(pumpkin(NIGHT).status, "ready");
-  assert.equal(at(dex(save, "kalos"), 666, "朋友狩猎").status, "conditional");
+  assert.equal(at(dex(save, "kalos", BUG_DAY), 666, "朋友狩猎").status, "conditional");
 });

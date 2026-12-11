@@ -11,10 +11,16 @@
     ash: "火山灰", sand: "沙暴", fog: "雾天", wind: "起风", gale: "强风" };
   const CONDITIONS = { ...WEATHER, morning: "早晨（08:00–10:00）", day: "白天（08:00–20:00）",
     night: "夜晚（20:00–08:00）", spring: "春季", summer: "夏季", autumn: "秋季", winter: "冬季" };
+  const TYPE_NAMES = { normal: "一般", fire: "火", water: "水", electric: "电", grass: "草",
+    ice: "冰", fighting: "格斗", poison: "毒", ground: "地面", flying: "飞行", psychic: "超能力",
+    bug: "虫", rock: "岩石", ghost: "幽灵", dragon: "龙", dark: "恶", steel: "钢", fairy: "妖精" };
   const TYPES = { wild: "野外捕捉", gift: "剧情赠送", egg: "剧情蛋", fossil: "化石复活", static: "固定遭遇" };
   const STATUS_ORDER = { ready: 0, conditional: 1, blocked: 2, used: 3 };
   const SOURCE_ORDER = { gift: 0, egg: 1, fossil: 2, wild: 3, static: 4 };
   const HOUR = 3600000;
+  const SAFARI_DATE = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+  });
 
   // 一次性来源的资源键：同一份礼物/蛋/道具/固定遭遇只能服务一个目标。
   function resourceOf(route) {
@@ -50,7 +56,20 @@
       return key === undefined ? undefined : { key, source: "fixed" };
     }
 
-    function sourceStatus(route, save, now, weatherQuery) {
+    function safariType(now) {
+      const types = data.safariDays?.types;
+      if (!Array.isArray(types) || !types.length) return null;
+      const parts = Object.fromEntries(SAFARI_DATE.formatToParts(new Date(now))
+        .map((part) => [part.type, part.value]));
+      const day = Math.floor(Date.UTC(+parts.year, +parts.month - 1, +parts.day) / 86400000);
+      return types[((day % types.length) + types.length) % types.length];
+    }
+
+    function typeName(key) {
+      return TYPE_NAMES[key] || key;
+    }
+
+    function sourceStatus(route, save, now, weatherQuery, id) {
       const adv = save.adv || {};
       const gifts = adv.gifts || {};
       const open = new Set(["kanto", data.chapters[adv.chapter]?.region, ...(save.travel?.to || []), save.link?.to, save.link?.from]);
@@ -105,6 +124,17 @@
       }
       if (!open.has(chapter.region)) need("region", `先解锁${region}`);
       if (route.chapter > unlocked) need("chapter", `推进到「${chapter.name}」章节`);
+      if (route.safari) {
+        const today = safariType(now);
+        const types = data.safariDays?.members?.[id] || [];
+        if (!today || !types.length) {
+          need("safari", "朋友狩猎当天属性未知", "unknown");
+        } else if (types.includes(today)) {
+          note("safari", `今天朋友狩猎：${typeName(today)}属性`, "active");
+        } else {
+          need("safari", `今天朋友狩猎：${typeName(today)}属性 · 等${types.map(typeName).join("/")}属性日`);
+        }
+      }
       if (route.badgeKey && !adv.badges?.includes(route.badgeKey)) need("badge", `需要${route.badge}`);
       if (route.tide) {
         const tideLabel = route.tide === "low" ? "低潮" : "高潮";
@@ -186,7 +216,7 @@
     }
 
     function sourcesFor(id, save, now, weatherQuery) {
-      return (byId.get(id) || []).map((route) => sourceStatus(route, save, now, weatherQuery));
+      return (byId.get(id) || []).map((route) => sourceStatus(route, save, now, weatherQuery, id));
     }
 
     function missing(save, region, now = Date.now(), weatherQuery) {
