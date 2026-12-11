@@ -1,38 +1,94 @@
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import wire from "../save-wire.js";
 import requestShape from "../underground-request.js";
 import { loadEngine } from "./engine.mjs";
+import { simulateLegend, simulateLegendBatch } from "./legend-sim.mjs";
 import { createSimulationPool } from "./simulation-pool.mjs";
 import { normalizeRequest, solve } from "./solver.mjs";
 import { createTrialSimulation, trialContext } from "./trial-cache.mjs";
 
-const emit = message => process.stdout.write(JSON.stringify(message) + "\n");
+const MAX_LEGEND_FRAME = 1024 * 1024;
+const LEGEND_CHUNK_DATA_SIZE = 512 * 1024;
+const write = json => process.stdout.write(json + "\n");
+const emit = message => write(JSON.stringify(message));
 let lastProgress = 0;
 let trialSimulation;
 const report = progress => {
   const now = performance.now();
-  if (progress.completed > 0 && progress.completed < progress.total && now - lastProgress < 250) return;
+  if (progress.stage !== "legend" && progress.completed > 0 && progress.completed < progress.total && now - lastProgress < 250) return;
   lastProgress = now;
-  emit({ type: "progress", progress: trialSimulation ? { ...progress, cache: trialSimulation.stats } : progress });
+  const message = { type: "progress", progress: trialSimulation ? { ...progress, cache: trialSimulation.stats } : progress };
+  if (progress.stage !== "legend") {
+    emit(message);
+    return;
+  }
+  const json = JSON.stringify(message);
+  if (Buffer.byteLength(json) <= MAX_LEGEND_FRAME) {
+    write(json);
+  } else {
+    const { result, ...counts } = progress;
+    emit({ type: "progress", progress: counts });
+  }
 };
+
+function emitLegendResult(result, request) {
+  const json = JSON.stringify({ ok: true, result });
+  if (Buffer.byteLength(json) <= MAX_LEGEND_FRAME) {
+    write(json);
+    return;
+  }
+  if (request.acceptCompressedResults !== true) throw new Error("传说结果超过消息上限，请使用支持压缩的客户端");
+  const encoding = "gzip-base64";
+  const data = gzipSync(JSON.stringify(result)).toString("base64");
+  const compressed = JSON.stringify({ ok: true, result: { encoding, data } });
+  if (Buffer.byteLength(compressed) <= MAX_LEGEND_FRAME) {
+    write(compressed);
+    return;
+  }
+  if (request.progress !== true) throw new Error("传说结果超过消息上限，请开启分片传输");
+  let chunkCount = 0;
+  for (let offset = 0; offset < data.length; offset += LEGEND_CHUNK_DATA_SIZE) {
+    emit({ type: "progress", progress: {
+      stage: "legend-result-chunk", index: chunkCount, data: data.slice(offset, offset + LEGEND_CHUNK_DATA_SIZE),
+    } });
+    chunkCount += 1;
+  }
+  emit({ ok: true, result: { encoding, chunkCount } });
+}
 
 try {
   report({ stage: "loading" });
   const payload = JSON.parse(readFileSync(0, "utf8"));
   const [bundle, size, cacheMode] = process.argv.slice(2);
-  const request = normalizeRequest(cacheMode ? payload.request : payload, wire, requestShape);
-  process.env.TZ = request.timeZone;
-  const engine = loadEngine(readFileSync(bundle, "utf8"), request);
-  const pool = request.mode === "remaining" ? createSimulationPool(Number(size), bundle, request) : null;
-  try {
-    if (pool && cacheMode) {
-      trialSimulation = createTrialSimulation(trialContext(request, engine), payload.trials, pool.simulateBatch,
-        runs => emit({ type: "trials", runs }));
+  const input = cacheMode ? payload.request : payload;
+  const request = input.mode === "legend" ? input : normalizeRequest(input, wire, requestShape);
+  if (request.timeZone) process.env.TZ = request.timeZone;
+  const load = () => loadEngine(readFileSync(bundle, "utf8"), request);
+  if (request.mode === "legend") {
+    const batch = Array.isArray(request.zones);
+    const simulate = batch ? simulateLegendBatch : simulateLegend;
+    const hostPid = Number(process.env.POKECATCH_HOST_PID);
+    const engine = load();
+    const result = await simulate({ ...engine, runLegendTrial(seed, fight) {
+      if (hostPid && process.ppid !== hostPid) process.exit(1);
+      return engine.runLegendTrial(seed, fight);
+    } }, request, report);
+    if (batch) emitLegendResult(result, request);
+    else emit({ ok: true, result });
+  } else {
+    const engine = load();
+    const pool = request.mode === "remaining" ? createSimulationPool(Number(size), bundle, request) : null;
+    try {
+      if (pool && cacheMode) {
+        trialSimulation = createTrialSimulation(trialContext(request, engine), payload.trials, pool.simulateBatch,
+          runs => emit({ type: "trials", runs }));
+      }
+      const result = await solve(request, { ...engine, simulateBatch: trialSimulation?.simulateBatch ?? pool?.simulateBatch }, report);
+      emit({ ok: true, result, ...(trialSimulation ? { cache: trialSimulation.stats } : {}) });
+    } finally {
+      await pool?.close();
     }
-    const result = await solve(request, { ...engine, simulateBatch: trialSimulation?.simulateBatch ?? pool?.simulateBatch }, report);
-    emit({ ok: true, result, ...(trialSimulation ? { cache: trialSimulation.stats } : {}) });
-  } finally {
-    await pool?.close();
   }
 } catch (error) {
   emit({ ok: false, error: error.message || "地下通道模拟失败" });

@@ -111,6 +111,44 @@ const shinyDex = extract(client, "SHINY_DEX:");
 const shinyDexExcluded = literal(property(extractNode(client, "ONLINE_TRADE:"), "QUEST"), client);
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
+const clientConfig = extractNode(client, "a.CONFIG=");
+const eliteConfig = property(clientConfig, "ELITE");
+const legendZoneConfig = property(clientConfig, "LEGEND_ZONE");
+const cellsConfig = property(clientConfig, "CELLS");
+const legendExport = client.indexOf("a.LegendZones={");
+const legendStart = client.lastIndexOf("function(){const t=()=>a.Game,", legendExport);
+if (legendExport < 0 || legendStart < 0) throw new Error("Missing LegendZones data module");
+const legendSource = client.slice(legendStart, legendExport);
+const legendExportSource = client.slice(legendExport, legendExport + 2400);
+const legendName = (key) => new RegExp(`${key}:(\\w+)`).exec(legendExportSource)?.[1];
+const zonesName = legendName("ZONES");
+const roamName = legendName("ROAM_ZONES");
+const adjName = legendName("ELITE_ADJ");
+const chromaName = legendName("ELITE_CHROMA");
+if (!zonesName || !roamName || !adjName || !chromaName) {
+  throw new Error("Missing LegendZones export members");
+}
+const legendBindings = {
+  a: { CONFIG: { CELLS: literal(cellsConfig, client) } },
+  Ze: extract(legendSource, /(?:[,;]|const )Ze=(?=\{kind:"owns",)/),
+  Se: extract(legendSource, /(?:[,;]|const )Se=(?=\{kind:"owns",)/),
+  ha: extract(legendSource, /(?:[,;]|const )ha=(?=\{kind:"eggs",)/),
+  ve: evaluateNode(extractNode(legendSource, /(?:[,;]|const )ve=(?=Le=>)/), legendSource),
+};
+const legendZones = {
+  ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${zonesName}=(?=\\[\\{id:)`)),
+    legendSource, legendBindings),
+  ROAM_ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${roamName}=(?=\\[\\{roam:)`)),
+    legendSource, legendBindings),
+  ELITE: {
+    ...Object.fromEntries(["TIERS", "REWARDS", "HURT", "RESIST", "OVER", "BASE", "HP", "POWER", "LEGENDS", "ITEMS"]
+      .map((key) => [key, literal(property(eliteConfig, key), client)])),
+    ADJ: extract(legendSource, new RegExp(`(?:[,;]|const )${adjName}=(?=\\{\\d+:\\[\\[)`)),
+    CHROMA: extract(legendSource, new RegExp(`(?:[,;]|const )${chromaName}=(?=\\{\\d+:\\[)`)),
+  },
+};
+const legendZone = Object.fromEntries(["RAGE", "BURST", "COUNTER", "HP", "POWER"]
+  .map((key) => [key, literal(property(legendZoneConfig, key), client)]));
 const tastes = extract(client, /TASTES:(?=\{MAX:)/);
 const teamApart = extract(client, "TEAM_APART:");
 const accCurve = extract(client, "ACC_CURVE:");
@@ -128,6 +166,7 @@ if (!rankStatMatch || !rankMaxMatch) throw new Error("Missing RANK_STAT or RANK_
 
 const config = {
   maxLevel: number(client, "MAX_LEVEL:"),
+  enemyHpPerAlly: literal(property(clientConfig, "ENEMY_HP_PER_ALLY"), client),
   shinyStatBonus: number(client, "SHINY_STAT_BONUS:"),
   hpLevelScale: number(client, "HP_LEVEL_SCALE:"),
   hpLevelMax: number(client, "HP_LEVEL_MAX:"),
@@ -406,6 +445,8 @@ const output = {
   config,
   candyRun,
   blocBoss,
+  legendZones,
+  legendZone,
   dailyRegions,
   shinyDex: { ...shinyDex, excluded: shinyDexExcluded },
   evolutions,

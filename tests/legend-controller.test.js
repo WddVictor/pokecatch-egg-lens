@@ -1,0 +1,245 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { create } = require("../legend-controller.js");
+
+const firstSave = { adv: { chapter: 1 }, elite: { 250: { t: 1 } } };
+const laterSave = { ...firstSave, adv: { chapter: 2 } };
+const targetRows = [{ zone: 250, nextTier: 2 }, { zone: 249, nextTier: 1 }];
+const initialResults = { 250: { tier: 2, current: null, teams: [] }, 249: { tier: 1, current: null, teams: [] } };
+
+function makeController(options = {}) {
+  return create({
+    signature: (save) => `${save.adv.chapter}:${save.elite?.[250]?.t}`,
+    targets: () => targetRows,
+    computeScan: async () => initialResults,
+    computeZone: async () => ({}),
+    now: () => 1,
+    ...options,
+  });
+}
+
+test("legend-controller：扫描合并结果、缓存失效、刷新隔离", async () => {
+  const calls = [];
+  const controller = makeController({
+    computeScan: async (save, settings, onProgress) => {
+      calls.push(["scan", save, settings]);
+      onProgress({ done: 0, total: 2 });
+      onProgress({ done: 1 }, { 250: { current: null, teams: [] } });
+      assert.deepEqual(controller.snapshot().progress, { done: 1, total: 2 });
+      assert.deepEqual(controller.snapshot().results[250], { current: null, teams: [] });
+      assert.deepEqual(controller.snapshot().resultsByTier[250][2], { current: null, teams: [] });
+      return initialResults;
+    },
+    computeZone: async () => { assert.fail("scan called computeZone"); },
+  });
+  const initial = controller.updateSave(firstSave);
+  assert.deepEqual(initial.targets, targetRows);
+  assert.deepEqual(initial.results, {});
+  assert.equal(initial.stale, false);
+  assert.deepEqual(calls, []);
+
+  const finished = await controller.scan();
+  assert.deepEqual(calls, [["scan", firstSave, { seeds: 10, candidates: 1, region: "all" }]]);
+  assert.equal(finished.status, "ready");
+  assert.equal(finished.at, 1);
+  assert.equal(finished.stale, false);
+  assert.deepEqual(finished.results, initialResults);
+  assert.equal(controller.updateSave(structuredClone(firstSave)).stale, false);
+  assert.equal(controller.updateSave(laterSave).stale, true);
+  assert.deepEqual(controller.snapshot().results, initialResults);
+  assert.equal(calls.length, 1);
+});
+
+test("adv progress during a multi-zone scan preserves the starting snapshot and marks results stale", async () => {
+  const save = structuredClone(firstSave);
+  let resume;
+  const pause = new Promise(resolve => { resume = resolve; });
+  const controller = makeController({ computeScan: async (snapshot, settings, publish, { signal }) => {
+    publish({ done: 1 }, { 250: initialResults[250] });
+    await pause;
+    signal.throwIfAborted();
+    assert.equal(snapshot.adv.chapter, 1);
+    publish({ done: 2 }, { 249: initialResults[249] });
+    return initialResults;
+  } });
+  controller.updateSave(save);
+  const pending = controller.scan();
+  save.adv.chapter++;
+  const during = controller.updateSave(save);
+  resume();
+  const finished = await pending;
+  assert.equal(during.status, "computing");
+  assert.equal(finished.status, "ready", finished.error);
+  assert.deepEqual(finished.results, initialResults);
+  assert.equal(finished.stale, true);
+});
+
+test("legend-controller：空扫描成功后新增目标会标旧，直到手动刷新", async () => {
+  let calls = 0;
+  const controller = makeController({
+    targets: save => save.adv.chapter > 1 ? targetRows.slice(0, 1) : [],
+    computeScan: async save => {
+      calls++;
+      return save.adv.chapter > 1 ? { 250: initialResults[250] } : {};
+    },
+  });
+  controller.updateSave(firstSave);
+  assert.equal((await controller.scan()).stale, false);
+  const updated = controller.updateSave(laterSave);
+  assert.deepEqual(updated.targets, targetRows.slice(0, 1));
+  assert.deepEqual(updated.results, {});
+  assert.equal(updated.stale, true);
+  assert.equal(calls, 1);
+  const refreshed = await controller.scan();
+  assert.equal(refreshed.stale, false);
+  assert.deepEqual(refreshed.results, { 250: initialResults[250] });
+});
+
+test("legend-controller：单区命中缓存，同阶合并字段并隔离其他区", async () => {
+  const calls = [];
+  const current = { wins: 8 };
+  const teams = [{ wins: 10 }];
+  const controller = makeController({
+    computeZone: async (_save, zone, tier, _settings, _onProgress, { action }) => {
+      calls.push([zone, tier, action]);
+      return action === "evaluate" ? { current } : { teams };
+    },
+  });
+  controller.updateSave(firstSave);
+  await controller.scan();
+  await controller.evaluate(250, 2);
+  await controller.recommend(250, 2);
+  assert.deepEqual(calls, []);
+
+  await controller.evaluate(250, 3);
+  assert.deepEqual(controller.snapshot().results[250], { tier: 3, current });
+  const recommended = await controller.recommend(250, 3);
+  assert.deepEqual(recommended.results, { 250: { tier: 3, current, teams }, 249: initialResults[249] });
+  assert.deepEqual(recommended.resultsByTier[250], { 2: initialResults[250], 3: { tier: 3, current, teams } });
+  assert.deepEqual(calls, [[250, 3, "evaluate"], [250, 3, "recommend"]]);
+  assert.deepEqual((await controller.evaluate(250, 2)).results[250], initialResults[250]);
+  assert.deepEqual((await controller.recommend(250, 3)).results[250], recommended.results[250]);
+  assert.equal(calls.length, 2);
+
+  controller.updateSave(laterSave);
+  const updated = await controller.evaluate(250, 3);
+  assert.deepEqual(updated.results[250], { tier: 3, current });
+  assert.equal(updated.stale, true);
+  assert.deepEqual(updated.resultsByTier[250][2], initialResults[250]);
+  const rescanned = await controller.scan();
+  assert.equal(rescanned.stale, false);
+  assert.deepEqual(rescanned.resultsByTier[250], { 2: initialResults[250], 3: { tier: 3, current } });
+});
+
+test("legend-controller：显式取消或新扫描取代旧扫描后忽略晚到的进度和结果", async () => {
+  const runs = [];
+  const controller = makeController({
+    computeScan: (_save, _settings, publish, { signal }) => new Promise((resolve) => {
+      runs.push({ publish, signal, resolve });
+    }),
+  });
+  controller.updateSave(firstSave);
+  const cancelled = controller.scan();
+  assert.equal(controller.snapshot().status, "computing");
+  controller.cancel();
+  assert.equal(runs[0].signal.aborted, true);
+  runs[0].publish({ done: 1 }, initialResults);
+  runs[0].resolve(initialResults);
+  assert.equal((await cancelled).status, "idle");
+  assert.deepEqual(controller.snapshot().results, {});
+
+  const superseded = controller.scan();
+  controller.updateSave(laterSave);
+  const current = controller.scan();
+  runs[1].publish({ done: 1 }, initialResults);
+  runs[1].resolve(initialResults);
+  assert.equal((await superseded).status, "computing");
+  assert.equal(controller.snapshot().progress, null);
+  runs[2].resolve(initialResults);
+  assert.equal((await current).status, "ready");
+});
+
+test("legend-controller：读取并限制设置，保留载入期间用户修改的字段", async () => {
+  const writes = [];
+  let load;
+  const controller = makeController({
+    storage: {
+      get: (key) => {
+        assert.equal(key, "legendSettings");
+        if (load) return Promise.resolve(writes.at(-1) || { legendSettings: { seeds: 20, candidates: 8 } });
+        return new Promise((resolve) => { load = resolve; });
+      },
+      set: async (value) => { writes.push(value); },
+    },
+    computeScan: async (_save, settings) => {
+      assert.deepEqual(settings, { seeds: 60, candidates: 6, region: "all" });
+      return initialResults;
+    },
+  });
+  assert.deepEqual(controller.snapshot().settings, { seeds: 10, candidates: 1, region: "all" });
+  controller.setSeeds(60.9);
+  controller.updateSave(firstSave);
+  const pending = controller.scan();
+  load({ legendSettings: { seeds: 20, candidates: 8 } });
+  const finished = await pending;
+  await new Promise(setImmediate);
+  assert.equal(finished.status, "ready");
+  const stored = writes.at(-1);
+  assert.deepEqual(stored, { legendSettings: { seeds: 60, candidates: 8 } });
+  assert.equal(controller.setCandidates(-1).stale, true);
+  assert.deepEqual(controller.setSeeds("bad").settings, { seeds: 60, candidates: 1, region: "all" });
+  const fresh = makeController({ storage: { get: async () => stored } });
+  fresh.updateSave(firstSave);
+  await fresh.scan();
+  assert.deepEqual(fresh.snapshot().settings, { seeds: 60, candidates: 6, region: "all" });
+});
+
+test("legend-controller：另一个已载入的标签页仅覆盖编辑过的设置字段", async () => {
+  let persisted = { legendSettings: { seeds: 10, candidates: 3 } };
+  const storage = {
+    get: async () => structuredClone(persisted),
+    set: async (value) => { persisted = structuredClone(value); },
+  };
+  const first = makeController({ storage });
+  const second = makeController({ storage });
+  await new Promise(setImmediate);
+  first.setSeeds(60);
+  await new Promise(setImmediate);
+  second.setSeeds("bad");
+  second.setCandidates(5);
+  await new Promise(setImmediate);
+  assert.deepEqual(persisted, { legendSettings: { seeds: 60, candidates: 5 } });
+});
+
+test("legend-controller：计算失败保留已有结果并允许重试", async () => {
+  let fail = false;
+  const controller = makeController({ computeScan: async () => {
+    if (fail) throw new Error("模拟失败");
+    return initialResults;
+  } });
+  controller.updateSave(firstSave);
+  await controller.scan();
+  fail = true;
+  const failed = await controller.scan();
+  assert.equal(failed.status, "error");
+  assert.equal(failed.error, "模拟失败");
+  assert.deepEqual(failed.results, initialResults);
+  fail = false;
+  assert.equal((await controller.scan()).error, null);
+});
+
+test("legend-controller：地区设置参与扫描上下文并拒绝未知地区", async () => {
+  const scans = [];
+  const controller = makeController({
+    computeScan: async (_save, settings) => {
+      scans.push(settings);
+      return {};
+    },
+  });
+  controller.updateSave(firstSave);
+  controller.setRegion("johto");
+  await controller.scan();
+  assert.deepEqual(scans[0], { seeds: 10, candidates: 1, region: "johto" });
+  assert.equal(controller.setRegion("bad").settings.region, "johto");
+  assert.equal(controller.setRegion("all").settings.region, "all");
+});

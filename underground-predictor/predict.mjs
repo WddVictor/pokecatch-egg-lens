@@ -12,26 +12,40 @@ const MAX_OUTPUT = 1024 * 1024;
 const REMAINING_WORKERS = 4;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
   .map(file => fileURLToPath(new URL(file, import.meta.url)));
 
-async function predict(input, bundle, onProgress, trialDirectory) {
+async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {
   if (process.platform !== "darwin") throw new Error("本地模拟器当前仅支持 macOS");
   if (!bundle) throw new Error("请用 --bundle 指定本地官方游戏脚本");
   const bundlePath = realpathSync(bundle);
   const trials = trialDirectory ? openTrialStore(trialDirectory) : null;
   const payload = trials ? JSON.stringify({ request: JSON.parse(input), trials: trials.entries }) : input;
   return await new Promise((resolve, reject) => {
-    const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, POKECATCH_HOST_PID: String(process.pid) };
     const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)",
       process.execPath, "--experimental-permission", "--allow-worker", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
       WORKER, bundlePath, String(REMAINING_WORKERS), ...(trials ? ["--trial-cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
+    const killWorker = () => child.kill("SIGKILL");
+    const terminate = () => process.exit(1);
+    process.once("exit", killWorker);
+    const signals = ["SIGTERM", "SIGHUP", "SIGINT"];
+    for (const signal of signals) process.once(signal, terminate);
+    if (cancelOnDisconnect) {
+      process.stdin.once("end", terminate);
+      process.stdin.resume();
+      if (process.stdin.readableEnded) terminate();
+    }
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error("模拟超时：连续 120 秒没有收到新进度，请重试"));
     }, PROGRESS_TIMEOUT_MS);
     let output = "";
     let response;
+    function outputTooLarge() {
+      child.kill("SIGKILL");
+      reject(new Error("模拟输出超过上限"));
+    }
     function consume(line) {
       const message = JSON.parse(line);
       if (message.type === "progress") {
@@ -43,16 +57,14 @@ async function predict(input, bundle, onProgress, trialDirectory) {
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", part => {
       output += part;
-      if (output.length > MAX_OUTPUT) {
-        child.kill("SIGKILL");
-        reject(new Error("模拟输出超过上限"));
-        return;
-      }
       try {
         for (let end; (end = output.indexOf("\n")) !== -1;) {
-          consume(output.slice(0, end));
+          const line = output.slice(0, end);
+          if (Buffer.byteLength(line) > MAX_OUTPUT) return outputTooLarge();
+          consume(line);
           output = output.slice(end + 1);
         }
+        if (Buffer.byteLength(output) > MAX_OUTPUT) outputTooLarge();
       } catch {
         child.kill("SIGKILL");
         reject(new Error("隔离模拟进程返回了无效结果"));
@@ -65,6 +77,12 @@ async function predict(input, bundle, onProgress, trialDirectory) {
     });
     child.on("close", code => {
       clearTimeout(timer);
+      process.off("exit", killWorker);
+      for (const signal of signals) process.off(signal, terminate);
+      if (cancelOnDisconnect) {
+        process.stdin.off("end", terminate);
+        process.stdin.pause();
+      }
       if (code !== 0) return reject(new Error("隔离模拟进程退出，请检查 Node.js 版本和本地脚本"));
       try {
         if (output) consume(output);
@@ -80,7 +98,7 @@ async function predict(input, bundle, onProgress, trialDirectory) {
 
 async function readNativeMessage() {
   let data = Buffer.alloc(0);
-  for await (const part of process.stdin) {
+  for await (const part of process.stdin.iterator({ destroyOnReturn: false })) {
     data = Buffer.concat([data, part]);
     if (data.length < 4) continue;
     const size = endianness() === "LE" ? data.readUInt32LE() : data.readUInt32BE();
@@ -92,6 +110,7 @@ async function readNativeMessage() {
 
 function writeNativeMessage(message) {
   const body = Buffer.from(JSON.stringify(message));
+  if (body.length > MAX_OUTPUT) throw new Error("模拟输出超过上限");
   const header = Buffer.alloc(4);
   if (endianness() === "LE") header.writeUInt32LE(body.length);
   else header.writeUInt32BE(body.length);
@@ -99,7 +118,7 @@ function writeNativeMessage(message) {
 }
 
 async function runNative(input, { bundle, cache }) {
-  const { action, build, progress, mode } = JSON.parse(input.toString("utf8"));
+  const { action, build, progress, mode, cancelOnDisconnect } = JSON.parse(input.toString("utf8"));
   const managed = Boolean(cache && !bundle);
   const game = bundle || (managed && build ? bundlePath(cache, build) : null);
   if (action === "status" || action === "prepare") {
@@ -113,7 +132,8 @@ async function runNative(input, { bundle, cache }) {
   if (managed && (!game || !await checkBundle(game, build))) {
     return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
   }
-  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode === "remaining" ? cache : null);
+  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode === "remaining" ? cache : null,
+    cancelOnDisconnect === true);
 }
 
 try {

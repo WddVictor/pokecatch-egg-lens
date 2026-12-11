@@ -1,0 +1,320 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const data = require("../battle-data.js");
+const battle = require("../battle-model.js").create(data);
+const model = require("../legend-model.js").create({ data, battle });
+
+const day = new Date(2026, 11, 10, 12);
+const night = new Date(2026, 11, 10, 22);
+
+test("legend targets：只列已完成、只到下一阶、时间关闭仍保留", () => {
+  const save = {
+    mons: [
+      { uid: "a", id: 250, level: 100 },
+      { uid: "b", id: 6, level: 100 },
+      { uid: "palkia", id: 484, level: 100 },
+      { uid: "raikou", id: 243, level: 100 },
+      { uid: "genesect", id: 64901, level: 100 },
+    ],
+    team: ["a", "b"],
+    eventTeams: {},
+    dex: { 250: {}, 484: {}, 243: {}, 64901: {}, 249: {} },
+    elite: { 250: { t: 1 } },
+    adv: { badges: ["Maître Johto", "Forêt"], chapter: 29, unlocked: 29 },
+    under: { best: 100 },
+  };
+  const rows = model.targets(save, day);
+  const hooh = rows.find((row) => row.zone === 250);
+  assert.deepEqual(hooh, {
+    zone: 250, boss: 250, name: "凤王", region: "johto", maxCleared: 1,
+    nextTier: 2, complete: false, gem: { type: "fire", rarity: 3 }, open: true, reason: null,
+  });
+  assert.equal(rows.some((row) => row.zone === 250 && row.nextTier > 2), false);
+  assert.ok(rows.every((row) => row.zone !== 243), "游走神兽不应出现");
+  assert.deepEqual(rows.map((row) => row.zone), [250, 484]);
+  assert.equal(rows.find((row) => row.zone === 484).open, false);
+  assert.equal(rows.find((row) => row.zone === 484).reason, "time-window");
+  assert.equal(model.targets(save, night).find((row) => row.zone === 484).open, true);
+});
+
+test("legend currentTeam：登记为空回退冒险，登记存在则归一化并报告变化", () => {
+  const save = {
+    mons: [
+      { uid: "a", id: 250, level: 100 },
+      { uid: "b", id: 6, level: 100 },
+      { uid: "c", id: 6, level: 100, shiny: true },
+      { uid: "d", id: 150, level: 100 },
+      { uid: "e", id: 3, level: 100 },
+    ],
+    team: ["a", "b"],
+    eventTeams: { "zone:250": ["a", "b", "c", "d", "e"] },
+  };
+  const snapshot = structuredClone(save);
+  const current = model.currentTeam(save, 250);
+  assert.equal(current.source, "zone");
+  assert.equal(current.team.length, 3);
+  assert.deepEqual(current.team.map((mon) => mon.uid), ["a", "b", "e"]);
+  assert.ok(current.warnings.some((text) => /重复|传说/.test(text)));
+  assert.ok(current.warnings.some((text) => /重复/.test(text)));
+  assert.ok(current.warnings.some((text) => /传说/.test(text)));
+  assert.deepEqual(save, snapshot);
+
+  const empty = model.currentTeam({ ...save, eventTeams: { "zone:250": [] } }, 250);
+  assert.equal(empty.source, "adventure");
+  assert.deepEqual(empty.team.map((mon) => mon.uid), ["a", "b"]);
+});
+
+test("legend targets：maxCleared >= 5 显示全通，不生成 VI", () => {
+  const save = {
+    mons: [{ uid: "a", id: 250, level: 100 }],
+    team: ["a"], eventTeams: {}, dex: { 250: {} },
+    elite: { 250: { t: 6 } }, adv: {}, under: { best: 100 },
+  };
+  const hooh = model.targets(save, day).find((row) => row.zone === 250);
+  assert.equal(hooh.maxCleared, 5);
+  assert.equal(hooh.nextTier, 5);
+  assert.equal(hooh.complete, true);
+  assert.equal(hooh.open, false);
+
+  const reset = { ...save, elite: { 250: { t: 6, r: { t: 2 } } } };
+  const next = model.targets(reset, day).find((row) => row.zone === 250);
+  assert.equal(next.nextTier, 3);
+  assert.deepEqual(next.gem, { type: "flying", rarity: 3 });
+  assert.deepEqual(model.gemOf(250), { type: "fire", rarity: 3 });
+  assert.equal(model.gemOf(0), null);
+  assert.equal(model.gemOf(25), null);
+});
+
+for (const flag of ["caught", "won"]) {
+  test(`legend targets：Chroma ${flag} 在阶数重置后仍显示全通`, () => {
+    const save = {
+      mons: [{ uid: "a", id: 250, level: 100 }],
+      dex: { 250: {} },
+      elite: { 250: { t: 5, r: { t: 2 }, cx: { [flag]: 1 } } },
+    };
+    const hooh = model.targets(save, day).find((row) => row.zone === 250);
+    assert.equal(hooh.maxCleared, 2);
+    assert.equal(hooh.complete, true);
+    assert.equal(hooh.nextTier, 5);
+  });
+}
+
+test("legend targets：显示下一阶实际奖励，专属道具和边框阶没有宝石", () => {
+  const save = {
+    mons: [{ id: 487 }, { id: 720 }, { id: 649 }],
+    dex: { 487: {}, 720: {}, 649: {} },
+    elite: { 720: { t: 4 }, 649: { t: 1 } },
+  };
+  const rewards = Object.fromEntries(model.targets(save, day).map((row) => [row.zone, row.gem]));
+  assert.deepEqual(rewards, { 487: null, 720: null, 649: null });
+});
+
+test("legend targets：专属道具阶跟随生成数据", () => {
+  const generated = {
+    ...data,
+    legendZones: {
+      ...data.legendZones,
+      ELITE: { ...data.legendZones.ELITE, ITEMS: { "test-item": [250, 1] } },
+    },
+  };
+  const custom = require("../legend-model.js").create({ data: generated, battle });
+  const save = { mons: [{ id: 250 }], dex: { 250: {} } };
+  assert.equal(custom.targets(save, day).find((row) => row.zone === 250).gem, null);
+});
+
+test("legend stateOf：图鉴记录须与持有一致，未捕获时遵循区域条件", () => {
+  const save = { dex: { 250: {} }, mons: [243, 244, 245].map((id) => ({ id })) };
+  assert.equal(model.stateOf(save, 250), "open");
+  assert.equal(model.stateOf({ ...save, mons: [] }, 250), "locked");
+  assert.equal(model.stateOf({ ...save, pension: { mons: [{ mon: { id: 250 } }] } }, 250), "done");
+  const sealed = { adv: { badges: ["Balance"] } };
+  assert.equal(model.stateOf(sealed, 377), "sealed");
+  assert.equal(model.stateOf({ ...sealed, zoneDoors: { regirock: true } }, 377), "open");
+});
+
+test("legend stateOf：已捕获且持有的游走雷公完成，精英目标仍排除雷公", () => {
+  const save = {
+    mons: [{ uid: "raikou", id: 243, level: 100 }],
+    dex: { 243: {} },
+    adv: { badges: ["Forêt"] },
+  };
+  assert.equal(model.stateOf(save, 243), "done");
+  assert.equal(model.targets(save, day).some((row) => row.zone === 243), false);
+  assert.equal(model.stateOf({ ...save, mons: [] }, 243), "locked");
+});
+
+test("legend targets：精英周形态独立于普通登记，缺少可解析形态时保留行", () => {
+  const save = {
+    dex: { 386: {}, 38601: {}, 38602: {}, 38603: {} },
+    items: { auroraticket: 1 },
+    adv: { badges: ["Forêt"] },
+  };
+  function aurora(input) {
+    return model.targets(input, day).find((row) => row.zone === 386);
+  }
+  assert.equal(aurora(save).boss, 38602);
+  assert.equal(aurora({ ...save, aurora: { week: "2026-12-07", id: 38601 } }).boss, 38602);
+  assert.equal(aurora({ ...save, aurora: { week: "2026-11-30", id: 38601 } }).boss, 38602);
+  assert.equal(model.stateOf({ ...save, items: {} }, 386), "locked");
+
+  const pokemon = { ...data.pokemon };
+  delete pokemon[38602];
+  const incomplete = require("../legend-model.js").create({ data: { ...data, pokemon }, battle });
+  const pending = incomplete.targets(save, day).find((row) => row.zone === 386);
+  assert.equal(pending.boss, null);
+  assert.equal(pending.reason, "form-pending");
+  assert.equal(pending.open, false);
+});
+
+test("legend eligible：保留单体合法选项，团队按地区和形态归一化", () => {
+  const save = {
+    link: { to: "johto", side: "from", stash: { team: ["form"] } },
+    mons: [
+      { uid: "base", id: 479, level: 40, reg: "johto" },
+      { uid: "form", id: 47901, level: 42, reg: "kanto2" },
+      { uid: "other-side", id: 6, level: 100, reg: "kanto" },
+      { uid: "egg", id: 25, level: 1, reg: "johto", egg: true },
+      { uid: "unknown", id: 99999, level: 50, reg: "johto" },
+    ],
+    team: ["other-side"],
+    eventTeams: { "zone:250": ["missing", "other-side", "base", "form", "egg"] },
+  };
+  assert.deepEqual(model.eligible(save, 250).map((mon) => mon.uid), ["base", "form"]);
+  const current = model.currentTeam(save, 250);
+  assert.deepEqual(current.team.map((mon) => mon.uid), ["base"]);
+  assert.ok(current.warnings.some((text) => /不可用/.test(text)));
+  assert.ok(current.warnings.some((text) => /重复/.test(text)));
+  const rejected = { ...save, eventTeams: { "zone:250": ["missing"] } };
+  assert.deepEqual(model.currentTeam(rejected, 250).team.map((mon) => mon.uid), ["form"]);
+  assert.equal(model.currentTeam(rejected, 250).source, "adventure");
+  assert.equal(model.currentTeam({ ...rejected, link: { to: "johto", side: "from" } }, 250).source, "none");
+  assert.equal(model.currentTeam({}, 250).source, "none");
+});
+
+test("legend signature：存档和模拟输入变化使缓存失效", () => {
+  const save = {
+    mons: [{ id: 6, uid: "a", level: 99, taste: { up: { atk: 2, spa: 3 } } }],
+    elite: { 250: { t: 5, r: { t: 1, ats: { 1: 100 } } } },
+  };
+  const reordered = {
+    elite: { 250: { r: { ats: { 1: 100 }, t: 1 }, t: 5 } },
+    mons: [{ taste: { up: { spa: 3, atk: 2 } }, level: 99, uid: "a", id: 6 }],
+  };
+  const base = model.signature(save, 250, 2, ["a", "b"], [100, 101]);
+  assert.equal(typeof base, "string");
+  assert.equal(base, model.signature(reordered, 250, 2, ["a", "b"], [100, 101]));
+  assert.notEqual(base, model.signature(save, 250, 2, ["b", "a"], [100, 101]));
+  assert.notEqual(base, model.signature(save, 250, 2, ["a", "b"], [101, 100]));
+  assert.notEqual(base, model.signature(save, 250, 1, ["a", "b"], [100, 101]));
+  assert.notEqual(base, model.signature(save, 249, 2, ["a", "b"], [100, 101]));
+  assert.notEqual(base, model.signature({
+    ...save, mons: [{ ...save.mons[0], level: 100 }],
+  }, 250, 2, ["a", "b"], [100, 101]));
+});
+
+const candidateSave = {
+  mons: [
+    { uid: "water", id: 382, level: 100, rank: 5 },
+    { uid: "grass", id: 3, level: 100, rank: 5 },
+    { uid: "fire", id: 6, level: 100, rank: 5 },
+    { uid: "electric", id: 135, level: 100, rank: 5 },
+    { uid: "rock", id: 377, level: 100, rank: 5 },
+    { uid: "ice", id: 144, level: 100, rank: 5 },
+    { uid: "dragon", id: 149, level: 100, rank: 5 },
+    { uid: "ground", id: 76, level: 100, rank: 5 },
+    { uid: "mythical", id: 649, level: 100, rank: 5 },
+  ],
+  team: [], eventTeams: {}, dex: { 250: {} }, elite: { 250: { t: 1 } },
+  adv: {}, under: { best: 100 },
+};
+
+test("legend candidates：返回指定数量的不同队伍，每队至多一只传说或幻之", () => {
+  const snapshot = structuredClone(candidateSave);
+  const teams = model.candidates(candidateSave, 250, 2, 3);
+  assert.equal(teams.length, 3);
+  assert.equal(new Set(teams.map(({ order }) => JSON.stringify([...order].sort()))).size, 3);
+  for (const { team, order } of teams) {
+    assert.equal(team.length, 6);
+    assert.deepEqual(order, team.map(({ uid }) => uid));
+    assert.equal(new Set(order).size, 6);
+    assert.ok(order.filter((uid) => ["water", "rock", "ice", "mythical"].includes(uid)).length <= 1);
+  }
+  assert.deepEqual(model.candidates(candidateSave, 250, 2, 3), teams);
+  assert.deepEqual(candidateSave, snapshot);
+});
+
+test("legend candidates：合法成员不足 6 只时保留实际可组成的队伍", () => {
+  const thin = { ...candidateSave, mons: candidateSave.mons.slice(0, 4) };
+  const teams = model.candidates(thin, 250, 2, 3);
+  assert.equal(teams.length, 1);
+  assert.deepEqual([...teams[0].order].sort(), ["electric", "fire", "grass", "water"]);
+  assert.deepEqual(model.candidates({}, 250, 2, 3), []);
+  assert.deepEqual(model.candidates(thin, 250, 2, 0), []);
+  assert.deepEqual(model.candidates(thin, 0, 2, 3), []);
+});
+
+test("legend candidates：形态和 UID 冲突保留为不同队伍的替换选项", () => {
+  const save = {
+    link: { to: "johto" },
+    mons: [
+      { uid: "base", id: 479, level: 100, reg: "johto" },
+      { uid: "form", id: 47901, level: 100, reg: "kanto2" },
+      { uid: "base", id: 76, level: 100, reg: "johto" },
+      { uid: "off-region", id: 6, level: 100, reg: "kanto" },
+      { uid: "egg", id: 25, level: 1, reg: "johto", egg: true },
+    ],
+  };
+  const teams = model.candidates(save, 250, 2, 3);
+  assert.equal(teams[0].team.length, 2);
+  assert.deepEqual(teams[0].team.map(({ id }) => id).sort((left, right) => left - right), [76, 47901]);
+  for (const { team, order } of teams) {
+    assert.equal(new Set(order).size, order.length);
+    assert.ok(order.every((uid) => uid === "base" || uid === "form"));
+    assert.ok(team.filter(({ id }) => id === 479 || id === 47901).length <= 1);
+  }
+});
+
+test("legend candidates：岩石打手优先于同等级的草系打手迎战凤王", () => {
+  const mons = candidateSave.mons.filter(({ uid }) => uid === "ground" || uid === "grass");
+  assert.deepEqual(model.candidates({ mons }, 250, 2, 1)[0].order, ["ground", "grass"]);
+});
+
+test("legend candidates：替换产生短队时继续尝试同一位置的后续成员", () => {
+  const mons = [70031, 71501, 70061, 382, 3, 6, 76, 135].map((id) => ({
+    uid: String(id), id, level: 100, statMult: [71501, 70061].includes(id) ? 1.5 : 1,
+  }));
+  const lineups = model.candidates({ mons }, 250, 2, 3)
+    .map(({ team }) => team.map(({ id }) => id).sort((left, right) => left - right).join(","))
+    .sort();
+  assert.deepEqual(lineups, ["3,6,76,135,382,70031", "3,6,76,135,382,70061"]);
+});
+
+test("legend candidates：显式评估时间在系统时间跨周后仍使用同一 Boss 形态", (context) => {
+  const asOf = new Date("2026-12-07T12:00:00Z");
+  let now = asOf.getTime();
+  context.mock.method(Date, "now", () => now);
+  const save = { mons: [
+    { uid: "charizard", id: 6, level: 100, rank: 5 },
+    { uid: "blastoise", id: 9, level: 100, rank: 5 },
+  ] };
+  const first = model.candidates(save, 386, 2, 1, asOf);
+  assert.deepEqual(first[0].order, ["blastoise", "charizard"]);
+
+  now = Date.parse("2026-12-14T12:00:00Z");
+  assert.deepEqual(model.candidates(save, 386, 2, 1, asOf), first);
+  assert.deepEqual(model.candidates(save, 386, 2, 1)[0].order, ["charizard", "blastoise"]);
+});
+
+test("mixed ranks at elite II favor Dragonite over over-ranked Espeon", () => {
+  const mons = [{ uid: "espeon", id: 196, level: 100, rank: 5 }, { uid: "dragonite", id: 149, level: 100, rank: 1 }];
+  assert.deepEqual(model.candidates({ mons }, 250, 2, 1)[0].order, ["dragonite", "espeon"]);
+});
+
+test("legend candidates：圣火的实际威力和命中率共同影响承伤排序", () => {
+  const ranked = (ids) => {
+    const mons = ids.map((id) => ({ uid: String(id), id, level: 100, rank: 5 }));
+    return model.candidates({ mons }, 250, 2, 1)[0].order;
+  };
+  assert.deepEqual(ranked([6, 169]), ["6", "169"]);
+  assert.deepEqual(ranked([142, 464]), ["142", "464"]);
+});

@@ -2,6 +2,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
+const { gzipSync } = require("node:zlib");
 
 const root = path.join(__dirname, "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
@@ -333,6 +335,336 @@ test("wiring：save-wire.js 在 engine 和 dex-planner 之前加载", () => {
   assert.ok(wire >= 0, "manifest 应包含 save-wire.js");
   assert.ok(wire < scripts.indexOf("engine.js"));
   assert.ok(wire < scripts.indexOf("dex-planner.js"));
+});
+
+test("wiring：legend-model.js 在 battle-model.js 与 content.js 之间加载", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const legend = scripts.indexOf("legend-model.js");
+  assert.ok(legend >= 0, "manifest 应包含 legend-model.js");
+  assert.ok(scripts.indexOf("battle-model.js") < legend);
+  assert.ok(legend < scripts.indexOf("content.js"));
+});
+
+test("wiring：传说扫描走独立控制器与 native run id", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const controller = scripts.indexOf("legend-controller.js");
+  assert.ok(controller > scripts.indexOf("legend-model.js"));
+  assert.ok(controller < scripts.indexOf("content.js"));
+  assert.ok(manifest.permissions.includes("storage"));
+  assert.match(content, /else if \(recommendTab === "legend"\)/);
+  assert.match(content, /PokecatchLegendController\.create\(/);
+  assert.match(content, /chrome\.storage\?\.local/);
+  assert.match(content, /type: "underground:predict", request: \{\s*mode: "legend"/);
+  assert.match(content, /legendRunId && message\.runId === legendRunId/);
+  const start = content.indexOf("async function refreshLegend(");
+  const end = content.indexOf("\n  }", start);
+  const refresh = content.slice(start, end);
+  assert.match(refresh, /legendController\.scan\(\)/);
+  assert.doesNotMatch(refresh, /refreshRecommend|refreshCurrent|predictUnderground|openGameTab|openRaid/);
+  assert.match(content, /if \(legendPanelOpen\(\)\) void refreshLegend\(\)/);
+  const tick = content.slice(content.indexOf("function tick()"), content.indexOf('if (document.readyState === "loading")'));
+  const tabClick = content.slice(content.indexOf('const recTab = target.closest("[data-rec-tab]")'), content.indexOf("const underCompare"));
+  for (const code of [tick, tabClick]) assert.doesNotMatch(code, /refreshLegend|legendController\.scan\(/);
+});
+
+test("wiring：传说标签渲染控制器快照，刷新和切换标签后保留展开状态", () => {
+  const save = { trainer: { id: "keep" } };
+  const order = [];
+  const boss = { dataset: { recDisclosure: "legend-zone-250" }, open: true };
+  const candidates = { dataset: { recDisclosure: "legend-teams-250" }, open: true };
+  const slot = {
+    innerHTML: "legend:idle",
+    scrollTop: 25,
+    querySelector: () => ({ dataset: { recTab: slot.innerHTML.split(":")[0] } }),
+    querySelectorAll: selector => !slot.innerHTML.startsWith("legend:") ? []
+      : [boss, candidates].filter(details => details.open || !selector.includes("[open]")),
+  };
+  const context = vm.createContext({
+    recommendTab: "legend", lastRecommendHtml: "", legendTiers: {}, legendExpanded: new Set(), dexRegions: {},
+    shadow: { querySelector: () => slot },
+    legendController: {
+      updateSave: value => { assert.equal(value, save); order.push("save"); },
+      snapshot: () => { order.push("snapshot"); return { status: "ready", targets: [], results: {} }; },
+    },
+    recommendModel: () => ({ tab: "candy", status: "idle" }),
+    components: { recommendPanel: model => `${model.tab}:${model.status}` },
+    stopRecommendSpinner: () => {},
+  });
+  const start = content.indexOf("function renderRecommend(save)");
+  const end = content.indexOf("function openGameTab(", start);
+  vm.runInContext(content.slice(start, end), context);
+  context.renderRecommend(save);
+  assert.deepEqual(order, ["save", "snapshot"]);
+  assert.equal(slot.innerHTML, "legend:ready");
+  assert.equal(slot.scrollTop, 25);
+  assert.equal(boss.open, true);
+  assert.equal(candidates.open, true);
+
+  context.recommendTab = "candy";
+  context.renderRecommend(save);
+  assert.equal(slot.innerHTML, "candy:idle");
+  boss.open = candidates.open = false;
+  context.recommendTab = "legend";
+  context.renderRecommend(save);
+  assert.equal(slot.innerHTML, "legend:ready");
+  assert.equal(boss.open, true);
+  assert.equal(candidates.open, true);
+});
+
+test("wiring：传说填入使用面板内确认并保留跳过确认的提交路径", () => {
+  assert.match(content, /id="legend-fill-dialog"[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(content, /data-legend-fill-confirm/);
+  assert.match(content, /function showLegendFillConfirm\(/);
+  assert.match(content, /skipConfirm: true/);
+  assert.match(styles, /\.legend-fill-dialog\{/);
+  const branch = content.slice(content.indexOf('const legendFill = target.closest("[data-legend-fill]")'),
+    content.indexOf('if (target.closest("[data-legend-fill-cancel]"))'));
+  assert.match(branch, /showLegendFillConfirm\(/);
+  assert.doesNotMatch(branch, /fillLegendTeam\(/);
+});
+
+test("wiring：切入计算中的传说标签停止旋转，重复渲染也不启动计时器", () => {
+  const slot = { querySelector: () => null, querySelectorAll: () => [] };
+  let starts = 0;
+  let spinning = false;
+  const context = vm.createContext({
+    recommendTab: "candy", lastRecommendHtml: "", legendTiers: {}, legendExpanded: new Set(), dexRegions: {},
+    shadow: { querySelector: () => slot },
+    components: { recommendPanel: model => `${model.tab}:${model.status}` },
+    recommendModel: () => ({ tab: "candy", status: "computing" }),
+    legendController: { updateSave: () => {}, snapshot: () => ({ status: "computing" }) },
+    startRecommendSpinner: () => { starts++; spinning = true; },
+    stopRecommendSpinner: () => { spinning = false; },
+  });
+  const start = content.indexOf("function renderRecommend(save)");
+  const end = content.indexOf("function openGameTab(", start);
+  vm.runInContext(content.slice(start, end), context);
+  context.renderRecommend({});
+  assert.equal(spinning, true);
+
+  context.recommendTab = "legend";
+  context.renderRecommend({});
+  context.renderRecommend({});
+  assert.equal(slot.innerHTML, "legend:computing");
+  assert.equal(spinning, false);
+  assert.equal(starts, 1);
+});
+
+test("wiring：传说模拟器未安装时提示前往地下通道", async () => {
+  const start = content.indexOf("async function requestLegend(");
+  const end = content.indexOf("async function computeLegendZone(", start);
+  const context = vm.createContext({
+    legendRunId: null,
+    onLegendProgress: null,
+    crypto: { randomUUID: () => "native-run" },
+    sendBgMessage: async () => ({ ok: false, code: "setup-required", error: "尚未安装本地模拟器，请点「安装本地模拟器」" }),
+  });
+  vm.runInContext(content.slice(start, end), context);
+  const options = { asOf: 1, signal: new AbortController().signal, build: "1234567890" };
+  await assert.rejects(context.requestLegend({}, [{ zone: 250, tier: 2, teams: [] }], 10, options), /请到「地下通道」安装本地模拟器/);
+});
+
+test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁的区域，按队发布结果", async () => {
+  const requests = [];
+  const progress = [];
+  const starter = { team: [{ uid: "starter" }], order: ["starter"] };
+  const candidate = { team: [{ uid: "candidate" }], order: ["candidate"] };
+  const save = { trainer: { id: "keep" } };
+  const context = vm.createContext({
+    legendRunId: null,
+    onLegendProgress: null,
+    document: { scripts: [{ src: "game" }] },
+    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    crypto: { randomUUID: () => "native-run" },
+    atob, Blob, DecompressionStream, Response,
+    legendModel: {
+      targets: () => [
+        { zone: 250, nextTier: 2, boss: 250, open: false, reason: "time-window" },
+        { zone: 249, nextTier: 1, boss: 249, open: false, reason: "elite-locked" },
+        { zone: 382, nextTier: 1, boss: 382, open: true },
+        { zone: 386, nextTier: 1, boss: null, open: false, reason: "form-pending" },
+        { zone: 150, nextTier: 5, boss: 150, open: true, complete: true },
+      ],
+      currentTeam: (_save, zone) => ({ team: zone === 382 ? [] : starter.team, source: "zone", warnings: [] }),
+      candidates: (_save, zone) => zone === 382 ? [] : [starter, candidate],
+    },
+    sendBgMessage: async (message) => {
+      requests.push(message);
+      const rowsFor = (entry) => entry.teams.length ? entry.teams
+        : entry.generate === "client" && entry.zone !== 382 ? [starter, candidate] : [];
+      const total = message.request.zones.reduce((sum, entry) => sum + rowsFor(entry).length, 0);
+      let done = 0;
+      const results = Object.fromEntries(message.request.zones.map((entry) => {
+        const { zone, tier } = entry;
+        const teams = rowsFor(entry);
+        return [zone, teams.map((team, teamIndex) => {
+        const result = { ...team, wins: teamIndex + 8 };
+        context.onLegendProgress({ stage: "legend", zone, tier, teamIndex, teamTotal: teams.length, done: ++done, total, result });
+        return result;
+        })];
+      }));
+      const result = message.request.zones.length === 1 ? { results } : {
+        encoding: "gzip-base64", data: gzipSync(JSON.stringify({ results })).toString("base64"),
+      };
+      return { ok: true, result };
+    },
+  });
+  const start = content.indexOf("function legendPageBuild()");
+  const end = content.indexOf("async function refreshLegend()", start);
+  vm.runInContext(content.slice(start, end), context);
+  const options = { asOf: 1, signal: new AbortController().signal };
+  const settings = { seeds: 10, candidates: 1 };
+  const results = await context.computeLegendScan(save, settings, (event, rows) => progress.push({ event, rows }), options);
+  assert.equal(requests.length, 1);
+  const [{ type, request, runId }] = requests;
+  assert.deepEqual([type, request.mode, runId, request.seeds, request.asOf], ["underground:predict", "legend", "native-run", 10, 1]);
+  assert.equal(request.save, save);
+  assert.equal(request.acceptCompressedResults, true);
+  assert.deepEqual(Array.from(request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length]), [[250, 2, 0], [249, 1, 0], [382, 1, 0]]);
+  assert.ok(request.zones.every(zone => zone.generate === "client" && zone.candidates === 1));
+  assert.equal(results[250].current, null);
+  assert.equal(results[250].teams[0].wins, 9);
+  assert.equal(results[382].current, null);
+  assert.equal(progress.find(({ rows }) => rows?.[250])?.rows[250].current, null);
+  assert.deepEqual(progress.flatMap(({ event }) => event.done == null ? [] : [event.done]), [0, 1, 2, 3]);
+  await assert.rejects(context.computeLegendZone(save, 250, 3, settings, () => {}, { ...options, action: "evaluate" }), /当前不可用/);
+
+  for (const action of ["evaluate", "recommend"]) {
+    await context.computeLegendZone(save, 250, 1, settings, () => {}, { ...options, action });
+  }
+  assert.deepEqual(requests.slice(1).map(({ request }) => Array.from(request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length])), [
+    [[250, 1, 1]], [[250, 1, 0]],
+  ]);
+  assert.equal(requests[2].request.zones[0].generate, "client");
+});
+
+test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果与进度", async () => {
+  const options = { asOf: 1 };
+  const requests = [];
+  let finish;
+  const context = vm.createContext({
+    legendRunId: null,
+    onLegendProgress: null,
+    document: { scripts: [] },
+    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    crypto: { randomUUID: () => `native-run-${requests.length}` },
+    legendModel: {
+      targets: () => [250, 249].map(zone => ({ zone, nextTier: 1, boss: zone })),
+      currentTeam: () => ({ team: [{ uid: "starter" }], source: "zone", warnings: [] }),
+      candidates: () => [],
+    },
+    sendBgMessage: message => {
+      requests.push(message);
+      return message.cancel ? Promise.resolve({ ok: true }) : new Promise(resolve => { finish = resolve; });
+    },
+  });
+  vm.runInContext(content.slice(content.indexOf("function legendPageBuild()"), content.indexOf("async function refreshLegend()")), context);
+  const publish = (_event, rows) => assert.equal(rows, undefined);
+  const settings = { seeds: 10, candidates: 1 };
+  const failed = context.computeLegendScan({}, settings, publish, { ...options, signal: new AbortController().signal });
+  finish({ ok: false, error: "批次模拟失败" });
+  await assert.rejects(failed, /批次模拟失败/);
+  assert.equal(requests.length, 1);
+  assert.equal(context.legendRunId, null);
+
+  const abort = new AbortController();
+  const pending = context.computeLegendScan({}, settings, publish, { ...options, signal: abort.signal });
+  const lateProgress = context.onLegendProgress;
+  abort.abort();
+  assert.equal(context.onLegendProgress, null);
+  lateProgress({ stage: "legend", zone: 250, tier: 1, teamIndex: 0, teamTotal: 1, done: 1, total: 2, result: {} });
+  finish({ ok: true, result: { results: { 250: [{}], 249: [{}] } } });
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].cancel, true);
+  assert.equal(requests[2].runId, requests[1].runId);
+});
+
+function legendScanContext(overrides) {
+  const context = vm.createContext({
+    legendRunId: null,
+    onLegendProgress: null,
+    document: { scripts: [] },
+    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    crypto: { randomUUID: () => "native-run" },
+    setTimeout,
+    ...overrides,
+  });
+  vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
+    + content.slice(content.indexOf("function legendPageBuild()"), content.indexOf("async function refreshLegend()")), context);
+  return context;
+}
+
+test("wiring：传说扫描规划让出浏览器任务，期间取消不会发送原生请求", async () => {
+  const abort = new AbortController();
+  const zones = [250, 249, 382, 383, 377, 378, 379, 145, 144];
+  const planned = [];
+  const requests = [];
+  const context = legendScanContext({
+    legendModel: {
+      targets: () => zones.map(zone => ({
+        zone,
+        boss: zone,
+        get nextTier() {
+          if (!planned.length) setTimeout(() => abort.abort(), 0);
+          planned.push(zone);
+          return 1;
+        },
+      })),
+      currentTeam: () => ({ team: [{ uid: "starter" }], warnings: [] }),
+    },
+    sendBgMessage: async message => {
+      requests.push(message);
+      return { ok: false, error: "取消前已发送请求" };
+    },
+  });
+  await assert.rejects(context.computeLegendScan({}, { seeds: 10, candidates: 1 }, () => {}, { asOf: 1, signal: abort.signal }),
+    { name: "AbortError" });
+  assert.ok(planned.length > 0 && planned.length < zones.length);
+  assert.deepEqual(requests, []);
+});
+
+test("wiring：传说扫描全为空队时仍用一次原生请求校验所有区域", async () => {
+  const zones = [250, 382];
+  const requests = [];
+  const context = legendScanContext({
+    legendModel: {
+      targets: () => zones.map(zone => ({ zone, nextTier: 1, boss: zone })),
+      currentTeam: () => ({ team: [], warnings: [] }),
+      candidates: () => [],
+    },
+    sendBgMessage: async message => {
+      requests.push(message);
+      return { ok: true, result: { results: { 250: [], 382: [] } } };
+    },
+  });
+  const progress = [];
+  const results = await context.computeLegendScan({}, { seeds: 10, candidates: 1 }, event => progress.push(event.done),
+    { asOf: 1, signal: new AbortController().signal });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(Array.from(requests[0].request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length]), [[250, 1, 0], [382, 1, 0]]);
+  assert.ok(requests[0].request.zones.every(zone => zone.generate === "client"));
+  assert.deepEqual(Object.keys(results).map(Number), zones);
+  assert.deepEqual(progress, [0, 1, 2]);
+});
+
+test("wiring：传说扫描按地区筛选目标", async () => {
+  const requests = [];
+  const context = legendScanContext({
+    legendModel: {
+      targets: () => [
+        { zone: 250, nextTier: 1, boss: 250, region: "johto" },
+        { zone: 382, nextTier: 1, boss: 382, region: "hoenn" },
+      ],
+    },
+    sendBgMessage: async message => {
+      requests.push(message);
+      return { ok: true, result: { results: { 250: [] } } };
+    },
+  });
+  await context.computeLegendScan({}, { seeds: 10, candidates: 1, region: "johto" }, () => {},
+    { asOf: 1, signal: new AbortController().signal });
+  assert.deepEqual(Array.from(requests[0].request.zones, ({ zone }) => zone), [250]);
 });
 
 test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {

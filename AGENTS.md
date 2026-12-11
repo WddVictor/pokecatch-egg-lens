@@ -7,6 +7,9 @@
 - A fix-only change bumps the third number: `0.14.0 -> 0.14.1`.
 - Bump the version in the same commit as the feature/fix, never in a later cleanup commit.
 - `tests/wiring.test.js` asserts the manifest version matches the README paragraph, so update both together.
+- Before starting an extension version bump, run the
+  `.agents/skills/update-pokecatch-client` check. If the live client differs,
+  update `dev/local` and regenerate the generated data before bumping.
 
 ## Data and tests
 

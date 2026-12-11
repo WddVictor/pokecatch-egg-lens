@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const background = require("../background.js");
+const { create: createLegendController } = require("../legend-controller.js");
 
 const SITE = "https://pokecatch-online.app/";
 
@@ -134,6 +135,173 @@ test("原生进度只回传给发起计算的顶层标签页，最终结果走�
   assert.deepEqual(await manager.handleMessage({ type: "underground:predict", runId, request: { mode: "remaining" } }, sender), result);
   assert.deepEqual(calls.messages, [{ tabId: 7, message: { type: "underground:progress", runId, progress: draft } }]);
   assert.equal(closed, true);
+});
+
+test("原生传说队伍进度经同一通道转发，保留 runId", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const progress = { stage: "legend", zone: 250, tier: 2, completed: 1, total: 3 };
+  const result = { ok: true, result: { results: [] } };
+  let receive;
+  chromeApi.runtime.connectNative = () => ({
+    onMessage: { addListener(listener) { receive = listener; } },
+    onDisconnect: { addListener() {} },
+    postMessage(request) {
+      assert.deepEqual(request, { mode: "legend", progress: true, cancelOnDisconnect: true });
+      receive({ type: "progress", progress });
+      receive(result);
+    },
+    disconnect() {},
+  });
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  const response = await background.create(chromeApi).handleMessage({ type: "underground:predict", runId, request: { mode: "legend" } }, sender);
+  assert.deepEqual(response, result);
+  assert.deepEqual(calls.messages, [{ tabId: 7, message: { type: "underground:progress", runId, progress } }]);
+});
+
+test("原生传说结果分片在同一端口合并，缺片时返回错误", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  let receive;
+  let ports = 0;
+  let chunkCount = 2;
+  chromeApi.runtime.connectNative = () => {
+    ports += 1;
+    return {
+      onMessage: { addListener(listener) { receive = listener; } },
+      onDisconnect: { addListener() {} },
+      postMessage() {
+        receive({ type: "progress", progress: { stage: "legend-result-chunk", index: 0, data: "YW" } });
+        receive({ type: "progress", progress: { stage: "legend-result-chunk", index: 1, data: "Jj" } });
+        receive({ ok: true, result: { encoding: "gzip-base64", chunkCount } });
+      },
+      disconnect() {},
+    };
+  };
+  const manager = background.create(chromeApi);
+  const message = { type: "underground:predict", runId, request: { mode: "legend", acceptCompressedResults: true } };
+  assert.deepEqual(await manager.handleMessage(message, sender), { ok: true, result: { encoding: "gzip-base64", data: "YWJj" } });
+  assert.equal(ports, 1);
+  assert.deepEqual(calls.messages, []);
+  chunkCount = 3;
+  const failure = await manager.handleMessage(message, sender);
+  assert.equal(failure.ok, false);
+  assert.match(failure.error, /分片/);
+});
+
+test("原生传说取消仅断开发起标签页的对应 run id", async (testContext) => {
+  testContext.mock.timers.enable({ apis: ["setTimeout"] });
+  const { chromeApi, calls } = makeChrome();
+  const { promise: posted, resolve: markPosted } = Promise.withResolvers();
+  let receive;
+  let closed = 0;
+  chromeApi.runtime.connectNative = () => {
+    assert.equal(receive, undefined, "取消请求不应开启第二条 native 连接");
+    return {
+      onMessage: { addListener(listener) { receive = listener; } },
+      onDisconnect: { addListener() {} },
+      postMessage: markPosted,
+      disconnect() { closed++; },
+    };
+  };
+  const manager = background.create(chromeApi);
+  const run = { type: "underground:predict", runId: "3f62ca49-7121-444f-8ec0-4d1c77f72f04", request: { mode: "legend" } };
+  const pending = manager.handleMessage(run, sender);
+  await posted;
+  const cancel = { ...run, cancel: true };
+  const otherTab = { ...sender, tab: { ...sender.tab, id: 8 } };
+  assert.deepEqual(await manager.handleMessage(cancel, otherTab), { ok: true, cancelled: false });
+  assert.deepEqual(await manager.handleMessage({ ...cancel, runId: "invalid" }, sender), { ok: true, cancelled: false });
+  assert.equal(closed, 0);
+  assert.deepEqual(await manager.handleMessage(cancel, sender), { ok: true, cancelled: true });
+  assert.equal(closed, 1);
+  receive({ type: "progress", progress: { stage: "legend" } });
+  assert.deepEqual(calls.messages, []);
+  assert.deepEqual(await pending, { ok: false, code: "cancelled" });
+});
+
+test("未启用 debugger 时，关闭和重载只断开原标签页的传说请求", async (testContext) => {
+  testContext.mock.timers.enable({ apis: ["setTimeout"] });
+  const { chromeApi, calls } = makeChrome();
+  const ports = [];
+  chromeApi.runtime.connectNative = () => {
+    const state = { disconnected: false };
+    ports.push(state);
+    return {
+      onMessage: { addListener(listener) { state.receive = listener; } },
+      onDisconnect: { addListener() {} },
+      postMessage() {},
+      disconnect() { state.disconnected = true; },
+    };
+  };
+  const manager = background.create(chromeApi);
+  const start = (tabId, suffix, mode = "legend") => manager.handleMessage({
+    type: "underground:predict", runId: `3f62ca49-7121-444f-8ec0-4d1c77f72f0${suffix}`, request: { mode },
+  }, { tab: { id: tabId, url: SITE } });
+  const removed = start(7, 1);
+  const alsoRemoved = start(7, 2);
+  const reloaded = start(8, 3);
+  const underground = start(8, 4, "remaining");
+  const other = start(9, 5);
+  await new Promise(setImmediate);
+  calls.removedListeners[0](7);
+  assert.deepEqual(ports.map(port => port.disconnected), [true, true, false, false, false]);
+  calls.eventListeners[0]({ tabId: 8 }, "Page.frameNavigated", { frame: { parentId: "main", url: SITE } });
+  assert.equal(ports[2].disconnected, false);
+  calls.updatedListeners[0](8, { status: "loading" }, { id: 8, url: SITE });
+  assert.deepEqual(ports.map(port => port.disconnected), [true, true, true, false, false]);
+  for (const pending of [removed, alsoRemoved, reloaded]) assert.deepEqual(await pending, { ok: false, code: "cancelled" });
+  const result = { ok: true, result: {} };
+  for (const port of ports.slice(3)) port.receive(result);
+  assert.deepEqual(await underground, result);
+  assert.deepEqual(await other, result);
+});
+
+test("两个标签页同时写设置，background 串行合并各自的字段", async () => {
+  const { chromeApi } = makeChrome();
+  let persisted = { legendSettings: { seeds: 10, candidates: 3 } };
+  const { promise: written, resolve: markWritten } = Promise.withResolvers();
+  let writes = 0;
+  chromeApi.storage = { local: {
+    get: async () => structuredClone(persisted),
+    set: async (value) => {
+      await new Promise(setImmediate);
+      persisted = structuredClone(value);
+      if (++writes === 2) markWritten();
+    },
+  } };
+  const manager = background.create(chromeApi);
+  const replies = [];
+  const controller = tabId => createLegendController({ storage: {
+    get: (key) => chromeApi.storage.local.get(key),
+    update: (field, value) => {
+      const reply = manager.handleMessage({ type: "legend:setting", field, value }, { tab: { id: tabId, url: SITE } });
+      replies.push(reply);
+      return reply;
+    },
+  } });
+  const first = controller(7);
+  const second = controller(8);
+  await new Promise(setImmediate);
+  first.setSeeds(60);
+  second.setCandidates(5);
+  await new Promise(setImmediate);
+  assert.deepEqual(await Promise.all(replies), [{ ok: true }, { ok: true }]);
+  await written;
+  assert.deepEqual(persisted, { legendSettings: { seeds: 60, candidates: 5 } });
+});
+
+test("background：传说地区设置只接受已知地区", async () => {
+  const { chromeApi } = makeChrome();
+  let persisted = { legendSettings: { seeds: 10, candidates: 1, region: "all" } };
+  chromeApi.storage = { local: {
+    get: async () => structuredClone(persisted),
+    set: async (value) => { persisted = structuredClone(value); },
+  } };
+  const manager = background.create(chromeApi);
+  const sender = { tab: { id: 7, url: SITE } };
+  assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "johto" }, sender), { ok: true });
+  assert.equal(persisted.legendSettings.region, "johto");
+  assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "bad" }, sender), { ok: false });
 });
 
 test("持续有进度的模拟可超过原来的总时限，停止报告进度后才断开", async (t) => {

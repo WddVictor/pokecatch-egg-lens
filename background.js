@@ -6,6 +6,9 @@
   const FOCUS_COMMAND = "Emulation.setFocusEmulationEnabled";
   const SITE_PATTERN = /^https:\/\/pokecatch-online\.app\//;
   const UNDERGROUND_HOST = "com.pokecatch_egg_lens.underground";
+  const LEGEND_SETTINGS = "legendSettings";
+  const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };
+  const LEGEND_REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
   const MESSAGE = Object.freeze({
     GET: "bg-tab:get",
     SET: "bg-tab:set",
@@ -14,6 +17,7 @@
     SETUP: "underground:setup",
     STATUS: "underground:status",
     PROGRESS: "underground:progress",
+    LEGEND_SETTING: "legend:setting",
   });
 
   function isAllowedUrl(url) {
@@ -36,6 +40,8 @@
     // 每个标签页一条会话；pending 避免连续点击时重复 attach。
     const sessions = new Set();
     const pending = new Map();
+    const legendRuns = new Map();
+    let legendSettingWrites = Promise.resolve();
 
     function notify(tabId, active, error) {
       const message = { type: MESSAGE.STATE, active };
@@ -148,18 +154,20 @@
 
     function onFrameNavigated(source, params) {
       const tabId = source && source.tabId;
-      if (tabId == null || !sessions.has(tabId)) return;
       const frame = params && params.frame;
-      if (!frame || frame.parentId) return;
-      if (!isAllowedUrl(frame.url)) void stop(tabId);
+      if (tabId == null || !frame || frame.parentId) return;
+      cancelLegendRuns(tabId);
+      if (sessions.has(tabId) && !isAllowedUrl(frame.url)) void stop(tabId);
     }
 
     function onRemoved(tabId) {
+      cancelLegendRuns(tabId);
       sessions.delete(tabId);
       pending.delete(tabId);
     }
 
     async function onUpdated(tabId, changeInfo, tab) {
+      if (changeInfo.status === "loading") cancelLegendRuns(tabId);
       if (!sessions.has(tabId)) return;
       const url = changeInfo.url || (tab && tab.url);
       if (url && !isAllowedUrl(url)) {
@@ -176,27 +184,78 @@
       }
     }
 
+    function cancelLegendRuns(tabId) {
+      const prefix = `${tabId}:`;
+      for (const [key, cancel] of legendRuns) {
+        if (key.startsWith(prefix)) cancel();
+      }
+    }
+
+    function updateLegendSetting(field, value) {
+      const storage = chrome.storage?.local;
+      if (!storage) return { ok: false };
+      if (field === "region") {
+        if (typeof value !== "string" || !LEGEND_REGIONS.has(value)) return { ok: false };
+      } else if (!Object.hasOwn(LEGEND_SETTING_LIMITS, field)) {
+        return { ok: false };
+      } else {
+        const [min, max] = LEGEND_SETTING_LIMITS[field];
+        if (!Number.isInteger(value) || value < min || value > max) return { ok: false };
+      }
+      legendSettingWrites = legendSettingWrites.then(async () => {
+        const stored = (await storage.get(LEGEND_SETTINGS))?.[LEGEND_SETTINGS];
+        await storage.set({ [LEGEND_SETTINGS]: { ...stored, [field]: value } });
+        return { ok: true };
+      }).catch(() => ({ ok: false }));
+      return legendSettingWrites;
+    }
+
     function predictWithProgress(tabId, runId, request) {
       return new Promise((resolve, reject) => {
         const port = chrome.runtime.connectNative(UNDERGROUND_HOST);
+        const key = request?.mode === "legend" ? `${tabId}:${runId}` : null;
+        const chunks = [];
         let settled = false;
         const onTimeout = () => finish(resolve, { ok: false, error: "模拟超时：本地模拟器长时间没有报告进度，请重试" });
         let timer = setTimeout(onTimeout, 125000);
-        function finish(settle, value) {
-          if (settled) return;
+        function cleanup() {
           settled = true;
           clearTimeout(timer);
+          if (key) legendRuns.delete(key);
+        }
+        function finish(settle, value) {
+          if (settled) return;
+          cleanup();
           settle(value);
           port.disconnect();
         }
         port.onMessage.addListener(message => {
           if (settled) return;
           if (message?.type !== "progress") {
+            const result = message?.result;
+            if (key && message?.ok && (chunks.length || result?.chunkCount != null)) {
+              if (result?.encoding !== "gzip-base64" || !chunks.length || result.chunkCount !== chunks.length) {
+                finish(resolve, { ok: false, error: "本地模拟器返回的结果分片不完整" });
+              } else {
+                finish(resolve, { ...message, result: { encoding: result.encoding, data: chunks.join("") } });
+              }
+              return;
+            }
             finish(resolve, message);
             return;
           }
           const progress = message.progress;
-          if (!["loading", "scout", "sample", "refine", "combine"].includes(progress?.stage)) return;
+          if (key && progress?.stage === "legend-result-chunk") {
+            if (progress.index !== chunks.length || typeof progress.data !== "string" || !progress.data) {
+              finish(resolve, { ok: false, error: "本地模拟器返回的结果分片无效" });
+              return;
+            }
+            chunks.push(progress.data);
+            clearTimeout(timer);
+            timer = setTimeout(onTimeout, 125000);
+            return;
+          }
+          if (!["loading", "scout", "sample", "refine", "combine", "legend"].includes(progress?.stage)) return;
           clearTimeout(timer);
           timer = setTimeout(onTimeout, 125000);
           Promise.resolve(chrome.tabs.sendMessage(tabId, { type: MESSAGE.PROGRESS, runId, progress }, { frameId: 0 })).catch(() => {});
@@ -204,23 +263,24 @@
         port.onDisconnect.addListener(() => {
           const error = chrome.runtime.lastError;
           if (settled) return;
-          settled = true;
-          clearTimeout(timer);
+          cleanup();
           reject(new Error(error?.message || "本地模拟器已断开"));
         });
-        try { port.postMessage({ ...request, progress: true }); }
+        if (key) legendRuns.set(key, () => finish(resolve, { ok: false, code: "cancelled" }));
+        try { port.postMessage({ ...request, progress: true, ...(key && { cancelOnDisconnect: true }) }); }
         catch (error) { finish(reject, error); }
       });
     }
 
     async function handleMessage(message, sender) {
       const type = message && message.type;
-      if (type === MESSAGE.PREDICT || type === MESSAGE.SETUP || type === MESSAGE.STATUS) {
+      if (type === MESSAGE.PREDICT || type === MESSAGE.SETUP || type === MESSAGE.STATUS || type === MESSAGE.LEGEND_SETTING) {
         const target = await resolveTab(sender);
         if (!target || !isAllowedUrl(target.url) ||
           (sender.url && !isAllowedUrl(sender.url)) || (sender.frameId != null && sender.frameId !== 0)) {
           return { ok: false, error: "请从 PokeCatch 游戏页面打开" };
         }
+        if (type === MESSAGE.LEGEND_SETTING) return updateLegendSetting(message.field, message.value);
         if (type === MESSAGE.SETUP || type === MESSAGE.STATUS) {
           if (message.build != null && (typeof message.build !== "string" || !/^[a-f0-9]{10}$/.test(message.build))) {
             return { ok: false, error: "游戏版本指纹无效" };
@@ -247,7 +307,13 @@
           }
         }
         try {
-          if (typeof chrome.runtime.connectNative === "function" && typeof message.runId === "string" && /^[a-f0-9-]{36}$/.test(message.runId)) {
+          const validRun = typeof message.runId === "string" && /^[a-f0-9-]{36}$/.test(message.runId);
+          if (message.cancel === true && message.request?.mode === "legend") {
+            const cancel = validRun ? legendRuns.get(`${target.tabId}:${message.runId}`) : undefined;
+            cancel?.();
+            return { ok: true, cancelled: Boolean(cancel) };
+          }
+          if (typeof chrome.runtime.connectNative === "function" && validRun) {
             return await predictWithProgress(target.tabId, message.runId, message.request);
           }
           if (typeof chrome.runtime.sendNativeMessage !== "function") throw new Error("Native messaging unavailable");
@@ -287,6 +353,7 @@
       if (method === "Page.frameNavigated") onFrameNavigated(source, params);
     });
     chrome.tabs.onRemoved.addListener(onRemoved);
+    chrome.tabs.onReplaced?.addListener((_addedTabId, removedTabId) => onRemoved(removedTabId));
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       void onUpdated(tabId, changeInfo, tab);
     });

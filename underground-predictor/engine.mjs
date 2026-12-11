@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { createContext, runInContext } from "node:vm";
 
 const ENVIRONMENT = `
   class Node {}
+  class URLSearchParams {
+    get() { return null; }
+  }
   class CustomEvent {
     constructor(type, options) { this.type = type; this.detail = options?.detail; }
   }
@@ -49,7 +53,8 @@ export function loadEngine(source, request) {
   if (request.build && !hash.startsWith(request.build)) throw new Error("游戏版本不匹配，请更新模拟器的本地游戏脚本");
   const clock = source.indexOf("a.TabLock=function");
   const dex = source.indexOf("a.POKEDEX=", clock);
-  const end = source.indexOf("a.Events=function", dex);
+  const legend = request.mode === "legend";
+  const end = source.indexOf(legend ? "a.MegaChapters=function" : "a.Events=function", dex);
   if (!source.startsWith("(function(){") || clock < 0 || dex < 0 || end < 0) {
     throw new Error("不支持此游戏脚本结构，请使用匹配版本的官方 app.js");
   }
@@ -61,12 +66,22 @@ export function loadEngine(source, request) {
   run(source.slice(0, clock) + "a.Clock={now:()=>requestTime};" + source.slice(dex, end)
     + "globalThis.game = a;})();");
   const { Game, Underground, CONFIG } = context.game;
+  if (legend) {
+    for (const [module, method] of [
+      ["Game", "sandbox"], ["Game", "setDice"], ["Game", "awayDice"], ["Game", "stopSaving"],
+      ["Adventure", "startZone"], ["Adventure", "step"], ["LegendZones", "get"], ["Roaming", "weatherAt"],
+    ]) {
+      if (typeof context.game[module]?.[method] !== "function") {
+        throw new Error(`游戏脚本缺少 ${module}.${method}`);
+      }
+    }
+  }
   if (typeof Underground?.simulate !== "function" || !CONFIG?.UNDERGROUND || !Game?.DEX) {
     throw new Error("游戏脚本缺少地下通道模拟入口");
   }
   run(`
     const state = JSON.parse(inputText);
-    state.trainer = { id: "10000", since: 1700000000000 };
+    state.trainer ${legend ? "??=" : "="} { id: "10000", since: 1700000000000 };
     localStorage.setItem(game.CONFIG.SAVE_KEY, JSON.stringify(state));
     game.Game.setClock(requestTime);
     game.Game.load();
@@ -106,5 +121,28 @@ export function loadEngine(source, request) {
     Game.setClock(time);
   }
 
-  return { game: context.game, simulate, setTime, hash, version };
+  const engine = { game: context.game, simulate, setTime, hash, version };
+  if (legend) {
+    const { asOf } = request;
+    const weatherSlotMs = CONFIG.WEATHER.SLOT_MS;
+    const roamingSeedTime = Math.floor(asOf / weatherSlotMs) * weatherSlotMs;
+    const save = structuredClone(request.save);
+    const clientMath = run("Math");
+    engine.assertSnapshot = input => {
+      if (input.asOf !== asOf || context.requestTime !== asOf) throw new Error("asOf 与引擎快照不符，请重新加载引擎");
+      if (!isDeepStrictEqual(input.save, save)) throw new Error("save 与引擎快照不符，请重新加载引擎");
+    };
+    engine.runLegendTrial = (seed, fight) => Game.sandbox(structuredClone(Game.S), () => {
+      const originalRandom = clientMath.random;
+      Game.setDice(Game.awayDice(seed));
+      try {
+        clientMath.random = Game.awayDice(`legend|roaming|${roamingSeedTime}`);
+        return fight();
+      } finally {
+        clientMath.random = originalRandom;
+        Game.setDice(null);
+      }
+    });
+  }
+  return engine;
 }

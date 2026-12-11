@@ -77,6 +77,23 @@
     },
     signature: recommendSignature,
   });
+  const legendModel = self.PokecatchLegendModel.create({
+    data: self.PokecatchBattleData,
+    battle: battleModel,
+    weatherSlotMs: self.PokecatchWildData?.weather?.SLOT_MS,
+  });
+  const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
+  const legendController = self.PokecatchLegendController.create({
+    targets: legendModel.targets,
+    signature: (save, asOf) => `${legendPageBuild()}:${legendModel.simulationSignature(save, asOf)}`,
+    computeScan: computeLegendScan,
+    computeZone: computeLegendZone,
+    storage: legendStorage ? {
+      get: key => legendStorage.get(key),
+      update: (field, value) => sendBgMessage({ type: "legend:setting", field, value }),
+    } : undefined,
+    onChange: renderLegendIfOpen,
+  });
 
   const EGG_ART = components.assetUrl("egg").replace(/["\\]/g, "\\$&");
   const STYLES = (self.PokecatchEggStyles || "").replace("__EGG_LENS_EGG__", () => EGG_ART);
@@ -188,6 +205,10 @@
   let undergroundSetupChecking = false;
   let undergroundRunId = null;
   let undergroundProgress = null;
+  let legendRunId = null;
+  let onLegendProgress = null;
+  const legendTiers = {};
+  let legendExpanded = new Set();
   let lastRecommendHtml = "";
   let recommendReading = false;
   let recommendSpinnerTimer = 0;
@@ -196,6 +217,7 @@
   let currentRecommendStatus = "idle";
   let fillConfirm = null;
   let fillStatus = null;
+  let legendFillPending = null;
   let recommendToastTimer = 0;
   let lastSaveText = "";
   let lastSave = null;
@@ -2877,6 +2899,172 @@
     return screen === "recommend" && recommendTab === "under";
   }
 
+  function legendPanelOpen() {
+    return screen === "recommend" && recommendTab === "legend";
+  }
+
+  function renderLegendIfOpen() {
+    if (legendPanelOpen()) renderRecommend(readSave());
+  }
+
+  function legendPageBuild() {
+    return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+  }
+
+  async function requestLegend(save, zones, seeds, { asOf, signal, build }, onProgress) {
+    signal.throwIfAborted();
+    if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
+    const request = {
+      mode: "legend", save, zones, seeds, build, asOf, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      acceptCompressedResults: true,
+    };
+    const runId = crypto.randomUUID();
+    const release = () => {
+      if (legendRunId !== runId) return;
+      legendRunId = null;
+      onLegendProgress = null;
+    };
+    const cancel = () => {
+      release();
+      void sendBgMessage({ type: "underground:predict", request: { mode: "legend" }, runId, cancel: true });
+    };
+    legendRunId = runId;
+    onLegendProgress = progress => {
+      if (legendRunId === runId && !signal.aborted) onProgress?.(progress);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      const response = await sendBgMessage({ type: "underground:predict", request, runId });
+      signal.throwIfAborted();
+      if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
+      let result = response.result;
+      if (response.ok && result?.encoding === "gzip-base64") {
+        const bytes = Uint8Array.from(atob(result.data), character => character.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"), { signal });
+        result = await new Response(stream).json();
+        signal.throwIfAborted();
+      }
+      const results = result?.results;
+      if (!response.ok || !results || Array.isArray(results) || zones.some(({ zone, teams, generate }) =>
+        !Array.isArray(results[zone]) || (generate !== "client" && results[zone].length !== teams.length))) {
+        throw new Error(response.error || "本地模拟器未返回传说结果，请检查安装和版本");
+      }
+      return results;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      release();
+    }
+  }
+
+  async function computeLegendZone(save, zone, tier, settings, publish, options) {
+    const { action, asOf, signal, build = legendPageBuild() } = options;
+    signal.throwIfAborted();
+    const target = legendModel.targets(save, asOf).find(row => row.zone === zone);
+    if (target?.boss == null || !Number.isInteger(tier) || tier < 1 || tier > target.nextTier) {
+      throw new Error("此传说区域或精英阶当前不可用");
+    }
+    const plan = planLegendZone(save, zone, tier, settings, action, asOf);
+    publish({ stage: "legend", zone, tier, teamCompleted: 0, teamTotal: plan.request.teams.length });
+    const results = await runLegendPlans(save, [plan], settings.seeds, { asOf, signal, build }, publish);
+    return results[zone];
+  }
+
+  function planLegendZone(save, zone, tier, settings, action, asOf) {
+    const bestFirst = (left, right) => right.wins - left.wins || right.worstHp - left.worstHp || right.avgHp - left.avgHp;
+    if (action === "scan" || action === "recommend") {
+      return {
+        request: { zone, tier, teams: [], generate: "client", candidates: settings.candidates },
+        received: [],
+        finished: new Set(),
+        resultOf: rows => ({
+          tier,
+          current: null,
+          teams: rows.filter(Boolean).sort(bestFirst).slice(0, settings.candidates),
+        }),
+      };
+    }
+    const current = legendModel.currentTeam(save, zone);
+    const teams = current?.team.length
+      ? [{ team: current.team, order: current.team.map(mon => mon.uid) }]
+      : [];
+    return {
+      request: { zone, tier, teams },
+      received: [],
+      finished: new Set(),
+      resultOf: rows => ({
+        tier,
+        current: current && rows[0] ? { ...rows[0], source: current.source } : null,
+        ...(current ? { warnings: current.warnings } : {}),
+      }),
+    };
+  }
+
+  async function runLegendPlans(save, plans, seeds, options, publish) {
+    const zones = plans.map(plan => plan.request);
+    const byZone = new Map(plans.map(plan => [plan.request.zone, plan]));
+    const rows = zones.length ? await requestLegend(save, zones, seeds, options, progress => {
+      const { zone, teamIndex, result } = progress;
+      const plan = byZone.get(zone);
+      if (!plan || !Number.isInteger(teamIndex) || teamIndex < 0) return;
+      const teamTotal = Number.isInteger(progress.teamTotal) ? progress.teamTotal : plan.request.teams.length;
+      if (teamIndex >= teamTotal) return;
+      const { tier } = plan.request;
+      plan.teamTotal = teamTotal;
+      plan.finished.add(teamIndex);
+      if (result) plan.received[teamIndex] = result;
+      publish({ stage: "legend", zone, tier, teamCompleted: plan.finished.size, teamTotal },
+        result ? { [zone]: plan.resultOf(plan.received) } : undefined);
+    }) : {};
+    return Object.fromEntries(plans.map(({ request: { zone }, resultOf }) => [zone, resultOf(rows[zone] ?? [])]));
+  }
+
+  async function computeLegendScan(save, settings, publish, { asOf, signal }) {
+    signal.throwIfAborted();
+    const targets = legendModel.targets(save, asOf).filter(target =>
+      target.boss != null && !target.complete
+      && (!settings.region || settings.region === "all" || target.region === settings.region));
+    publish({ stage: "legend", done: 0, total: targets.length });
+    const plans = [];
+    for (const { zone, nextTier } of targets) {
+      signal.throwIfAborted();
+      plans.push(planLegendZone(save, zone, nextTier, settings, "scan", asOf));
+      if (plans.length % 4 === 0) await delay(0);
+    }
+    signal.throwIfAborted();
+    const completed = new Set();
+    const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: legendPageBuild() }, (progress, partial) => {
+      if (progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
+        completed.add(progress.zone);
+        progress.done = completed.size;
+      }
+      publish(progress, partial);
+    });
+    signal.throwIfAborted();
+    for (const { request: { zone } } of plans) {
+      if (completed.has(zone)) continue;
+      completed.add(zone);
+      publish({ done: completed.size }, { [zone]: results[zone] });
+    }
+    return results;
+  }
+
+  async function refreshLegend() {
+    legendController.updateSave(readSave());
+    const pending = legendController.scan();
+    renderLegendIfOpen();
+    await pending;
+    renderLegendIfOpen();
+  }
+
+  async function refreshLegendTier(zone, tier, evaluate) {
+    legendController.updateSave(readSave());
+    const pending = evaluate ? legendController.evaluate(zone, tier) : legendController.recommend(zone, tier);
+    renderLegendIfOpen();
+    await pending;
+    renderLegendIfOpen();
+  }
+
   async function refreshUndergroundSetup() {
     if (!undergroundPanelOpen() || undergroundSetupChecking) return;
     const build = self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
@@ -3002,28 +3190,44 @@
       const nameOf = id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id);
       const prediction = undergroundPredictionModel(save, squads);
       model = { tab: "under", squads, nameOf, prediction, remaining: undergroundRemainingModel(save, prediction) };
+    } else if (recommendTab === "legend") {
+      legendController.updateSave(save);
+      const snapshot = legendController.snapshot();
+      const region = snapshot.settings?.region || "all";
+      model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
+        targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
+        nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else {
       model = recommendModel(save);
     }
     const html = components.recommendPanel(model);
-    if (html === lastRecommendHtml) {
-      if (model.status === "computing") startRecommendSpinner();
-      return;
+    if (recommendTab !== "legend" && model.status === "computing") startRecommendSpinner();
+    else stopRecommendSpinner();
+    if (html === lastRecommendHtml) return;
+    const previousTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab;
+    const sameTab = previousTab === recommendTab;
+    const focused = sameTab && recommendTab === "legend" ? shadow.activeElement : null;
+    let focusSelector;
+    if (focused && slot.contains(focused)) {
+      if (focused.matches("[data-legend-cancel]")) focusSelector = "[data-legend-cancel]";
+      else if (focused.matches("details[data-rec-disclosure] > summary")) {
+        focusSelector = `[data-rec-disclosure="${CSS.escape(focused.parentElement.dataset.recDisclosure)}"] > summary`;
+      }
     }
-    const sameTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab === recommendTab;
-    const expanded = new Set(sameTab
+    const expanded = new Set(sameTab || previousTab === "legend"
       ? [...slot.querySelectorAll("details[open][data-rec-disclosure]")].map((details) => details.dataset.recDisclosure) : []);
+    if (previousTab === "legend") legendExpanded = expanded;
     const top = slot.scrollTop;
     slot.innerHTML = html;
     lastRecommendHtml = html;
-    if (sameTab) {
+    if (sameTab || recommendTab === "legend") {
+      const open = recommendTab === "legend" ? legendExpanded : expanded;
       for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
-        details.open = expanded.has(details.dataset.recDisclosure);
+        details.open = open.has(details.dataset.recDisclosure);
       }
     }
     slot.scrollTop = sameTab ? top : 0;
-    if (model.status === "computing") startRecommendSpinner();
-    else stopRecommendSpinner();
+    if (focusSelector) slot.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
 
   function openGameTab(name) {
@@ -3080,8 +3284,8 @@
     return true;
   }
 
-  function pickerTeam() {
-    return [...document.querySelectorAll("#evt-team .slot.filled[data-uid]")]
+  function pickerTeam(scope = document) {
+    return [...scope.querySelectorAll("#evt-team .slot.filled[data-uid]")]
       .map((slot) => slot.dataset.uid);
   }
 
@@ -3136,14 +3340,97 @@
     }
   }
 
-  async function closeTeamPicker() {
-    const close = document.querySelector("#evt-pick [data-evt-close]");
-    if (close) close.click();
-    await waitFor(() => !document.querySelector("#evt-pick.open"), 1200);
+  function activeTeamPicker() {
+    return document.querySelector("#evt-pick.open");
   }
 
-  async function openTeamPicker(kind) {
-    if (document.querySelector("#evt-pick.open")) await closeTeamPicker();
+  function requireClosedTeamPicker() {
+    if (activeTeamPicker()) throw new Error("队伍选择器已打开或切换，请先关闭当前选择器");
+  }
+
+  function ownZonePicker(dialog) {
+    let changed = false;
+    const observer = new MutationObserver((records) => { changed ||= records.length > 0; });
+    observer.observe(dialog, { attributes: true, attributeFilter: ["class"] });
+    const current = () => {
+      changed ||= observer.takeRecords().length > 0;
+      return !changed && activeTeamPicker() === dialog;
+    };
+    return {
+      dialog, current,
+      check() {
+        if (!current()) throw new Error("队伍选择器已关闭或切换");
+      },
+      release: () => observer.disconnect(),
+    };
+  }
+
+  async function closeTeamPicker(owner) {
+    owner?.check();
+    const close = owner ? owner.dialog.querySelector("[data-evt-close]")
+      : document.querySelector("#evt-pick [data-evt-close]");
+    if (close) close.click();
+    const closed = await waitFor(() => {
+      if (!activeTeamPicker()) return true;
+      owner?.check();
+      return false;
+    }, 1200);
+    if (!closed) throw new Error("队伍选择器未关闭");
+    if (owner && activeTeamPicker()) throw new Error("队伍选择器已切换");
+  }
+
+  async function zoneTeamButton(zone) {
+    requireClosedTeamPicker();
+    const activeMap = () => document.querySelector("#screen-map.active");
+    if (!activeMap()) {
+      const adventureOpen = () => document.querySelector("#screen-adventure.active");
+      if (!adventureOpen()) openGameTab("adventure");
+      const chapterButton = await waitFor(() => adventureOpen() && document.querySelector("#chapter-btn"), 2000);
+      if (!chapterButton) throw new Error("冒险地图入口不可用");
+      requireClosedTeamPicker();
+      chapterButton.click();
+    }
+    const map = await waitFor(activeMap, 2000);
+    if (!map) throw new Error("冒险地图未打开");
+    const findRow = () => map.querySelector(`.mp-row[data-zone="${zone}"]`)
+      || map.querySelector(`.mp-row[data-ch="Z${zone}"]`);
+    let row = findRow();
+    if (!row) {
+      const region = self.PokecatchBattleData.legendZones.ZONES.find((entry) => entry.id === zone)?.region;
+      const tab = region && map.querySelector(`.rg.open[data-rg="${region}"]`);
+      if (!tab) throw new Error("该传说区域所属地区的地图入口不可用");
+      requireClosedTeamPicker();
+      tab.click();
+      row = await waitFor(findRow, 2000);
+    }
+    if (!row || row.disabled) throw new Error("该传说区域的地图入口不可用");
+    requireClosedTeamPicker();
+    row.click();
+    const zoneTab = map.querySelector('[data-lz-view="zone"]:not(.on):not(:disabled)');
+    if (zoneTab) {
+      requireClosedTeamPicker();
+      zoneTab.click();
+    }
+    const entry = `[data-lz-team="${zone}"]`;
+    const available = ":not(:disabled):not([hidden], [hidden] *)";
+    return waitFor(() => map.querySelector(`${entry}[data-lz-tier]${available}`)
+      || map.querySelector(`${entry}${available}`), 2000);
+  }
+
+  async function openTeamPicker(kind, beforeZoneOpen) {
+    if (kind.startsWith("zone:")) {
+      const button = await zoneTeamButton(Number(kind.slice(5)));
+      if (!button || button.isConnected === false) throw new Error("该传说区域的选队入口当前不可用");
+      requireClosedTeamPicker();
+      beforeZoneOpen?.();
+      button.click();
+      const dialog = activeTeamPicker();
+      if (dialog) return ownZonePicker(dialog);
+      const late = await waitFor(activeTeamPicker, 3000);
+      if (late) throw new Error("无法确认打开的是该区域的队伍选择器");
+      throw new Error("该传说区域的队伍选择器未打开");
+    }
+    if (activeTeamPicker()) await closeTeamPicker();
     if (kind.startsWith("under:")) {
       const bay = Number(kind.split(":")[1]);
       const screenSelector = "#screen-underground.active";
@@ -3193,19 +3480,102 @@
     return "推荐队伍不可用";
   }
 
-  function readNativeFillTeam(kind) {
+  function readNativeFillTeam(kind, save = readSave()) {
     if (kind.startsWith("under:")) {
       const bay = Number(kind.split(":")[1]);
       const stage = document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] .ug-team`);
       if (stage) return Array.from(stage.querySelectorAll(".ally[data-uid]"), node => node.dataset.uid);
     }
-    return readSave()?.eventTeams?.[kind] || [];
+    return save?.eventTeams?.[kind] ?? [];
+  }
+
+  function sameTeamOrder(actual, expected) {
+    return Array.isArray(actual) && Array.isArray(expected) && actual.length === expected.length
+      && expected.every((uid, index) => actual[index] === uid);
+  }
+
+  async function findZonePickerCell(owner, number, uid) {
+    owner.check();
+    const input = owner.dialog.querySelector("#evt-search");
+    const grid = owner.dialog.querySelector("#evt-pc");
+    if (!input || !grid) return null;
+    grid.scrollTop = 0;
+    input.value = String(number);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await delay(100);
+    const findCell = () => {
+      owner.check();
+      return [...grid.querySelectorAll(".pc-cell[data-uid]")]
+        .find((cell) => cell.dataset.uid === uid && !cell.classList.contains("evt-lock"));
+    };
+    for (let page = 0; page < 100; page++) {
+      const cell = findCell();
+      if (cell) return cell;
+      const next = Math.min(grid.scrollTop + grid.clientHeight, grid.scrollHeight - grid.clientHeight);
+      if (!(next > grid.scrollTop)) break;
+      grid.scrollTop = next;
+      await delay(40);
+    }
+    return waitFor(findCell, 1500);
+  }
+
+  async function runZoneTeamFill(kind, target, validate) {
+    const readRegistration = (snapshot = readSave()) => {
+      const team = snapshot && readNativeFillTeam(kind, snapshot);
+      if (!Array.isArray(team)) throw new Error("无法读取区域登记队伍存档");
+      return team;
+    };
+    const save = readSave();
+    validate(save);
+    const original = [...readRegistration(save)];
+    if (sameTeamOrder(original, target)) return { ok: true, unchanged: true, count: target.length };
+    const byUid = new Map(legendModel.eligible(save, Number(kind.slice(5))).map((mon) => [mon.uid, mon]));
+    const dex = self.PokecatchBattleData.pokemon;
+    let owner;
+    let attempted = false;
+    const matches = (expected, snapshot) => {
+      owner.check();
+      return sameTeamOrder(readRegistration(snapshot), expected) && sameTeamOrder(pickerTeam(owner.dialog), expected);
+    };
+    try {
+      owner = await openTeamPicker(kind, () => {
+        const latestSave = readSave();
+        if (!sameTeamOrder(readRegistration(latestSave), original)) throw new Error("导航期间区域登记队伍发生变化，请重试");
+        validate(latestSave);
+      });
+      if (!matches(original)) throw new Error("选择器或区域登记队伍与原始顺序不一致");
+      for (let index = original.length; index < target.length; index++) {
+        const uid = target[index];
+        const mon = byUid.get(uid);
+        const cell = await findZonePickerCell(owner, dex[mon.id].num ?? mon.id, uid);
+        const latestSave = readSave();
+        if (!matches(target.slice(0, index), latestSave)) throw new Error("区域队伍顺序不一致，已停止追加");
+        validate(latestSave);
+        if (!cell || cell.isConnected === false) throw new Error(`选择器里无法选取 ${dex[mon.id].name || uid}`);
+        attempted = true;
+        pointerActivate(cell);
+        const expected = target.slice(0, index + 1);
+        if (!await waitFor(() => matches(expected), 2500)) throw new Error("追加成员失败或区域队伍顺序不一致");
+      }
+      if (!matches(target)) throw new Error("区域队伍顺序不一致");
+      await closeTeamPicker(owner);
+      if (!await waitFor(() => sameTeamOrder(readRegistration(), target), 4000)) {
+        throw new Error("游戏队伍与推荐顺序不一致");
+      }
+      return { ok: true, count: target.length };
+    } catch (error) {
+      if (!attempted) throw error;
+      throw new Error(`${error.message}；仅已追加的成员可能已保存，请检查区域登记队伍`);
+    } finally {
+      owner?.release();
+    }
   }
 
   async function runTeamFill(kind, result, validate) {
     const target = Array.isArray(result.order) ? result.order : [];
+    if (kind.startsWith("zone:")) return runZoneTeamFill(kind, target, validate);
     const underground = kind.startsWith("under:");
-    const capacity = underground ? 3 : kind === "candy" ? 6 : 10;
+    const capacity = underground ? 3 : kind === "bloc" ? 10 : 6;
     const save = readSave();
     const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
     for (const mon of result.team || []) byUid.set(mon.uid, { ...byUid.get(mon.uid), ...mon });
@@ -3245,11 +3615,11 @@
       try {
         await clearPickerTeam();
         await addPickerTeam(target, monOf);
-        if (pickerTeam().join("|") !== target.join("|")) {
+        if (!sameTeamOrder(pickerTeam(), target)) {
           throw new Error("选择器内的顺序与推荐顺序不一致");
         }
         await closeTeamPicker();
-        const verified = await waitFor(() => readNativeFillTeam(kind).join("|") === target.join("|"), 4000);
+        const verified = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), target), 4000);
         if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
         return { ok: true, count: target.length };
       } catch (error) {
@@ -3258,7 +3628,7 @@
           await clearPickerTeam();
           await addPickerTeam(original, monOf);
           await closeTeamPicker();
-          restored = await waitFor(() => readNativeFillTeam(kind).join("|") === original.join("|"), 2500);
+          restored = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), original), 2500);
         } catch (rollbackError) {
           restored = false;
         }
@@ -3295,7 +3665,7 @@
   }
 
   async function fillRecommendedTeam(kind) {
-    if (undergroundPlanStatus === "filling") return;
+    if (undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
     const snapshot = recommendController.snapshot();
     const result = snapshot.result?.[kind];
     const context = readRecommendContext(readSave())[kind];
@@ -3327,6 +3697,87 @@
     }
   }
 
+  function hideLegendFillConfirm() {
+    const dialog = shadow?.querySelector("#legend-fill-dialog");
+    if (dialog) dialog.hidden = true;
+    legendFillPending = null;
+  }
+
+  function legendFillDetails(zone, tier, teamKey) {
+    const { results, resultsByTier, targets } = legendController.snapshot();
+    const latest = results[zone];
+    const latestTier = latest?.tier ?? targets?.find((row) => row.zone === zone)?.nextTier;
+    const result = resultsByTier[zone]?.[tier] ?? (latestTier === tier ? latest : null);
+    const entry = teamKey === "current" ? result?.current : result?.teams?.[teamKey];
+    const order = entry?.order ?? entry?.team?.map((mon) => mon.uid);
+    if (!entry || !order?.length) return null;
+    const target = targets?.find((row) => row.zone === zone);
+    const region = target?.region ? (typeof dexRegions !== "undefined" ? dexRegions[target.region] : target.region) : "";
+    const rank = ["I", "II", "III", "IV", "V"][tier - 1] || tier;
+    const label = teamKey === "current" ? "当前配队" : `推荐 ${Number(teamKey) + 1}`;
+    return {
+      entry, order, target, label,
+      title: [region, target?.name || "区域"].filter(Boolean).join(" · ") + ` · 阶 ${rank}`,
+    };
+  }
+
+  function showLegendFillConfirm(zone, tier, teamKey) {
+    const details = legendFillDetails(zone, tier, teamKey);
+    if (!details) {
+      showRecommendToast("推荐队伍不可用", "error");
+      return;
+    }
+    const reason = legendModel.legendFillBlock(readSave(), zone, tier, details.order);
+    if (reason) {
+      showRecommendToast(reason, "error");
+      renderLegendIfOpen();
+      return;
+    }
+    const dialog = shadow?.querySelector("#legend-fill-dialog");
+    if (!dialog) {
+      if (window.confirm("只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？")) {
+        void fillLegendTeam(zone, tier, teamKey, { skipConfirm: true });
+      }
+      return;
+    }
+    dialog.querySelector("#legend-fill-text").textContent =
+      `只按顺序追加缺少的成员到「${details.title}」的区域登记队伍，不开始挑战。`
+      + `确定填入${details.label}（${details.order.length} 只）吗？`;
+    legendFillPending = { zone, tier, teamKey };
+    dialog.hidden = false;
+    dialog.querySelector("[data-legend-fill-confirm]")?.focus();
+  }
+
+  async function fillLegendTeam(zone, tier, teamKey, { skipConfirm = false } = {}) {
+    if (undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
+    const kind = `zone:${zone}`;
+    const { entry, order } = legendFillDetails(zone, tier, teamKey) || {};
+    if (!entry || !order?.length) {
+      showRecommendToast("推荐队伍不可用", "error");
+      return;
+    }
+    const validate = (save = readSave()) => {
+      const reason = legendModel.legendFillBlock(save, zone, tier, order);
+      if (reason) throw new Error(reason);
+    };
+    try {
+      validate();
+      if (!skipConfirm && !window.confirm("只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？")) return;
+      fillStatus = { kind, status: "filling" };
+      showRecommendToast("正在填入区域队伍…", "info", 0);
+      const outcome = await runTeamFill(kind, { ...entry, order }, validate);
+      const text = outcome.unchanged ? "区域登记队伍已是推荐顺序" : `已填入区域队伍 ${outcome.count} 只，未开始挑战`;
+      fillStatus = { kind, status: "done", text };
+      showRecommendToast(text, "done");
+    } catch (error) {
+      const text = error?.message || "区域队伍填入失败";
+      fillStatus = { kind, status: "error", text };
+      showRecommendToast(text, "error");
+    } finally {
+      renderLegendIfOpen();
+    }
+  }
+
   async function refreshRecommend() {
     let save = readSave();
     let context = readRecommendContext(save);
@@ -3348,7 +3799,7 @@
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {
-      if (screen === "recommend" && recommendTab !== "under") {
+      if (screen === "recommend" && recommendTab !== "under" && !legendPanelOpen()) {
         refreshCurrent(true);
         renderRecommend(readSave());
       }
@@ -3565,8 +4016,10 @@
   function showScreen(next) {
     if (screen === "recommend" && next !== "recommend") {
       recommendController.cancel();
+      legendController.cancel();
       stopRecommendSpinner();
       hideRecommendToast();
+      hideLegendFillConfirm();
     }
     unpinAndHide();
     screen = next;
@@ -3710,6 +4163,16 @@
         </div>
         <div class="recommend-slot" hidden></div>
         <div class="rec-toast" id="recommend-toast" hidden></div>
+        <div class="legend-fill-dialog" id="legend-fill-dialog" role="dialog" aria-modal="true" aria-labelledby="legend-fill-title" hidden>
+          <div class="legend-fill-card">
+            <strong id="legend-fill-title">填入区域队伍</strong>
+            <p id="legend-fill-text">只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？</p>
+            <div class="legend-fill-actions">
+              <button type="button" data-legend-fill-cancel>取消</button>
+              <button type="button" data-legend-fill-confirm>确认填入</button>
+            </div>
+          </div>
+        </div>
         <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
@@ -3771,6 +4234,17 @@
     shadow.addEventListener("change", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      if (legendPanelOpen() && target.matches("[data-legend-setting], [data-legend-rank]")) {
+        const { legendSetting, legendRank } = target.dataset;
+        if (legendSetting === "region") legendController.setRegion(target.value);
+        else if (legendSetting === "seeds") legendController.setSeeds(target.value);
+        else if (legendSetting === "candidates") legendController.setCandidates(target.value);
+        else if (legendRank !== undefined) legendTiers[Number(legendRank)] = Number(target.value);
+        renderLegendIfOpen();
+        const selector = legendSetting ? `[data-legend-setting="${legendSetting}"]` : `[data-legend-rank="${legendRank}"]`;
+        shadow.querySelector(selector)?.focus({ preventScroll: true });
+        return;
+      }
       if (target.matches("[data-under-bay], [data-under-start], [data-under-theme]")) {
         if (target.hasAttribute("data-under-bay")) {
           undergroundBay = Number(target.value);
@@ -3839,6 +4313,8 @@
       }
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
+        hideLegendFillConfirm();
+        if (legendPanelOpen() && recTab.dataset.recTab !== "legend") legendController.cancel();
         recommendTab = recTab.dataset.recTab;
         fillConfirm = null;
         renderRecommend(readSave());
@@ -3893,6 +4369,7 @@
       }
       const recFill = target.closest("[data-rec-fill]");
       if (recFill) {
+        if (fillStatus?.status === "filling" || undergroundPlanStatus === "filling") return;
         fillConfirm = recFill.dataset.recFill === "bloc" ? "bloc" : "candy";
         fillStatus = null;
         renderRecommend(readSave());
@@ -3916,7 +4393,40 @@
       }
       const recRefresh = target.closest("[data-rec-refresh]");
       if (recRefresh) {
-        refreshRecommend();
+        if (legendPanelOpen()) void refreshLegend();
+        else refreshRecommend();
+        return;
+      }
+      if (target.closest("[data-legend-cancel]") && legendPanelOpen()) {
+        legendController.cancel();
+        renderLegendIfOpen();
+        return;
+      }
+      const legendFill = target.closest("[data-legend-fill]");
+      if (legendFill && legendPanelOpen()) {
+        const { legendFill: zone, legendTier, legendTeam } = legendFill.dataset;
+        showLegendFillConfirm(Number(zone), Number(legendTier), legendTeam);
+        return;
+      }
+      if (target.closest("[data-legend-fill-cancel]")) {
+        hideLegendFillConfirm();
+        return;
+      }
+      if (target.closest("[data-legend-fill-confirm]")) {
+        const pending = legendFillPending;
+        hideLegendFillConfirm();
+        if (pending) void fillLegendTeam(pending.zone, pending.tier, pending.teamKey, { skipConfirm: true });
+        return;
+      }
+      if (target.id === "legend-fill-dialog") {
+        hideLegendFillConfirm();
+        return;
+      }
+      const legendAction = target.closest("[data-legend-evaluate], [data-legend-recommend]");
+      if (legendAction && legendPanelOpen()) {
+        const { legendEvaluate, legendRecommend } = legendAction.dataset;
+        const rank = legendAction.closest("details")?.querySelector("[data-legend-rank]");
+        if (rank) void refreshLegendTier(Number(legendEvaluate ?? legendRecommend), Number(rank.value), legendEvaluate !== undefined);
         return;
       }
       const action = target.closest("[data-act]");
@@ -4060,6 +4570,10 @@
     }
 
     document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && shadow?.querySelector("#legend-fill-dialog:not([hidden])")) {
+        hideLegendFillConfirm();
+        return;
+      }
       if (event.key === "Escape" && (pinnedKey || activeKey)) unpinAndHide();
     });
 
@@ -4086,6 +4600,10 @@
 
     if (bgSupported() && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((message) => {
+        if (message?.type === "underground:progress" && legendRunId && message.runId === legendRunId) {
+          if (message.progress?.stage === "legend") onLegendProgress?.(message.progress);
+          return;
+        }
         if (message?.type === "underground:progress" && undergroundRunId && message.runId === undergroundRunId) {
           undergroundProgress = message.progress;
           if (undergroundPanelOpen()) renderRecommend(readSave());

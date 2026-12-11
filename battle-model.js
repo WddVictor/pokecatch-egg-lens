@@ -67,12 +67,12 @@
 
     // Candy Run copies and legacy callers use the flat bonus. Pokéblock Boss
     // passes the owned Pokémon's regional bonus, which can be zero.
-    function statsOf(mon, shinyBonus = cfg.shinyStatBonus) {
+    function statsOf(mon, shinyBonus = cfg.shinyStatBonus, { rank = rankOf(mon) } = {}) {
       const entry = entryOf(mon?.id);
       if (!entry) return { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
       const level = levelOf(mon);
       const multiplier = (mon?.shiny ? 1 + shinyBonus : 1) *
-        (Number(mon?.statMult) || 1) * cfg.rankStat ** rankOf(mon);
+        (Number(mon?.statMult) || 1) * cfg.rankStat ** rank;
       const stat = (key) => Math.floor(
         (Math.floor(2 * entry.stats[key] * level / 100) + 5) *
         multiplier * tasteMult(mon?.taste, key));
@@ -86,10 +86,10 @@
       };
     }
 
-    function maxHp(mon, shinyBonus) {
-      const stats = statsOf(mon, shinyBonus);
+    function maxHp(mon, shinyBonus, context) {
+      const stats = statsOf(mon, shinyBonus, context);
       const scale = Math.min(cfg.hpLevelMax, 1 + cfg.hpLevelScale * levelOf(mon) / 100);
-      return Math.floor(stats.hp * scale * cfg.hpBoost * (Number(mon?.hpMult) || 1));
+      return Math.floor(stats.hp * scale * (context?.hpBoost ?? cfg.hpBoost) * (Number(mon?.hpMult) || 1));
     }
 
     function movePower(key, mon) {
