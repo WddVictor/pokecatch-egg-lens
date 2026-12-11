@@ -133,7 +133,7 @@ const legendBindings = {
   Ze: extract(legendSource, /(?:[,;]|const )Ze=(?=\{kind:"owns",)/),
   Se: extract(legendSource, /(?:[,;]|const )Se=(?=\{kind:"owns",)/),
   ha: extract(legendSource, /(?:[,;]|const )ha=(?=\{kind:"eggs",)/),
-  ve: evaluateNode(extractNode(legendSource, /(?:[,;]|const )ve=(?=Le=>)/), legendSource),
+  ve: evaluateNode(extractNode(legendSource, /(?:[,;]|const )ve=(?=[A-Za-z_$][\w$]*=>)/), legendSource),
 };
 const legendZones = {
   ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${zonesName}=(?=\\[\\{id:)`)),

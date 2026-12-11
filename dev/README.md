@@ -16,7 +16,7 @@
 当前生成数据的输入是官方 `v0.6.221` 客户端和同一加载器指定的简体中文包。
 
 ```text
-pokecatch-app.js       457e979a36158231b11a44e5928d0ef8dce6d11eba7be6ec9b23ba75c7d8d3d4
+pokecatch-app.js       6f04d2f87fe345d78fb3762b9ef35178c95744579235b8712e5004e9cf895422
 pokecatch-lang-zh.js   cf9571d9763c118d1c068223b6352d6a3e8828a854cacf433881bc3e2bbcabfd
 ```
 
