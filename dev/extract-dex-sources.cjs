@@ -91,6 +91,8 @@ function generate(clientPath, languagePath) {
   const { client, chapters, literal, pokemon, zh, translate, provenance } = readInputs(clientPath, languagePath);
   const habitats = literal(extractNode(client, "a.HABITATS="));
   const encounters = extractEncounters(client, literal);
+  const safariNode = extractNode(client, "SAFARI_DAYS:", true);
+  const safariConfig = safariNode ? literal(safariNode) : null;
   const itemNames = literal(extractNode(client, "a.ITEM_NAMES="));
   const itemName = (key) => zh.items?.[key] || translate(itemNames[key]) || key;
   const formList = propertyOf(extractNode(client, "a.KALOS=", true), "forms");
@@ -101,7 +103,6 @@ function generate(clientPath, languagePath) {
     const species = pokemon.get(baseId(id));
     return !!species && !species.legendary && !species.mythical && !species.baby;
   };
-
   function habitatKey(step) {
     if (step.habitat) return step.habitat;
     if (step.areas?.length) return `${step.name}|${step.areas.join("+")}`;
@@ -150,6 +151,20 @@ function generate(clientPath, languagePath) {
     return rows;
   }
 
+  const safariDays = (() => {
+    if (!safariConfig || !Array.isArray(safariConfig.types)) return null;
+    const safariStep = chapters.flatMap(({ steps }) => steps)
+      .find((step) => step.name === safariConfig.zone && step.areas?.length);
+    const rows = safariStep ? habitatRows(safariStep, 721) : {};
+    const members = {};
+    for (const key of Object.keys(rows)) {
+      const id = +key;
+      const types = pokemon.get(id)?.types || pokemon.get(baseId(id))?.types || [];
+      if (types.length) members[id] = types;
+    }
+    return { zone: safariConfig.zone, types: safariConfig.types, members };
+  })();
+
   const chapterData = [];
   const wild = [];
   const rewards = [];
@@ -166,7 +181,12 @@ function generate(clientPath, languagePath) {
       const times = { phase: step.night ? "night" : step.day ? "day" : undefined, tide: step.tide };
       if (step.kind === "route" && step.wild && !entry.league) {
         const members = habitatRows(step, maxIds[region]);
-        if (Object.keys(members).length) wild.push({ ...location, ...times, members });
+        if (Object.keys(members).length) {
+          wild.push({
+            ...location, ...times, members,
+            ...(safariDays && step.name === safariDays.zone ? { safari: true } : {}),
+          });
+        }
       }
       if (step.kind === "unlock" && step.once) {
         const name = step.once === "silph-scope" ? "西尔佛检视镜" : itemName(step.once);
@@ -228,6 +248,7 @@ ${provenance}
     questLocations: ${JSON.stringify(questLocations)},
     storyItems: ${JSON.stringify(storyItems)},
     items: ${JSON.stringify(items)},
+    safariDays: ${JSON.stringify(safariDays)},
   };
   if (typeof module === "object" && module.exports) module.exports = data;
   else root.PokecatchDexSourceData = data;
