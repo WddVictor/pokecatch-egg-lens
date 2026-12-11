@@ -71,7 +71,7 @@
     function ownedIds(save) {
       const pension = list(save.pension?.mons).map((slot) => slot?.mon);
       const under = list(save.under?.slots).flatMap((slot) => list(slot?.mons));
-      return new Set(list(save.mons).concat(pension, under).filter((mon) => mon && !mon.egg).map((mon) => mon.id));
+      return new Set(list(save.mons).concat(pension, under).filter(Boolean).map((mon) => mon.id));
     }
 
     function conditionMet(save, zone, condition, owned) {
@@ -205,7 +205,7 @@
     }
 
     function usable(mon) {
-      return Boolean(mon?.uid && !mon.egg && dex[mon.id] && Number(mon.level) > 0 && Number.isFinite(Number(mon.level)));
+      return Boolean(mon?.uid && dex[mon.id] && Number(mon.level) > 0 && Number.isFinite(Number(mon.level)));
     }
 
     function zoneAllowed(save, zone, mon) {

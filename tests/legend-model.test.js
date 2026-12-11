@@ -173,11 +173,11 @@ test("legend eligible：保留单体合法选项，团队按地区和形态归�
       { uid: "base", id: 479, level: 40, reg: "johto" },
       { uid: "form", id: 47901, level: 42, reg: "kanto2" },
       { uid: "other-side", id: 6, level: 100, reg: "kanto" },
-      { uid: "egg", id: 25, level: 1, reg: "johto", egg: true },
+      { uid: "zero", id: 25, level: 0, reg: "johto" },
       { uid: "unknown", id: 99999, level: 50, reg: "johto" },
     ],
     team: ["other-side"],
-    eventTeams: { "zone:250": ["missing", "other-side", "base", "form", "egg"] },
+    eventTeams: { "zone:250": ["missing", "other-side", "base", "form", "zero"] },
   };
   assert.deepEqual(model.eligible(save, 250).map((mon) => mon.uid), ["base", "form"]);
   const current = model.currentTeam(save, 250);
@@ -189,6 +189,19 @@ test("legend eligible：保留单体合法选项，团队按地区和形态归�
   assert.equal(model.currentTeam(rejected, 250).source, "adventure");
   assert.equal(model.currentTeam({ ...rejected, link: { to: "johto", side: "from" } }, 250).source, "none");
   assert.equal(model.currentTeam({}, 250).source, "none");
+});
+
+test("legend eligible：蛋孵化来源的个体仍是可用成员", () => {
+  const save = {
+    mons: [
+      { uid: "zone-boss", id: 250, level: 100, reg: "johto" },
+      { uid: "hatched", id: 25, level: 100, reg: "johto", egg: true },
+    ],
+    team: [], eventTeams: {}, dex: { 250: {}, 25: {} },
+    elite: { 250: { t: 1 } }, adv: { badges: ["Forêt"] },
+  };
+  assert.deepEqual(model.eligible(save, 250).map((mon) => mon.uid), ["zone-boss", "hatched"]);
+  assert.equal(model.legendFillBlock(save, 250, 2, ["hatched"]), null);
 });
 
 test("legend signature：存档和模拟输入变化使缓存失效", () => {
@@ -261,7 +274,7 @@ test("legend candidates：形态和 UID 冲突保留为不同队伍的替换选�
       { uid: "form", id: 47901, level: 100, reg: "kanto2" },
       { uid: "base", id: 76, level: 100, reg: "johto" },
       { uid: "off-region", id: 6, level: 100, reg: "kanto" },
-      { uid: "egg", id: 25, level: 1, reg: "johto", egg: true },
+      { uid: "zero", id: 25, level: 0, reg: "johto" },
     ],
   };
   const teams = model.candidates(save, 250, 2, 3);

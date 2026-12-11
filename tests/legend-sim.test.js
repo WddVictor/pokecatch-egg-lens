@@ -113,7 +113,7 @@ test("区域 250 在第 21 章读取存档雷公的暴风雨并应用天气伤�
   }
 });
 
-test("区域 250 的十种子缓存跨过天气时段或雷公到期会标旧，按手动操作重算", options, async () => {
+test("区域 250 的时间/天气/游走变化不会让缓存失效", options, async () => {
   const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const { create } = require("../legend-controller.js");
@@ -159,21 +159,21 @@ test("区域 250 的十种子缓存跨过天气时段或雷公到期会标旧，
   controller.updateSave(request.save);
   assert.equal((await controller.evaluate(250, 1)).results[250].current.avgHp, before.avgHp);
   asOf = time("22:59");
-  assert.equal(controller.updateSave(request.save).stale, true);
+  assert.equal(controller.updateSave(request.save).stale, false);
   asOf = time("23:05");
   assert.equal(controller.updateSave(request.save).stale, false);
   assert.equal((await controller.evaluate(250, 1)).results[250].current.avgHp, before.avgHp);
   assert.equal(calls.length, 1);
   asOf = time("23:15");
-  assert.equal(controller.updateSave(request.save).stale, true);
+  assert.equal(controller.updateSave(request.save).stale, false);
   asOf = time("23:16");
-  assert.equal(controller.updateSave(request.save).stale, true);
+  assert.equal(controller.updateSave(request.save).stale, false);
   assert.equal(calls.length, 1);
   assert.equal(controller.snapshot().results[250].current.avgHp, before.avgHp);
   const refreshed = await controller.evaluate(250, 1);
   assert.equal(refreshed.stale, false);
-  assert.equal(refreshed.results[250].current.avgHp, after.avgHp);
-  assert.deepEqual(calls, [time("23:00"), time("23:16")]);
+  assert.equal(refreshed.results[250].current.avgHp, before.avgHp);
+  assert.deepEqual(calls, [time("23:00")]);
 });
 
 for (const placement of ["missing", "expired"]) {
@@ -274,6 +274,54 @@ test("client Optimiser generation returns distinct normalized teams", options, a
     assert.ok(row.team.length <= 6);
   }
   assert.equal(new Set(teams.map(row => row.order.join())).size, teams.length);
+});
+
+test("client Optimiser generation reads zone-level generate and candidates", options, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
+  const base = makeRequest(250, [464, 369, 526, 248, 409, 377]);
+  base.seeds = 1;
+  const request = { ...base, zones: [{ zone: 250, tier: 1, teams: [], generate: "client", candidates: 2 }] };
+  const { results } = await simulateLegendBatch(loadEngine(fs.readFileSync(bundle, "utf8"), request), request);
+  assert.ok(results[250].length >= 1 && results[250].length <= 2);
+});
+
+test("client Optimiser keeps the higher-scoring shiny variant of one species", async () => {
+  const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
+  const mons = [
+    { id: 76, uid: "normal", level: 100, shiny: false },
+    { id: 76, uid: "shiny", level: 100, shiny: true },
+    ...[248, 409, 526, 369, 377].map(id => ({ id, uid: `mon-${id}`, level: 100 })),
+  ];
+  const game = {
+    CONFIG: { ELITE: { TIERS: [1, 2, 3, 4, 5] } },
+    LegendZones: { get: () => ({ id: 250 }), eliteFoe: () => 76 },
+    Game: {
+      S: { mons },
+      DEX: Object.fromEntries(mons.map(mon => [mon.id, {}])),
+      speciesOf: mon => `sp:${mon.id}`,
+      can: () => null,
+      eliteTeam: order => order,
+      getMon: uid => mons.find(mon => mon.uid === uid),
+      stopSaving() {},
+    },
+    Adventure: {
+      counterParts: mon => ({ value: mon.uid === "shiny" ? 10 : mon.uid === "normal" ? 1 : 5, dot: 0, para: 0 }),
+      counterTeam: pool => pool.slice(0, 6).map(mon => mon.uid),
+    },
+  };
+  const engine = {
+    game,
+    assertSnapshot() {},
+    runLegendTrial: () => ({ win: true, hp: 1, turns: 1 }),
+  };
+  const request = {
+    save: {}, asOf: 1, seeds: 1,
+    zones: [{ zone: 250, tier: 1, teams: [], generate: "client", candidates: 1 }],
+  };
+  const { results } = await simulateLegendBatch(engine, request);
+  assert.ok(results[250][0].order.includes("shiny"));
+  assert.ok(!results[250][0].order.includes("normal"));
 });
 
 test("本地模拟器隔离进程接收 legend 请求", { skip: options.skip || process.platform !== "darwin" }, () => {

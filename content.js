@@ -85,12 +85,16 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
-    signature: (save, asOf) => `${legendPageBuild()}:${legendModel.simulationSignature(save, asOf)}`,
+    signature: save => `${legendPageBuild()}:${legendModel.signature(save)}`,
     computeScan: computeLegendScan,
     computeZone: computeLegendZone,
     storage: legendStorage ? {
       get: key => legendStorage.get(key),
       update: (field, value) => sendBgMessage({ type: "legend:setting", field, value }),
+    } : undefined,
+    cache: legendStorage ? {
+      load: async () => (await legendStorage.get("legendCacheV1"))?.legendCacheV1,
+      save: data => legendStorage.set({ legendCacheV1: data }),
     } : undefined,
     onChange: renderLegendIfOpen,
   });
@@ -3018,20 +3022,26 @@
     return Object.fromEntries(plans.map(({ request: { zone }, resultOf }) => [zone, resultOf(rows[zone] ?? [])]));
   }
 
-  async function computeLegendScan(save, settings, publish, { asOf, signal }) {
+  async function computeLegendScan(save, settings, publish, { asOf, signal, cached = {} }) {
     signal.throwIfAborted();
     const targets = legendModel.targets(save, asOf).filter(target =>
       target.boss != null && !target.complete
       && (!settings.region || settings.region === "all" || target.region === settings.region));
-    publish({ stage: "legend", done: 0, total: targets.length });
+    const reusable = {};
     const plans = [];
     for (const { zone, nextTier } of targets) {
       signal.throwIfAborted();
+      const hit = cached[zone];
+      if (hit && (hit.tier ?? nextTier) === nextTier) {
+        reusable[zone] = hit;
+        continue;
+      }
       plans.push(planLegendZone(save, zone, nextTier, settings, "scan", asOf));
       if (plans.length % 4 === 0) await delay(0);
     }
+    publish({ stage: "legend", done: Object.keys(reusable).length, total: targets.length });
     signal.throwIfAborted();
-    const completed = new Set();
+    const completed = new Set(Object.keys(reusable));
     const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: legendPageBuild() }, (progress, partial) => {
       if (progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
         completed.add(progress.zone);
@@ -3045,7 +3055,7 @@
       completed.add(zone);
       publish({ done: completed.size }, { [zone]: results[zone] });
     }
-    return results;
+    return { ...reusable, ...results };
   }
 
   async function refreshLegend() {

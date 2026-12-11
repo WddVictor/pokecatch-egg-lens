@@ -423,6 +423,13 @@ test("wiring：传说填入使用面板内确认并保留跳过确认的提交�
   assert.doesNotMatch(branch, /fillLegendTeam\(/);
 });
 
+test("wiring：传说结果使用 chrome.storage.local 持久化并按存档签名恢复", () => {
+  assert.match(content, /legendCacheV1/);
+  assert.match(content, /cache: legendStorage/);
+  assert.match(content, /signature: save => .*legendModel\.signature\(save\)/);
+  assert.match(content, /legendStorage\.set\(\{ legendCacheV1: data \}\)/);
+});
+
 test("wiring：切入计算中的传说标签停止旋转，重复渲染也不启动计时器", () => {
   const slot = { querySelector: () => null, querySelectorAll: () => [] };
   let starts = 0;

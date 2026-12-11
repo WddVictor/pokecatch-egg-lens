@@ -243,3 +243,111 @@ test("legend-controller：地区设置参与扫描上下文并拒绝未知地区
   assert.equal(controller.setRegion("bad").settings.region, "johto");
   assert.equal(controller.setRegion("all").settings.region, "all");
 });
+
+test("legend-controller：加载持久化缓存并恢复结果", async () => {
+  const result = {
+    tier: 2,
+    current: null,
+    teams: [{
+      team: [{ uid: "a", id: 25, level: 100 }],
+      order: ["a"],
+      wins: 10,
+      seeds: 10,
+      worstHp: 0.4,
+      runs: Array.from({ length: 10 }, () => ({ win: true, hp: 0.4 })),
+    }],
+  };
+  const controller = makeController({
+    signature: () => "sig",
+    cache: {
+      load: async () => ({ version: 1, at: 5, entries: [{ key: "1:sig", zone: 250, tier: 2, result }] }),
+      save: async () => {},
+    },
+  });
+  controller.updateSave(firstSave);
+  await new Promise(setImmediate);
+  const snapshot = controller.snapshot();
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.at, 5);
+  assert.equal(snapshot.results[250].teams[0].wins, 10);
+  assert.equal(snapshot.resultsByTier[250][2].teams[0].seeds, 10);
+});
+
+test("legend-controller：seeds 不参与缓存 key，按逐局结果聚合", async () => {
+  const runs = Array.from({ length: 20 }, (_, index) => ({ win: index < 12, hp: 0.4 }));
+  const result = {
+    tier: 2,
+    current: null,
+    teams: [{ team: [{ uid: "a", id: 25, level: 100 }], order: ["a"], wins: 12, seeds: 20, worstHp: 0.4, runs }],
+  };
+  const controller = makeController({
+    signature: () => "sig",
+    cache: {
+      load: async () => ({ version: 1, at: 5, entries: [{ key: "1:sig", zone: 250, tier: 2, result }] }),
+      save: async () => {},
+    },
+  });
+  controller.updateSave(firstSave);
+  await new Promise(setImmediate);
+  controller.setSeeds(20);
+  assert.equal(controller.snapshot().results[250].teams[0].seeds, 20);
+  assert.equal(controller.snapshot().results[250].teams[0].wins, 12);
+  controller.setSeeds(10);
+  assert.equal(controller.snapshot().results[250].teams[0].seeds, 10);
+  assert.equal(controller.snapshot().results[250].teams[0].wins, 10);
+  assert.equal(controller.snapshot().stale, false);
+  controller.setSeeds(20);
+  assert.equal(controller.snapshot().results[250].teams[0].wins, 12);
+});
+
+test("legend-controller：扫描完成后写入持久化缓存", async () => {
+  const writes = [];
+  const result = {
+    tier: 2,
+    current: null,
+    teams: [{ team: [{ uid: "a", id: 25, level: 100 }], order: ["a"], wins: 1, seeds: 1, worstHp: 0.5,
+      runs: [{ win: true, hp: 0.5 }] }],
+  };
+  const controller = makeController({
+    signature: () => "sig",
+    computeScan: async () => ({ 250: result }),
+    cache: { load: async () => null, save: async data => writes.push(data) },
+  });
+  controller.updateSave(firstSave);
+  await controller.scan();
+  await new Promise(setImmediate);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].entries[0].key, "1:sig");
+  assert.equal(writes[0].entries[0].result.teams[0].runs[0].win, true);
+});
+
+test("legend-controller：扫描把有效单区缓存交给 computeScan 复用", async () => {
+  const cachedResult = {
+    tier: 2,
+    current: null,
+    teams: [{
+      team: [{ uid: "a", id: 25, level: 100 }],
+      order: ["a"], wins: 1, seeds: 10, worstHp: 0.5,
+      runs: Array.from({ length: 10 }, () => ({ win: true, hp: 0.5 })),
+    }],
+  };
+  let seen;
+  const controller = makeController({
+    signature: () => "sig",
+    targets: () => [{ zone: 250, nextTier: 2 }, { zone: 249, nextTier: 1 }],
+    cache: {
+      load: async () => ({ version: 1, at: 5, entries: [{ key: "1:sig", zone: 250, tier: 2, result: cachedResult }] }),
+      save: async () => {},
+    },
+    computeScan: async (_save, _settings, _publish, options) => {
+      seen = options.cached;
+      return { 249: { tier: 1, current: null, teams: [] } };
+    },
+  });
+  controller.updateSave(firstSave);
+  await new Promise(setImmediate);
+  const result = await controller.scan();
+  assert.equal(seen[250].teams[0].wins, 10);
+  assert.equal(result.results[250].teams[0].wins, 10);
+  assert.deepEqual(result.results[249].teams, []);
+});

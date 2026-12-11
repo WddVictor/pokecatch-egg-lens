@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import wire from "../save-wire.js";
 import requestShape from "../underground-request.js";
 import { loadEngine } from "./engine.mjs";
+import { simulateLegendPool } from "./legend-pool.mjs";
 import { simulateLegend, simulateLegendBatch } from "./legend-sim.mjs";
 import { createSimulationPool } from "./simulation-pool.mjs";
 import { normalizeRequest, solve } from "./solver.mjs";
@@ -67,15 +68,20 @@ try {
   const load = () => loadEngine(readFileSync(bundle, "utf8"), request);
   if (request.mode === "legend") {
     const batch = Array.isArray(request.zones);
-    const simulate = batch ? simulateLegendBatch : simulateLegend;
-    const hostPid = Number(process.env.POKECATCH_HOST_PID);
-    const engine = load();
-    const result = await simulate({ ...engine, runLegendTrial(seed, fight) {
-      if (hostPid && process.ppid !== hostPid) process.exit(1);
-      return engine.runLegendTrial(seed, fight);
-    } }, request, report);
-    if (batch) emitLegendResult(result, request);
-    else emit({ ok: true, result });
+    if (batch && request.zones.length > 1) {
+      const result = await simulateLegendPool({ bundle, request, size: 6, onProgress: report });
+      emitLegendResult(result, request);
+    } else {
+      const simulate = batch ? simulateLegendBatch : simulateLegend;
+      const hostPid = Number(process.env.POKECATCH_HOST_PID);
+      const engine = load();
+      const result = await simulate({ ...engine, runLegendTrial(seed, fight) {
+        if (hostPid && process.ppid !== hostPid) process.exit(1);
+        return engine.runLegendTrial(seed, fight);
+      } }, request, report);
+      if (batch) emitLegendResult(result, request);
+      else emit({ ok: true, result });
+    }
   } else {
     const engine = load();
     const pool = request.mode === "remaining" ? createSimulationPool(Number(size), bundle, request) : null;

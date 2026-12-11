@@ -17,7 +17,7 @@
     return bounded(name, value, fallback);
   }
 
-  function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, onChange }) {
+  function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, cache, onChange }) {
     let save = null;
     let saveKey = null;
     let targetRows = [];
@@ -31,6 +31,10 @@
     let error = null;
     let active = null;
     let writes = Promise.resolve();
+    let storedCache = null;
+    let cacheLoaded = false;
+    let cacheApplied = false;
+    let forceCompute = false;
     const editedSettings = new Set();
     let loadingSettings;
 
@@ -46,12 +50,93 @@
         }
       })().finally(() => {
         loadingSettings = null;
+        maybeApplyCache();
         onChange?.();
       });
     }
 
+    if (cache?.load) {
+      Promise.resolve()
+        .then(() => cache.load())
+        .then(data => {
+          storedCache = data;
+          cacheLoaded = true;
+          maybeApplyCache();
+          onChange?.();
+        })
+        .catch(() => {
+          cacheLoaded = true;
+        });
+    }
+
     function contextKey(key = saveKey) {
-      return `${settings.seeds}/${settings.candidates}/${settings.region}:${key}`;
+      return `${settings.candidates}:${key}`;
+    }
+
+    function withSeedCount(result, seeds) {
+      if (!result) return null;
+      const row = entry => {
+        if (!entry) return null;
+        if (!Array.isArray(entry.runs)) return entry.seeds == null || entry.seeds === seeds ? entry : null;
+        if (entry.runs.length < seeds) return null;
+        const runs = entry.runs.slice(0, seeds);
+        return {
+          ...entry,
+          runs,
+          seeds,
+          wins: runs.filter(run => run.win).length,
+          worstHp: runs.length ? Math.min(...runs.map(run => run.hp)) : 0,
+          avgHp: runs.length ? runs.reduce((sum, run) => sum + run.hp, 0) / runs.length : 0,
+        };
+      };
+      const teams = Array.isArray(result.teams) ? result.teams.map(row).filter(Boolean) : undefined;
+      if (teams && teams.length !== result.teams.length) return null;
+      const current = result.current ? row(result.current) : result.current;
+      if (result.current && !current) return null;
+      return { ...result, ...(teams ? { teams } : {}), ...(result.current ? { current } : {}) };
+    }
+
+    function maybeApplyCache() {
+      if (cacheApplied || !cacheLoaded || !save || loadingSettings) return;
+      cacheApplied = true;
+      if (!Array.isArray(storedCache?.entries)) return;
+      const key = contextKey();
+      let applied = false;
+      for (const entry of storedCache.entries) {
+        if (entry.key !== key || entry.zone == null || entry.tier == null) continue;
+        if (!withSeedCount(entry.result, settings.seeds)) continue;
+        tierCache.set(`${entry.zone}/${entry.tier}`, { key, zone: entry.zone, tier: entry.tier, result: entry.result });
+        results[entry.zone] = entry.result;
+        applied = true;
+      }
+      if (!applied) return;
+      scanKey = key;
+      at = Number.isFinite(storedCache.at) ? storedCache.at : now();
+      if (!active) status = "ready";
+    }
+
+    function forCache(result) {
+      const row = entry => entry ? {
+        ...entry,
+        ...(Array.isArray(entry.runs)
+          ? { runs: entry.runs.map(run => ({ win: !!run.win, hp: run.hp })) }
+          : {}),
+      } : entry;
+      return {
+        ...result,
+        ...(Array.isArray(result?.teams) ? { teams: result.teams.map(row) } : {}),
+        ...(result?.current ? { current: row(result.current) } : {}),
+      };
+    }
+
+    function persistCache() {
+      if (!cache?.save) return;
+      const key = contextKey();
+      const entries = [...tierCache.values()]
+        .filter(entry => entry.key === key)
+        .map(entry => ({ ...entry, result: forCache(entry.result) }));
+      if (!entries.length) return;
+      Promise.resolve(cache.save({ version: 1, at: at ?? now(), entries })).catch(() => {});
     }
 
     function resultTier(zone, result, rows) {
@@ -63,14 +148,16 @@
       let stale = scanKey !== null && scanKey !== key;
       const resultsByTier = {};
       const assign = (zone, tier, result) => {
-        if (tier != null) (resultsByTier[zone] ??= {})[tier] = result;
+        if (tier != null) (resultsByTier[zone] ??= {})[tier] = withSeedCount(result, settings.seeds) ?? result;
       };
       for (const entry of tierCache.values()) {
         assign(entry.zone, entry.tier, entry.result);
-        stale ||= entry.key !== key;
+        stale ||= entry.key !== key || !withSeedCount(entry.result, settings.seeds);
       }
       for (const [zone, result] of Object.entries(active?.partial ?? {})) assign(zone, resultTier(zone, result, active.rows), result);
-      return { status, targets: targetRows, results: { ...results, ...active?.partial }, resultsByTier, progress, at, stale, error, settings };
+      const normalized = Object.fromEntries(Object.entries(results)
+        .map(([zone, result]) => [zone, withSeedCount(result, settings.seeds) ?? result]));
+      return { status, targets: targetRows, results: { ...normalized, ...active?.partial }, resultsByTier, progress, at, stale, error, settings };
     }
 
     function cancel() {
@@ -86,7 +173,7 @@
 
     function syncSave(nextSave, asOf) {
       const rows = nextSave == null ? [] : targets(nextSave, asOf);
-      const key = nextSave == null ? null : `${JSON.stringify([new Date(asOf).toDateString(), rows])}:${signature(nextSave, asOf)}`;
+      const key = nextSave == null ? null : signature(nextSave, asOf);
       save = nextSave;
       targetRows = rows;
       if (key !== saveKey) {
@@ -94,6 +181,7 @@
         error = null;
         if (!active) status = at === null ? "idle" : "ready";
       }
+      maybeApplyCache();
     }
 
     function updateSave(nextSave) {
@@ -107,6 +195,7 @@
       editedSettings.add(name);
       if (next !== settings[name]) {
         settings = { ...settings, [name]: next };
+        if (name === "candidates") forceCompute = true;
         cancel();
       }
       if (storage?.update || storage?.set) {
@@ -148,10 +237,19 @@
         const key = contextKey(startingKey);
         let computed = true;
         if (action === "scan") {
-          const scanned = await computeScan(startingSave, settings, publish, { asOf, signal });
+          const cached = {};
+          if (!forceCompute) {
+            for (const entry of tierCache.values()) {
+              if (entry.key !== key) continue;
+              const result = withSeedCount(entry.result, settings.seeds);
+              if (result) cached[entry.zone] = result;
+            }
+          }
+          const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached });
           if (active !== runState) return snapshot();
-          results = { ...runState.partial, ...scanned };
+          results = { ...cached, ...runState.partial, ...scanned };
           scanKey = key;
+          forceCompute = false;
           for (const [zoneKey, entry] of tierCache) {
             if (entry.key !== key) tierCache.delete(zoneKey);
           }
@@ -162,9 +260,10 @@
         } else {
           const zoneKey = `${zone}/${tier}`;
           const cached = tierCache.get(zoneKey);
-          const current = cached?.key === key ? cached.result : {};
+          const current = cached?.key === key ? (withSeedCount(cached.result, settings.seeds) || {}) : {};
           let result = current;
-          computed = !Object.hasOwn(current, action === "evaluate" ? "current" : "teams");
+          const forced = forceCompute && action === "recommend";
+          computed = forced || !Object.hasOwn(current, action === "evaluate" ? "current" : "teams");
           if (computed) {
             const publishZone = (update, partial) => publish(update, partial?.[zone]
               ? { [zone]: { ...current, ...partial[zone], tier } } : undefined);
@@ -172,10 +271,14 @@
             if (active !== runState) return snapshot();
             result = { ...current, ...patch, tier };
             tierCache.set(zoneKey, { key, zone, tier, result });
+            if (action === "recommend") forceCompute = false;
           }
           results = { ...results, [zone]: result };
         }
-        if (computed) at = now();
+        if (computed) {
+          at = now();
+          persistCache();
+        }
         status = "ready";
       } catch (failure) {
         if (active !== runState) return snapshot();

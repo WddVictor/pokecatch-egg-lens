@@ -79,22 +79,21 @@ function validateLegendZone(game, { zone, tier, teams }) {
 function clientTeams(game, group, tier, count) {
   const { Adventure, Game, LegendZones } = game;
   const boss = { id: LegendZones.eliteFoe(group), level: 100, boss: true, elite: tier };
-  const seen = new Set();
-  const pool = Game.S.mons
-    .filter((mon) => mon && !Game.can?.(mon, "zone", group.id))
-    .filter((mon) => {
-      const key = Game.speciesOf?.(mon) ?? Game.beingOf?.(mon) ?? mon.id;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map((mon) => ({ mon, parts: Adventure.counterParts(mon, boss) }))
-    .filter(({ parts }) => Number.isFinite(parts?.value))
-    .map(({ mon, parts }) => ({
+  const bySpecies = new Map();
+  for (const mon of Game.S.mons) {
+    if (!mon || Game.can?.(mon, "zone", group.id)) continue;
+    const key = Game.speciesOf?.(mon) ?? Game.beingOf?.(mon) ?? mon.id;
+    const parts = Adventure.counterParts(mon, boss);
+    if (!Number.isFinite(parts?.value)) continue;
+    const entry = {
       ...mon,
       ...parts,
       legend: !!(Game.DEX[mon.id]?.legendary || Game.DEX[mon.id]?.mythical),
-    }));
+    };
+    const previous = bySpecies.get(key);
+    if (!previous || entry.value > previous.value) bySpecies.set(key, entry);
+  }
+  const pool = [...bySpecies.values()];
   const teams = [];
   for (let step = 0; step < count && pool.length; step++) {
     const raw = Adventure.counterTeam(pool, 6, 1);
@@ -135,10 +134,11 @@ export async function simulateLegendBatch(engine, request, onProgress) {
   if (!Array.isArray(zones)) throw new Error("zones 必须是数组");
   const loaded = typeof engine.load === "function" ? await engine.load(request) : engine;
   loaded.assertSnapshot(request);
-  const candidates = Math.max(1, Math.min(6, Math.trunc(Number(request.candidates) || 1)));
   const entries = zones.map((zone) => {
     const entry = validateLegendZone(loaded.game, zone);
-    if (!entry.teams.length && request.generate === "client") {
+    const generate = zone.generate ?? request.generate;
+    const candidates = Math.max(1, Math.min(6, Math.trunc(Number(zone.candidates ?? request.candidates) || 1)));
+    if (!entry.teams.length && generate === "client") {
       entry.teams = clientTeams(loaded.game, entry.entry, zone.tier, candidates);
     }
     return entry;
