@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { loadEngine } from "./engine.mjs";
+import { createWorkerGroup } from "./worker-group.mjs";
 
 if (!isMainThread) {
   const { bundle, request } = workerData;
@@ -19,30 +20,12 @@ if (!isMainThread) {
 
 export function createSimulationPool(size, bundle, { save, asOf, build }) {
   const queue = [];
-  const slots = [];
-  let failure;
-  let closed = false;
-
-  function fail(error) {
-    if (closed || failure) return;
-    failure = error;
-    for (const slot of slots) slot.job?.reject(error);
-    for (const job of queue.splice(0)) job.reject(error);
-  }
-
-  function dispatch(slot) {
-    if (closed || failure || slot.job || !queue.length) return;
-    slot.job = queue.shift();
-    try { slot.worker.postMessage(slot.job.params); }
-    catch (error) { fail(error); }
-  }
-
-  function addWorker() {
-    const worker = new Worker(new URL(import.meta.url), { workerData: { bundle, request: { save, asOf, build } } });
-    const slot = { worker, job: null };
-    slots.push(slot);
-    worker.on("message", ({ run, error }) => {
-      if (closed || failure || !slot.job) return;
+  const group = createWorkerGroup({
+    url: new URL(import.meta.url),
+    workerData: { bundle, request: { save, asOf, build } },
+    size,
+    onMessage: ({ run, error }, slot, fail) => {
+      if (!slot.job) return;
       if (error) return fail(new Error(error));
       const job = slot.job;
       job.runs.push(run);
@@ -52,30 +35,36 @@ export function createSimulationPool(size, bundle, { save, asOf, build }) {
         job.resolve(job.runs);
         dispatch(slot);
       }
-    });
-    worker.on("error", fail);
-    worker.on("exit", () => fail(new Error("本地模拟工作线程意外退出")));
+    },
+    onFailure: error => {
+      for (const slot of group.slots) slot.job?.reject(error);
+      for (const job of queue.splice(0)) job.reject(error);
+    },
+  });
+
+  function dispatch(slot) {
+    if (group.closed || group.failure || slot.job || !queue.length) return;
+    slot.job = queue.shift();
+    try { slot.worker.postMessage(slot.job.params); }
+    catch (error) { group.fail(error); }
   }
 
   return {
     simulateBatch(team, theme, start, seeds, tick) {
       if (!seeds.length) return Promise.resolve([]);
       return new Promise((resolve, reject) => {
-        if (failure || closed) return reject(failure || new Error("本地模拟工作线程已关闭"));
+        if (group.failure || group.closed) return reject(group.failure || new Error("本地模拟工作线程已关闭"));
         try {
-          const idle = slots.find(slot => !slot.job);
-          if (!idle && slots.length < size) addWorker();
+          const idle = group.slots.find(slot => !slot.job);
+          if (!idle && group.slots.length < size) group.start(group.slots.length + 1);
           queue.push({ params: { uids: team.map(mon => mon.uid), theme: theme.key, start, seeds }, tick, runs: [], resolve, reject });
-          for (const slot of slots) dispatch(slot);
+          for (const slot of group.slots) dispatch(slot);
         } catch (error) {
           reject(error);
-          fail(error);
+          group.fail(error);
         }
       });
     },
-    async close() {
-      closed = true;
-      await Promise.all(slots.map(slot => slot.worker.terminate()));
-    },
+    close: () => group.close(),
   };
 }

@@ -1,21 +1,18 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./team-rules.js"));
   } else {
-    root.PokecatchRecommend = factory();
+    root.PokecatchRecommend = factory(root.PokecatchTeamRules);
   }
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof self !== "undefined" ? self : this, function (teamRules) {
   const CANDY_SIZE = 6;
   const CANDY_FLOORS = 20;
 
   function create({ data, battle, regions }) {
     const cfg = data.config;
     const dex = data.pokemon;
-    const forms = data.forms || {};
-    const singleBases = new Set(Object.values(forms)
-      .filter((form) => form.single)
-      .map((form) => form.base));
     const dailyRegions = data.dailyRegions || [];
+    const rules = teamRules.create({ data, distinguishShiny: true });
 
     function maxDex(save) {
       const unlocked = Number(save?.adv?.unlocked) || 0;
@@ -35,16 +32,11 @@
     }
 
     function keyOf(mon) {
-      const form = forms[mon.id];
-      // Both event pickers use Game.beingOf, which groups all Megas and Primals.
-      if (form?.mega) return "mega";
-      if (form?.single || singleBases.has(mon.id)) return `sp:${form?.base ?? mon.id}`;
-      return `${mon.shiny ? "shiny" : "mon"}:${mon.id}`;
+      return rules.keyOf(mon);
     }
 
     function apart(left, right) {
-      return (cfg.teamApart || []).some(([id, list]) =>
-        (left.id === id && list.includes(right.id)) || (right.id === id && list.includes(left.id)));
+      return rules.apart(left, right);
     }
 
     function eligible(save) {

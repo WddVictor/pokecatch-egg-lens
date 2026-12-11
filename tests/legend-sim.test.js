@@ -148,7 +148,7 @@ test("区域 250 的时间/天气/游走变化不会让缓存失效", options, a
       PokecatchLegendController: { create: deps => create({ ...deps, now: () => asOf }) },
     },
     battleModel: require("../battle-model.js").create(battleData),
-    legendPageBuild: () => "test-build",
+    gameBuild: () => "test-build",
     renderLegendIfOpen() {},
     computeLegendScan: () => assert.fail("clock changes must not start a scan"),
     computeLegendZone: async (save, _zone, _tier, { seeds }, _publish, options) => {

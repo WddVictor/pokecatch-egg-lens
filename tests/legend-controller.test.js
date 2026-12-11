@@ -351,3 +351,32 @@ test("legend-controller：扫描把有效单区缓存交给 computeScan 复用",
   assert.equal(result.results[250].teams[0].wins, 10);
   assert.deepEqual(result.results[249].teams, []);
 });
+
+test("legend-controller：扫描期间 hp/xp/adv/stats 变化不会立刻标记过期", async () => {
+  const model = require("../legend-model.js").create({ data: require("../battle-data.js") });
+  const save = {
+    mons: [{ id: 6, uid: "a", level: 99, hp: 100, xp: 1, wins: 1 }],
+    team: [], eventTeams: {}, dex: { 6: {} },
+    adv: { node: 1, battle: null }, stats: { ko: 0 },
+  };
+  let controller;
+  controller = makeController({
+    signature: (next) => model.signature(next),
+    targets: () => [],
+    computeScan: async (snapshot) => {
+      const changed = structuredClone(snapshot);
+      changed.mons[0].hp = 0;
+      changed.mons[0].xp += 100;
+      changed.mons[0].wins += 1;
+      changed.adv.node = 9;
+      changed.adv.battle = { turn: 9 };
+      changed.stats.ko += 5;
+      controller.updateSave(changed);
+      return { 250: { tier: 1, current: null, teams: [] } };
+    },
+  });
+  controller.updateSave(save);
+  const result = await controller.scan();
+  assert.equal(result.stale, false);
+  assert.deepEqual(result.results[250], { tier: 1, current: null, teams: [] });
+});

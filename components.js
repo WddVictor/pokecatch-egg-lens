@@ -1131,6 +1131,17 @@
         + (stale ? '<i class="rec-stale" data-rec-stale></i>' : "") + "</button>";
     }
 
+    function recommendHeader(tab, { busy, stale, label, animate = true }) {
+      return `<div class="rec-head">${recommendTabs(tab)}${recommendRefresh(busy, stale, label, animate)}</div>`;
+    }
+
+    function recommendStatus({ at, stale, error, idleText = "" }) {
+      return ((at || stale)
+        ? `<div class="rec-updated">${at ? `更新于 ${esc(clockOf(at))}` : ""}${stale ? `${at ? " · " : ""}结果已过期` : ""}</div>`
+        : (idleText ? `<div class="rec-updated">${esc(idleText)}</div>` : ""))
+        + (error ? `<div class="rec-state" role="status">${esc(error)}</div>` : "");
+    }
+
     function legendProgress(progress) {
       const scanning = progress?.total > 0;
       const total = scanning ? progress.total : progress?.teamTotal;
@@ -1211,17 +1222,16 @@
           + (open === false ? `<small class="legend-closed">${reason === "elite-locked" ? "游戏内未开放" : "未开放"}</small>` : "")
           + `</span>${best ? `<span class="rec-prediction">${next.teams?.length ? "推荐" : "当前"} ${legendMetrics(best)}</span>` : ""}</summary>${body}</details>`;
       };
-      return '<div class="recommend-view"><div class="rec-head">'
-        + `${recommendTabs("legend")}${recommendRefresh(busy, stale, "刷新传说推荐", false)}</div>`
+      return '<div class="recommend-view">'
+        + recommendHeader("legend", { busy, stale, label: "刷新传说推荐", animate: false })
         + '<section class="legend-view" data-rec-section="legend">'
         + '<div class="rec-head"><div class="legend-controls">'
         + `<select aria-label="扫描地区" data-legend-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
         + `<select aria-label="模拟次数" data-legend-setting="seeds"${disabled}>${options(seedChoices, seeds, value => `模拟 ${esc(value)} 次`)}</select>`
         + `<select aria-label="推荐队数" data-legend-setting="candidates"${disabled}>${options([1, 2, 3, 4, 5, 6], candidateLimit, value => `推荐 ${value} 队`)}</select>`
         + "</div></div>"
-        + (at || stale ? `<div class="rec-updated">${at ? `更新于 ${esc(clockOf(at))}` : ""}${stale ? `${at ? " · " : ""}结果已过期` : ""}</div>` : "")
+        + recommendStatus({ at, stale, error: status === "error" ? (error || "计算失败，请重试。") : "" })
         + (busy ? legendProgress(progress) : "")
-        + (status === "error" ? `<div class="rec-state" role="status">${esc(error || "计算失败，请重试。")}</div>` : "")
         + (groups.size ? [...groups].map(([region, rows]) => `<section class="rec-section"><h3>${esc(regionNames[region] || region)}</h3>${rows.map(row).join("")}</section>`).join("")
           : status === "error" || busy ? "" : '<p class="rec-state">暂无传说区域</p>')
         + "</section></div>";
@@ -1317,9 +1327,17 @@
           + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}${confirm}</section>`;
       };
       return `<div class="recommend-view">`
-        + `<div class="rec-head">${tabs}${recommendRefresh(status === "computing", status !== "computing" && stale, "刷新推荐")}</div>`
-        + `<div class="rec-updated">${model?.at ? `更新于 ${esc(clockOf(model.at))}` : "读取 Raid 首页后即可推荐"}</div>`
-        + (status === "error" ? `<div class="rec-state">${esc(error || "计算失败，请重试。")}</div>` : "")
+        + recommendHeader(tab, {
+          busy: status === "computing",
+          stale: status !== "computing" && stale,
+          label: "刷新推荐",
+        })
+        + recommendStatus({
+          at: model?.at,
+          stale: false,
+          error: status === "error" ? (error || "计算失败，请重试。") : "",
+          idleText: "读取 Raid 首页后即可推荐",
+        })
         + `<div data-rec-view>${sectionHtml(sections.find((section) => section.key === tab))}</div></div>`;
     }
 

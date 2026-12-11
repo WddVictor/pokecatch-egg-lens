@@ -225,6 +225,59 @@ test("legend signature：存档和模拟输入变化使缓存失效", () => {
   }, 250, 2, ["a", "b"], [100, 101]));
 });
 
+test("legend signature：战斗中的易变状态不会让缓存立刻过期", () => {
+  const save = {
+    mons: [{
+      id: 6, uid: "a", level: 99, hp: 100, xp: 1000, wins: 3,
+      status: "poison", sleep: 1, taste: { up: { atk: 2 } },
+    }],
+    team: ["a"],
+    eventTeams: { "zone:250": ["a"] },
+    dex: { 6: { caught: 1, shiny: true, n: 1, firstAt: 1 } },
+    adv: { unlocked: 10, badges: ["Forêt"], node: 2, battle: { turn: 1 }, chTime: 100 },
+    stats: { ko: 5, hatched: 2, byReg: { kanto: { caught: 1 } } },
+    items: { "rare-candy": 2 },
+    zoneDoors: { a: 1 },
+    elite: { 250: { t: 1, at: 100 } },
+    pension: { mons: [{ mon: { id: 7, uid: "b", level: 50, hp: 0, xp: 3, status: "burn" }, candy: 1 }] },
+    under: { slots: [{ mons: [{ id: 8, uid: "c", level: 40, hp: 0, xp: 5 }] }] },
+    link: { to: "kanto", side: "from", stash: { team: ["a"], items: {} } },
+  };
+  const base = model.signature(save, 250, 2, ["a"], [1]);
+  const volatile = structuredClone(save);
+  Object.assign(volatile.mons[0], { hp: 0, status: "burn", sleep: 0, tries: 9 });
+  volatile.mons[0].xp += 500;
+  volatile.mons[0].wins += 1;
+  Object.assign(volatile.adv, { node: 9, battle: { turn: 9 }, chTime: 900 });
+  volatile.stats.ko += 10;
+  volatile.stats.hatched += 1;
+  volatile.stats.byReg.kanto.caught += 5;
+  volatile.items["rare-candy"] = 9;
+  volatile.zoneDoors.a = 9;
+  volatile.elite[250].at = 999;
+  volatile.pension.mons[0].mon.hp = 50;
+  volatile.pension.mons[0].mon.xp += 10;
+  volatile.pension.mons[0].candy = 999;
+  volatile.link.stash.money = 5000;
+  volatile.link.stash.items = { "rare-candy": 9 };
+  volatile.under.slots[0].mons[0].hp = 40;
+  volatile.under.slots[0].mons[0].xp += 10;
+  assert.equal(model.signature(volatile, 250, 2, ["a"], [1]), base);
+
+  const levelChanged = structuredClone(save);
+  levelChanged.mons[0].level = 100;
+  assert.notEqual(model.signature(levelChanged, 250, 2, ["a"], [1]), base);
+  const teamChanged = structuredClone(save);
+  teamChanged.eventTeams["zone:250"] = [];
+  assert.notEqual(model.signature(teamChanged, 250, 2, ["a"], [1]), base);
+  const dexChanged = structuredClone(save);
+  dexChanged.dex[6].shiny = false;
+  assert.notEqual(model.signature(dexChanged, 250, 2, ["a"], [1]), base);
+  const linkChanged = structuredClone(save);
+  linkChanged.link.to = "johto";
+  assert.notEqual(model.signature(linkChanged, 250, 2, ["a"], [1]), base);
+});
+
 const candidateSave = {
   mons: [
     { uid: "water", id: 382, level: 100, rank: 5 },

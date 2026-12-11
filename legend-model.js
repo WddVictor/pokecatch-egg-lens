@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./battle-data.js"));
+    module.exports = factory(require("./battle-data.js"), require("./team-rules.js"), require("./save-signature.js"));
   } else {
-    root.PokecatchLegendModel = factory(root.PokecatchBattleData);
+    root.PokecatchLegendModel = factory(root.PokecatchBattleData, root.PokecatchTeamRules, root.PokecatchSaveSignature);
   }
-})(typeof self !== "undefined" ? self : this, function (defaultData) {
+})(typeof self !== "undefined" ? self : this, function (defaultData, teamRules, saveSignatureModule) {
   const DAY_MS = 86_400_000;
   const WEEK_MS = 7 * DAY_MS;
   const WEATHER_SLOT_MS = 3_600_000;
@@ -53,20 +53,16 @@
     return region === "kanto2" ? "johto" : region || "kanto";
   }
 
-  function sortKeys(_key, value) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
-  }
-
   function create({ data, battle, weatherSlotMs = WEATHER_SLOT_MS }) {
     const dex = data.pokemon;
     const forms = data.forms || {};
-    const singleBases = new Set(Object.values(forms).filter((form) => form.single).map((form) => form.base));
     const species = Object.values(dex);
     const { ZONES, ROAM_ZONES, ELITE } = data.legendZones;
     const zones = new Map([...ROAM_ZONES, ...ZONES].map((zone) => [zone.id, zone]));
     const itemRewards = new Set(Object.values(ELITE.ITEMS).map(([id, tier]) => `${id}:${tier}`));
     const regions = new Map((data.dailyRegions || []).map((region) => [region.key, region]));
+    const teamRulesOf = teamRules.create({ data, distinguishShiny: false });
+    const saveSignature = saveSignatureModule.create({ data });
 
     function ownedIds(save) {
       const pension = list(save.pension?.mons).map((slot) => slot?.mon);
@@ -228,29 +224,14 @@
       const byUid = new Map(eligible(save, zone).map((mon) => [mon.uid, mon]));
       const members = order.map((uid) => byUid.get(uid));
       if (members.includes(undefined)) return "有成员不在当前可选盒子或不可用";
-      if (new Set(members.map(speciesKey)).size !== members.length) return "队伍有重复物种或形态";
-      if (members.some((mon, index) => members.slice(0, index).some((other) => apart(mon, other)))) {
+      if (new Set(members.map(teamRulesOf.keyOf)).size !== members.length) return "队伍有重复物种或形态";
+      if (members.some((mon, index) => members.slice(0, index).some((other) => teamRulesOf.apart(mon, other)))) {
         return "队伍有互斥成员";
       }
       if (members.filter(({ id }) => dex[id].legendary || dex[id].mythical).length > ELITE.LEGENDS) {
         return `传说与幻之宝可梦合计最多 ${ELITE.LEGENDS} 只`;
       }
-      const current = save.eventTeams?.[`zone:${target.zone}`] ?? [];
-      if (!Array.isArray(current) || current.length > order.length || current.some((uid, index) => uid !== order[index])) {
-        return "当前阵容无法直接追加，请先在游戏内清空或调整该区域队伍";
-      }
       return null;
-    }
-
-    function speciesKey(mon) {
-      const form = forms[mon.id];
-      if (form?.mega) return "mega";
-      return form?.single || singleBases.has(mon.id) ? form?.base ?? mon.id : mon.id;
-    }
-
-    function apart(left, right) {
-      return (data.config.teamApart || []).some(([id, ids]) =>
-        (left.id === id && ids.includes(right.id)) || (right.id === id && ids.includes(left.id)));
     }
 
     function expectedDamage(move, attacker, defender, attackerTypes, defenderTypes) {
@@ -299,7 +280,7 @@
         const speed = (stats.spe - enemyStats.spe) / Math.max(1, stats.spe + enemyStats.spe);
         return {
           mon,
-          key: speciesKey(mon),
+          key: teamRulesOf.keyOf(mon),
           legend: Boolean(entry.legendary || entry.mythical),
           score: offense - 0.35 * pressure + 0.05 * speed,
         };
@@ -321,7 +302,7 @@
           const member = ranked[index];
           if (member.legend && legends >= ELITE.LEGENDS) continue;
           if (members.some((other) => other.mon.uid === member.mon.uid || other.key === member.key
-            || apart(other.mon, member.mon))) continue;
+            || teamRulesOf.apart(other.mon, member.mon))) continue;
           members.push({ ...member, index });
           legends += Number(member.legend);
         }
@@ -389,9 +370,9 @@
       const keys = new Set();
       const distinct = [];
       for (const mon of roster) {
-        const key = speciesKey(mon);
+        const key = teamRulesOf.keyOf(mon);
         if (keys.has(key)) warnings.push(`${mon.uid} 的物种或形态重复，已移除`);
-        else if (distinct.some((other) => apart(other, mon))) warnings.push(`${mon.uid} 与队友互斥，已移除`);
+        else if (distinct.some((other) => teamRulesOf.apart(other, mon))) warnings.push(`${mon.uid} 与队友互斥，已移除`);
         else {
           keys.add(key);
           distinct.push(mon);
@@ -410,12 +391,7 @@
     }
 
     function signature(save = {}, zone, tier, order, seeds) {
-      const { mons, team, elite, eventTeams, adv, dex, aurora, pension, under, items, link, zoneDoors, stats, buffs } = save;
-      return JSON.stringify([
-        data.generated?.sha256?.client, zone, tier, order, seeds,
-        { mons, team, elite, eventTeams, adv, dex, aurora, items, link, zoneDoors, buffs,
-          pension: pension?.mons, under: under?.slots, stats: { byReg: stats?.byReg, ko: stats?.ko, hatched: stats?.hatched } },
-      ], sortKeys);
+      return saveSignature.signature(save, [zone, tier, order, seeds]);
     }
 
     function simulationSignature(save, asOf) {
@@ -423,7 +399,7 @@
       const expired = Object.entries(roam?.at || {})
         .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
         .map(([id]) => id);
-      return JSON.stringify([Math.floor(asOf / weatherSlotMs), expired, trainer, roam, travel, signature(save)], sortKeys);
+      return JSON.stringify([Math.floor(asOf / weatherSlotMs), expired, trainer, roam, travel, signature(save)], saveSignature.sortKeys);
     }
 
     return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, simulationSignature, legendFillBlock };

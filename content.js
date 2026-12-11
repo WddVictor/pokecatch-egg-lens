@@ -57,6 +57,12 @@
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const battleModel = self.PokecatchBattleModel.create(self.PokecatchBattleData);
+  let saveSignature;
+  const saveSignatureOf = () => saveSignature
+    ??= self.PokecatchSaveSignature?.create({ data: self.PokecatchBattleData }) ?? null;
+  let simulationClient;
+  const simulationClientOf = () => simulationClient
+    ??= self.PokecatchSimulationClient?.create({ send: sendBgMessage }) ?? null;
   const recommender = self.PokecatchRecommend.create({
     data: self.PokecatchBattleData,
     battle: battleModel,
@@ -85,7 +91,7 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
-    signature: save => `${legendPageBuild()}:${legendModel.signature(save)}`,
+    signature: save => `${gameBuild()}:${legendModel.signature(save)}`,
     computeScan: computeLegendScan,
     computeZone: computeLegendZone,
     storage: legendStorage ? {
@@ -207,7 +213,6 @@
   let undergroundPlans = null;
   let undergroundSetupState = null;
   let undergroundSetupChecking = false;
-  let undergroundRunId = null;
   let undergroundProgress = null;
   let legendRunId = null;
   let onLegendProgress = null;
@@ -2790,13 +2795,18 @@
   }
 
   function recommendSignature(context) {
-    const shinyDex = Object.entries(context?.save?.dex || {})
-      .filter(([, entry]) => entry?.shiny)
-      .map(([id]) => id).join(",");
-    const mons = (context?.save?.mons || []).map((mon) => JSON.stringify([
-      mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
-      mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
-    ])).join("|");
+    const signature = saveSignatureOf();
+    const shinyDex = signature
+      ? signature.shinyIds(context?.save?.dex)
+      : Object.entries(context?.save?.dex || {})
+        .filter(([, entry]) => entry?.shiny)
+        .map(([id]) => id).join(",");
+    const mons = signature
+      ? JSON.stringify(signature.mons(context?.save?.mons))
+      : (context?.save?.mons || []).map((mon) => JSON.stringify([
+        mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
+        mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
+      ])).join("|");
     return [
       context?.candy?.day, context?.candy?.type, context?.candy?.floor,
       context?.candy?.blockedReason === "run-active",
@@ -2910,58 +2920,50 @@
     if (legendPanelOpen()) renderRecommend(readSave());
   }
 
-  function legendPageBuild() {
+  function gameBuild() {
     return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
   }
 
   async function requestLegend(save, zones, seeds, { asOf, signal, build }, onProgress) {
     signal.throwIfAborted();
     if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
+    const client = simulationClientOf();
+    if (!client) throw new Error("模拟请求模块未加载，请刷新游戏页后重试");
     const request = {
       mode: "legend", save, zones, seeds, build, asOf, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       acceptCompressedResults: true,
     };
-    const runId = crypto.randomUUID();
-    const release = () => {
-      if (legendRunId !== runId) return;
-      legendRunId = null;
+    let runId = null;
+    onLegendProgress = progress => {
+      if (!signal.aborted) onProgress?.(progress);
+    };
+    const clear = () => {
+      if (legendRunId === runId) legendRunId = null;
       onLegendProgress = null;
     };
-    const cancel = () => {
-      release();
-      void sendBgMessage({ type: "underground:predict", request: { mode: "legend" }, runId, cancel: true });
-    };
-    legendRunId = runId;
-    onLegendProgress = progress => {
-      if (legendRunId === runId && !signal.aborted) onProgress?.(progress);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
+    signal.addEventListener("abort", clear, { once: true });
     try {
-      signal.throwIfAborted();
-      const response = await sendBgMessage({ type: "underground:predict", request, runId });
-      signal.throwIfAborted();
+      const response = await client.request({
+        request,
+        signal,
+        onRun: id => { runId = id; legendRunId = id; },
+        onProgress: progress => onLegendProgress?.(progress),
+      });
       if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
-      let result = response.result;
-      if (response.ok && result?.encoding === "gzip-base64") {
-        const bytes = Uint8Array.from(atob(result.data), character => character.charCodeAt(0));
-        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"), { signal });
-        result = await new Response(stream).json();
-        signal.throwIfAborted();
-      }
-      const results = result?.results;
+      const results = response.result?.results;
       if (!response.ok || !results || Array.isArray(results) || zones.some(({ zone, teams, generate }) =>
         !Array.isArray(results[zone]) || (generate !== "client" && results[zone].length !== teams.length))) {
         throw new Error(response.error || "本地模拟器未返回传说结果，请检查安装和版本");
       }
       return results;
     } finally {
-      signal.removeEventListener("abort", cancel);
-      release();
+      signal.removeEventListener("abort", clear);
+      clear();
     }
   }
 
   async function computeLegendZone(save, zone, tier, settings, publish, options) {
-    const { action, asOf, signal, build = legendPageBuild() } = options;
+    const { action, asOf, signal, build = gameBuild() } = options;
     signal.throwIfAborted();
     const target = legendModel.targets(save, asOf).find(row => row.zone === zone);
     if (target?.boss == null || !Number.isInteger(tier) || tier < 1 || tier > target.nextTier) {
@@ -3042,7 +3044,7 @@
     publish({ stage: "legend", done: Object.keys(reusable).length, total: targets.length });
     signal.throwIfAborted();
     const completed = new Set(Object.keys(reusable));
-    const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: legendPageBuild() }, (progress, partial) => {
+    const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild() }, (progress, partial) => {
       if (progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
         completed.add(progress.zone);
         progress.done = completed.size;
@@ -3076,7 +3078,7 @@
 
   async function refreshUndergroundSetup() {
     if (!undergroundPanelOpen() || undergroundSetupChecking) return;
-    const build = self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+    const build = gameBuild();
     undergroundSetupChecking = true;
     const response = await sendBgMessage({ type: "underground:status", build });
     undergroundSetupChecking = false;
@@ -3092,13 +3094,10 @@
   }
 
   function beginUndergroundRun() {
-    undergroundRunId = crypto.randomUUID();
     undergroundProgress = null;
-    return undergroundRunId;
   }
 
   function endUndergroundRun(response) {
-    undergroundRunId = null;
     undergroundProgress = null;
     if (response.code === "setup-required") undergroundSetupState = "missing";
     else if (response.code === "bundle-required") undergroundSetupState = "prepare";
@@ -3106,11 +3105,13 @@
 
   async function predictUnderground() {
     if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    const client = simulationClientOf();
+    if (!client) return;
     const save = readSave();
     const selection = undergroundPredictionModel(save, self.PokecatchUndergroundProgress.read(save));
     if (selection.bay == null) return;
     const requestModel = self.PokecatchUndergroundRequest;
-    const build = requestModel.pageBuild(Array.from(document.scripts, script => script.src));
+    const build = gameBuild();
     if (!build) {
       undergroundReport = { key: selection.key, error: "未识别到当前游戏版本，请刷新游戏页后重试" };
       renderRecommend(save);
@@ -3118,12 +3119,18 @@
     }
     undergroundReport = null;
     undergroundRunning = true;
-    const runId = beginUndergroundRun();
+    beginUndergroundRun();
     renderRecommend(save);
-    const response = await sendBgMessage({ type: "underground:predict", request: {
-      save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
-      currentTeam: selection.currentTeam, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, runId });
+    const response = await client.request({
+      request: {
+        save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
+        currentTeam: selection.currentTeam, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+      onProgress: progress => {
+        undergroundProgress = progress;
+        if (undergroundPanelOpen()) renderRecommend(readSave());
+      },
+    });
     undergroundRunning = false;
     endUndergroundRun(response);
     const result = response.ok ? response.result : null;
@@ -3145,9 +3152,11 @@
 
   async function predictRemainingUnderground() {
     if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    const client = simulationClientOf();
+    if (!client) return;
     const save = readSave();
     const requestModel = self.PokecatchUndergroundRequest;
-    const build = requestModel.pageBuild(Array.from(document.scripts, script => script.src));
+    const build = gameBuild();
     if (!save || !build) {
       undergroundPlanMessage = "未读到当前存档或游戏脚本，请刷新游戏页后重试";
       renderRecommend(save);
@@ -3159,11 +3168,13 @@
     undergroundPlans = null;
     undergroundPlanMessage = "";
     undergroundPlanStatus = "computing";
-    const runId = beginUndergroundRun();
+    beginUndergroundRun();
     renderRecommend(save);
-    const response = await sendBgMessage({ type: "underground:predict", request: {
-      mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, runId });
+    const response = await client.request({
+      request: {
+        mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    });
     undergroundPlanStatus = "idle";
     endUndergroundRun(response);
     if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, cache: response.cache };
@@ -3172,7 +3183,7 @@
   }
 
   async function openUndergroundSetup() {
-    const build = self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+    const build = gameBuild();
     const response = await sendBgMessage({ type: "underground:setup", build });
     if (!response.ok) {
       undergroundPlanMessage = response.error || "无法打开本地模拟器安装页";
@@ -3298,12 +3309,14 @@
       .map((slot) => slot.dataset.uid);
   }
 
-  async function clearPickerTeam() {
+  async function clearPickerTeam(owner) {
     let left = pickerTeam().length;
     while (left > 0) {
+      owner?.check();
       const slot = document.querySelector("#evt-team .slot.filled[data-uid]");
       if (!slot) throw new Error("找不到要移除的队伍槽");
       pointerActivate(slot);
+      owner?.check();
       const next = await waitFor(() => {
         const count = pickerTeam().length;
         return count < left ? { count } : null;
@@ -3334,19 +3347,6 @@
       if (cell) return cell;
     }
     return null;
-  }
-
-  async function addPickerTeam(target, monOf) {
-    for (const uid of target) {
-      const mon = monOf(uid);
-      const cell = await pickerCell(uid, mon);
-      if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}`);
-      if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
-      pointerActivate(cell);
-      const added = await waitFor(() =>
-        document.querySelector(`#evt-team .slot.filled[data-uid="${uid}"]`), 2500);
-      if (!added) throw new Error(`填入 ${mon?.name || uid} 失败`);
-    }
   }
 
   function activeTeamPicker() {
@@ -3451,8 +3451,9 @@
       const slot = screen.querySelector(`.ug-bay.idle[data-bay="${bay}"] [data-ug-slot="${bay}.0"]`);
       if (!slot) throw new Error(`找不到槽位 ${bay + 1} 的空闲选队入口`);
       pointerActivate(slot);
-      if (!await waitFor(() => document.querySelector("#evt-pick.open"), 3000)) throw new Error("队伍选择器没有打开");
-      return;
+      const dialog = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
+      if (!dialog) throw new Error("队伍选择器没有打开");
+      return ownZonePicker(dialog);
     }
     const selector = kind === "candy" ? "[data-cr-team]" : "[data-bb-team]";
     if (!document.querySelector(selector)) {
@@ -3478,6 +3479,7 @@
     pointerActivate(button);
     const open = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
     if (!open) throw new Error("队伍选择器没有打开");
+    return ownZonePicker(open);
   }
 
   function fillPlanMessage(plan) {
@@ -3528,123 +3530,98 @@
     return waitFor(findCell, 1500);
   }
 
-  async function runZoneTeamFill(kind, target, validate) {
-    const readRegistration = (snapshot = readSave()) => {
-      const team = snapshot && readNativeFillTeam(kind, snapshot);
-      if (!Array.isArray(team)) throw new Error("无法读取区域登记队伍存档");
-      return team;
-    };
-    const save = readSave();
-    validate(save);
-    const original = [...readRegistration(save)];
-    if (sameTeamOrder(original, target)) return { ok: true, unchanged: true, count: target.length };
-    const byUid = new Map(legendModel.eligible(save, Number(kind.slice(5))).map((mon) => [mon.uid, mon]));
-    const dex = self.PokecatchBattleData.pokemon;
-    let owner;
-    let attempted = false;
-    const matches = (expected, snapshot) => {
-      owner.check();
-      return sameTeamOrder(readRegistration(snapshot), expected) && sameTeamOrder(pickerTeam(owner.dialog), expected);
-    };
-    try {
-      owner = await openTeamPicker(kind, () => {
-        const latestSave = readSave();
-        if (!sameTeamOrder(readRegistration(latestSave), original)) throw new Error("导航期间区域登记队伍发生变化，请重试");
-        validate(latestSave);
-      });
-      if (!matches(original)) throw new Error("选择器或区域登记队伍与原始顺序不一致");
-      for (let index = original.length; index < target.length; index++) {
-        const uid = target[index];
-        const mon = byUid.get(uid);
-        const cell = await findZonePickerCell(owner, dex[mon.id].num ?? mon.id, uid);
-        const latestSave = readSave();
-        if (!matches(target.slice(0, index), latestSave)) throw new Error("区域队伍顺序不一致，已停止追加");
-        validate(latestSave);
-        if (!cell || cell.isConnected === false) throw new Error(`选择器里无法选取 ${dex[mon.id].name || uid}`);
-        attempted = true;
-        pointerActivate(cell);
-        const expected = target.slice(0, index + 1);
-        if (!await waitFor(() => matches(expected), 2500)) throw new Error("追加成员失败或区域队伍顺序不一致");
-      }
-      if (!matches(target)) throw new Error("区域队伍顺序不一致");
-      await closeTeamPicker(owner);
-      if (!await waitFor(() => sameTeamOrder(readRegistration(), target), 4000)) {
-        throw new Error("游戏队伍与推荐顺序不一致");
-      }
-      return { ok: true, count: target.length };
-    } catch (error) {
-      if (!attempted) throw error;
-      throw new Error(`${error.message}；仅已追加的成员可能已保存，请检查区域登记队伍`);
-    } finally {
-      owner?.release();
-    }
-  }
-
-  async function runTeamFill(kind, result, validate) {
+  async function runTeamFill(kind, result, validate, {
+    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen,
+  } = {}) {
     const target = Array.isArray(result.order) ? result.order : [];
-    if (kind.startsWith("zone:")) return runZoneTeamFill(kind, target, validate);
+    if (!target.length) throw new Error("推荐队伍不可用");
     const underground = kind.startsWith("under:");
-    const capacity = underground ? 3 : kind === "bloc" ? 10 : 6;
+    const zone = kind.startsWith("zone:");
+    const size = capacity ?? (underground ? 3 : kind === "bloc" ? 10 : 6);
     const save = readSave();
-    const byUid = new Map((save?.mons || []).map((mon) => [mon.uid, mon]));
-    for (const mon of result.team || []) byUid.set(mon.uid, { ...byUid.get(mon.uid), ...mon });
-    const monOf = (uid) => byUid.get(uid) || null;
-    const available = new Set((save?.mons || []).map(mon => mon.uid));
-    await openTeamPicker(kind);
-    const original = pickerTeam();
-    let restored = false;
+    const own = new Map(byUid || (save?.mons || []).map((mon) => [mon.uid, mon]));
+    for (const mon of result.team || []) own.set(mon.uid, { ...own.get(mon.uid), ...mon });
+    const monOf = (uid) => own.get(uid) || null;
+    const availableSet = available ?? new Set((save?.mons || []).map(mon => mon.uid));
+    const keyFor = keyOf === undefined && !underground && !zone ? (uid) => {
+      const mon = monOf(uid);
+      return mon ? recommender.keyOf(mon) : uid;
+    } : keyOf;
+    const currentBeforeOpen = [...readNativeFillTeam(kind, save)];
+    if (zone && sameTeamOrder(currentBeforeOpen, target)) {
+      return { ok: true, unchanged: true, count: target.length };
+    }
+    let owner;
+    let started = false;
+    const readPicker = () => pickerTeam(owner?.dialog);
+    const matches = (expected) => sameTeamOrder(readPicker(), expected)
+      && (!zone || sameTeamOrder(readNativeFillTeam(kind), expected));
+    const cellFor = async (uid, mon) => {
+      owner?.check();
+      const cell = findCell ? await findCell(owner, uid, mon) : await pickerCell(uid, mon);
+      owner?.check();
+      return cell;
+    };
     try {
+      owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen));
+      const original = readPicker();
+      if (zone && !sameTeamOrder(readNativeFillTeam(kind), original)) {
+        throw new Error("选择器与游戏内队伍原始顺序不一致");
+      }
       const plan = self.PokecatchTeamFill.plan({
         target,
         current: original,
-        capacity,
-        available,
-        keyOf: underground ? undefined : (uid) => {
-          const mon = byUid.get(uid);
-          return mon ? recommender.keyOf(mon) : uid;
-        },
+        capacity: size,
+        available: availableSet,
+        keyOf: keyFor,
+        allowPartial,
       });
-      if (!plan.ok) {
-        await closeTeamPicker();
-        throw new Error(fillPlanMessage(plan));
-      }
+      if (!plan.ok) throw new Error(fillPlanMessage(plan));
       if (plan.unchanged) {
-        await closeTeamPicker();
+        await closeTeamPicker(owner);
         return { ok: true, unchanged: true, count: target.length };
       }
       const inTeam = new Set(original);
       for (const uid of target) {
         if (inTeam.has(uid)) continue;
         const mon = monOf(uid);
-        const cell = await pickerCell(uid, mon);
-        if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}，未改动原队`);
-        if (cell.classList.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选，未改动原队`);
+        if (!mon) throw new Error(`推荐成员 ${uid} 不在当前可选盒子，未改动队伍`);
+        const cell = await cellFor(uid, mon);
+        if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}，未改动队伍`);
+        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选，未改动队伍`);
       }
-      if (validate) validate();
+      validate?.(readSave());
+      started = true;
+      await clearPickerTeam(owner);
+      if (!matches([])) throw new Error("清空游戏队伍失败");
+      for (let index = 0; index < target.length; index++) {
+        const uid = target[index];
+        const mon = monOf(uid);
+        const cell = await cellFor(uid, mon);
+        if (!cell) throw new Error(`选择器里无法选取 ${mon?.name || uid}`);
+        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
+        pointerActivate(cell);
+        const expected = target.slice(0, index + 1);
+        if (!await waitFor(() => matches(expected), 2500)) {
+          throw new Error("填入成员失败或队伍顺序不一致");
+        }
+      }
+      if (!matches(target)) throw new Error("选择器内的顺序与推荐顺序不一致");
       try {
-        await clearPickerTeam();
-        await addPickerTeam(target, monOf);
-        if (!sameTeamOrder(pickerTeam(), target)) {
-          throw new Error("选择器内的顺序与推荐顺序不一致");
-        }
-        await closeTeamPicker();
-        const verified = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), target), 4000);
-        if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
-        return { ok: true, count: target.length };
+        await closeTeamPicker(owner);
       } catch (error) {
-        try {
-          if (!document.querySelector("#evt-pick.open")) await openTeamPicker(kind);
-          await clearPickerTeam();
-          await addPickerTeam(original, monOf);
-          await closeTeamPicker();
-          restored = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), original), 2500);
-        } catch (rollbackError) {
-          restored = false;
-        }
-        throw new Error(`${error.message}${restored ? "；已恢复原队伍" : "；恢复原队伍失败，请手动检查"}`);
+        if (!sameTeamOrder(readNativeFillTeam(kind), target)) throw error;
+        return { ok: true, count: target.length, warning: "队伍选择器未关闭，但游戏队伍已是推荐顺序" };
       }
+      const verified = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), target), 4000);
+      if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
+      return { ok: true, count: target.length };
+    } catch (error) {
+      if (!started) throw error;
+      throw new Error(`${error.message}；已清空或部分填入的成员不会自动恢复，请检查${zone ? "区域登记队伍" : "游戏内队伍"}`);
     } finally {
-      if (document.querySelector("#evt-pick.open")) await closeTeamPicker().catch(() => {});
+      if (document.querySelector("#evt-pick.open")) await closeTeamPicker(owner).catch(() => {});
+      owner?.release();
     }
   }
 
@@ -3664,7 +3641,8 @@
       validate();
       const team = slot.team.map(mon => ({ ...mon, name: self.PokecatchBattleData.pokemon[mon.id]?.name || engine.nameOf(mon.id) }));
       const outcome = await runTeamFill(`under:${bay}`, { team, order: team.map(mon => mon.uid) }, validate);
-      undergroundPlanMessage = outcome.unchanged ? `槽位 ${bay + 1} 已是推荐队伍` : `已填入槽位 ${bay + 1}，未出发`;
+      undergroundPlanMessage = outcome.warning
+        || (outcome.unchanged ? `槽位 ${bay + 1} 已是推荐队伍` : `已填入槽位 ${bay + 1}，未出发`);
     } catch (error) {
       undergroundPlanMessage = error.message || "填入失败";
     } finally {
@@ -3692,12 +3670,10 @@
     renderRecommend(readSave());
     try {
       const outcome = await runTeamFill(kind, result);
-      fillStatus = {
-        kind,
-        status: "done",
-        text: outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`,
-      };
-      showRecommendToast(fillStatus.text, "done");
+      const text = outcome.warning
+        || (outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`);
+      fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
+      showRecommendToast(text, outcome.warning ? "error" : "done");
       refreshCurrent(true);
     } catch (error) {
       fillStatus = { kind, status: "error", text: error?.message || "填入失败" };
@@ -3744,13 +3720,13 @@
     }
     const dialog = shadow?.querySelector("#legend-fill-dialog");
     if (!dialog) {
-      if (window.confirm("只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？")) {
+      if (window.confirm("将清空当前区域登记队伍，再按推荐顺序填入，不开始挑战。确定填入吗？")) {
         void fillLegendTeam(zone, tier, teamKey, { skipConfirm: true });
       }
       return;
     }
     dialog.querySelector("#legend-fill-text").textContent =
-      `只按顺序追加缺少的成员到「${details.title}」的区域登记队伍，不开始挑战。`
+      `将清空「${details.title}」当前登记队伍，再按推荐顺序填入，不开始挑战。`
       + `确定填入${details.label}（${details.order.length} 只）吗？`;
     legendFillPending = { zone, tier, teamKey };
     dialog.hidden = false;
@@ -3771,13 +3747,30 @@
     };
     try {
       validate();
-      if (!skipConfirm && !window.confirm("只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？")) return;
+      if (!skipConfirm && !window.confirm("将清空当前区域登记队伍，再按推荐顺序填入，不开始挑战。确定填入吗？")) return;
       fillStatus = { kind, status: "filling" };
       showRecommendToast("正在填入区域队伍…", "info", 0);
-      const outcome = await runTeamFill(kind, { ...entry, order }, validate);
-      const text = outcome.unchanged ? "区域登记队伍已是推荐顺序" : `已填入区域队伍 ${outcome.count} 只，未开始挑战`;
-      fillStatus = { kind, status: "done", text };
-      showRecommendToast(text, "done");
+      const eligible = new Map(legendModel.eligible(readSave(), zone).map((mon) => [mon.uid, mon]));
+      const outcome = await runTeamFill(kind, { ...entry, order }, validate, {
+        capacity: 6,
+        allowPartial: true,
+        available: new Set(eligible.keys()),
+        byUid: eligible,
+        findCell: (owner, uid, mon) => findZonePickerCell(
+          owner, self.PokecatchBattleData.pokemon[mon?.id]?.num ?? mon?.id, uid,
+        ),
+        beforeOpen: (original) => {
+          const latest = readSave();
+          if (!sameTeamOrder(readNativeFillTeam(kind, latest), original)) {
+            throw new Error("导航期间区域登记队伍发生变化，请重试");
+          }
+          validate(latest);
+        },
+      });
+      const text = outcome.warning || (outcome.unchanged
+        ? "区域登记队伍已是推荐顺序" : `已填入区域队伍 ${outcome.count} 只，未开始挑战`);
+      fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
+      showRecommendToast(text, outcome.warning ? "error" : "done");
     } catch (error) {
       const text = error?.message || "区域队伍填入失败";
       fillStatus = { kind, status: "error", text };
@@ -4175,7 +4168,7 @@
         <div class="legend-fill-dialog" id="legend-fill-dialog" role="dialog" aria-modal="true" aria-labelledby="legend-fill-title" hidden>
           <div class="legend-fill-card">
             <strong id="legend-fill-title">填入区域队伍</strong>
-            <p id="legend-fill-text">只按顺序追加缺少的成员到此区域登记队伍，不开始挑战。确定填入吗？</p>
+            <p id="legend-fill-text">将清空当前区域登记队伍，再按推荐顺序填入，不开始挑战。确定填入吗？</p>
             <div class="legend-fill-actions">
               <button type="button" data-legend-fill-cancel>取消</button>
               <button type="button" data-legend-fill-confirm>确认填入</button>
@@ -4609,13 +4602,8 @@
 
     if (bgSupported() && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((message) => {
-        if (message?.type === "underground:progress" && legendRunId && message.runId === legendRunId) {
-          if (message.progress?.stage === "legend") onLegendProgress?.(message.progress);
-          return;
-        }
-        if (message?.type === "underground:progress" && undergroundRunId && message.runId === undergroundRunId) {
-          undergroundProgress = message.progress;
-          if (undergroundPanelOpen()) renderRecommend(readSave());
+        if (message?.type === "underground:progress") {
+          simulationClientOf()?.handleMessage(message);
           return;
         }
         if (!message || message.type !== "bg-tab:state") return;

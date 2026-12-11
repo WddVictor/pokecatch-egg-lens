@@ -12,7 +12,7 @@ const MAX_OUTPUT = 1024 * 1024;
 const REMAINING_WORKERS = 4;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "legend-pool.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
   .map(file => fileURLToPath(new URL(file, import.meta.url)));
 
 async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {

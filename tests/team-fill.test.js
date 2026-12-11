@@ -28,7 +28,7 @@ test("team-fill：数量不足、重复、缺失和互斥都拒绝", () => {
   }).reason, "conflict");
 });
 
-test("team-fill：回滚允许不足容量", () => {
+test("team-fill：允许不足容量", () => {
   const result = plan({
     target: ["a"], current: ["x", "y"], capacity: 2, allowPartial: true,
   });

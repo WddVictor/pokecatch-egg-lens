@@ -77,13 +77,13 @@ test("legend fill：拒绝同物种的普通和异色个体、同组形态及互
   assert.match(model.legendFillBlock(save, 250, 2, ["reshiram", "black"]), /互斥/);
 });
 
-test("legend fill：登记队伍有多余成员或顺序不符时请玩家先清空或调整", () => {
+test("legend fill：登记队伍有多余成员或顺序不符时允许覆盖填入", () => {
   const save = makeSave();
   save.eventTeams["zone:250"] = ["b"];
   assert.equal(model.legendFillBlock(save, 250, 2, ["b", "a"]), null);
   for (const original of [["b", "a", "d"], ["a", "b"]]) {
     save.eventTeams["zone:250"] = original;
-    assert.match(model.legendFillBlock(save, 250, 2, ["b", "a"]), /游戏.*清空或调整.*区域队伍/);
+    assert.equal(model.legendFillBlock(save, 250, 2, ["b", "a"]), null);
   }
 });
 
@@ -111,6 +111,7 @@ function nativeFill({
   let picker = null;
   let query = "";
   let unreadable = false;
+  let additions = 0;
   const observers = new Set();
   const button = (label, activate) => ({ click() {
     clicks.push(label);
@@ -127,7 +128,7 @@ function nativeFill({
   };
   const edit = (action, uid) => ({ dataset: { uid }, classList: { contains: () => false }, click() {
     edits.push([picker, action, uid]);
-    if (failAddition && action === "add" && edits.length === 2) return;
+    if (failAddition && action === "add" && ++additions === 2) return;
     const team = save.eventTeams[picker];
     if (action === "remove") team.splice(team.indexOf(uid), 1);
     else team.push(uid);
@@ -210,16 +211,21 @@ test("legend fill：空登记队伍经地图精英入口追加至六只，保留
   const fixture = nativeFill({ order });
   await fixture.fill();
   assert.deepEqual(fixture.clicks, ["adventure", "map", "region", "zone", "elite team", "close picker"]);
-  assert.match(fixture.messages[0], /追加.*区域登记队伍.*不开始挑战/);
+  assert.match(fixture.messages[0], /清空当前区域登记队伍.*不开始挑战/);
   assertRegistration(fixture, order);
   assert.deepEqual(fixture.edits, order.map(uid => ["zone:250", "add", uid]));
 });
 
-test("legend fill：已有正确前缀时只追加缺少的后缀", async () => {
+test("legend fill：已有正确前缀时也先清空再按推荐重填", async () => {
   const fixture = nativeFill({ original: ["b"], order: ["b", "a", "d"] });
   await fixture.fill();
   assertRegistration(fixture, ["b", "a", "d"]);
-  assert.deepEqual(fixture.edits, [["zone:250", "add", "a"], ["zone:250", "add", "d"]]);
+  assert.deepEqual(fixture.edits, [
+    ["zone:250", "remove", "b"],
+    ["zone:250", "add", "b"],
+    ["zone:250", "add", "a"],
+    ["zone:250", "add", "d"],
+  ]);
 });
 
 test("legend fill：登记已经完全一致时无需打开原生选择器", async () => {
@@ -235,7 +241,11 @@ test("virtual picker mounts the exact UID only after scrolling the filtered grid
   const fixture = nativeFill({ original: ["a"], order: ["a", "b"], virtualUid: "b" });
   await fixture.fill();
   assertRegistration(fixture, ["a", "b"]);
-  assert.deepEqual(fixture.edits, [["zone:250", "add", "b"]]);
+  assert.deepEqual(fixture.edits, [
+    ["zone:250", "remove", "a"],
+    ["zone:250", "add", "a"],
+    ["zone:250", "add", "b"],
+  ]);
 });
 
 test("legend fill：找不到精确 UID 时不会点选同物种的其他个体", async () => {
@@ -243,7 +253,7 @@ test("legend fill：找不到精确 UID 时不会点选同物种的其他个体"
   await fixture.fill();
   assertRegistration(fixture, ["a"]);
   assert.deepEqual(fixture.edits, []);
-  assert.match(fixture.messages.at(-1), /无法选取/);
+  assert.match(fixture.messages.at(-1), /未改动队伍/);
 });
 
 test("legend fill：取消确认不打开地图，队伍入口不可用时说明原因", async () => {
@@ -258,29 +268,35 @@ test("legend fill：取消确认不打开地图，队伍入口不可用时说明
   assertRegistration(unavailable, []);
 });
 
-test("legend fill：有额外成员或非前缀顺序时直接拒绝，避免原生归一化", async () => {
+test("legend fill：有额外成员或非前缀顺序时清空后按推荐重填", async () => {
   for (const original of [["b", "a", "d"], ["a", "b"], ["a", "c"]]) {
     const fixture = nativeFill({ original });
     await fixture.fill();
-    assertRegistration(fixture, original);
-    assert.deepEqual(fixture.clicks, []);
-    assert.deepEqual(fixture.edits, []);
-    assert.match(fixture.messages.at(-1), /游戏.*清空或调整.*区域队伍/);
+    assert.deepEqual(fixture.save.eventTeams["zone:250"], ["b", "a"]);
+    assert.ok(fixture.edits.some(([, action]) => action === "remove"));
+    assert.ok(fixture.edits.some(([, action]) => action === "add"));
+    assert.match(fixture.messages.at(-1), /已填入区域队伍/);
   }
+});
+
+test("legend fill：覆盖失败时保留部分结果并提示不会自动恢复", async () => {
+  const fixture = nativeFill({ original: ["a", "c"], order: ["b", "a", "d", "pikachu"], failAddition: true });
+  await fixture.fill();
+  assert.deepEqual(fixture.save.eventTeams["zone:250"], ["b"]);
+  assert.match(fixture.messages.at(-1), /不会自动恢复/);
 });
 
 function assertRegistration(fixture, team) {
   assert.deepEqual(fixture.save.eventTeams, { "zone:250": team, candy: ["c"] });
   assert.deepEqual(fixture.save.team, ["a", "d"]);
-  assert.ok(fixture.edits.every(([key, action]) => key === "zone:250" && action === "add"));
+  assert.ok(fixture.edits.every(([key]) => key === "zone:250"));
 }
 
-test("legend fill：追加失败时停在已保存的前缀", async () => {
+test("legend fill：清空后填入失败时保留部分结果", async () => {
   const fixture = nativeFill({ original: ["b"], order: ["b", "a", "d", "pikachu"], failAddition: true });
   await fixture.fill();
-  assertRegistration(fixture, ["b", "a"]);
-  assert.deepEqual(fixture.edits, [["zone:250", "add", "a"], ["zone:250", "add", "d"]]);
-  assert.match(fixture.messages.at(-1), /已追加.*可能已保存/);
+  assertRegistration(fixture, ["b"]);
+  assert.match(fixture.messages.at(-1), /不会自动恢复/);
 });
 
 test("legend fill：导航途中登记变化时停止打开选择器", async () => {
@@ -302,18 +318,17 @@ test("legend fill：复用同一弹窗节点换队时，停止触碰新队伍", 
 
   const during = nativeFill({ original: ["b"], order: ["b", "a", "d"], replacePicker: true });
   await during.fill();
-  assertRegistration(during, ["b", "a"]);
-  assert.deepEqual(during.edits, [["zone:250", "add", "a"]]);
+  assertRegistration(during, []);
   assert.equal(during.active(), "candy");
-  assert.match(during.messages.at(-1), /选择器.*切换.*已追加.*可能已保存/);
+  assert.match(during.messages.at(-1), /选择器.*切换/);
 });
 
-test("legend fill：关闭超时不报告成功，已追加成员保留", async () => {
+test("legend fill：关闭超时不报告成功，已填入队伍保留", async () => {
   const fixture = nativeFill({ closeStuck: true });
   await fixture.fill();
   assertRegistration(fixture, ["b", "a"]);
   assert.equal(fixture.active(), "zone:250");
-  assert.match(fixture.messages.at(-1), /未关闭.*已追加.*可能已保存/);
+  assert.match(fixture.messages.at(-1), /未关闭.*已是推荐顺序/);
 });
 
 test("legend fill：最终存档顺序不同则报告并停止", async () => {
@@ -321,12 +336,12 @@ test("legend fill：最终存档顺序不同则报告并停止", async () => {
   await fixture.fill();
   assertRegistration(fixture, ["a", "b"]);
   assert.deepEqual(fixture.edits, [["zone:250", "add", "b"], ["zone:250", "add", "a"]]);
-  assert.match(fixture.messages.at(-1), /顺序不一致.*已追加.*可能已保存/);
+  assert.match(fixture.messages.at(-1), /顺序不一致.*不会自动恢复/);
 });
 
-test("legend fill：存档不可读时停止追加并提示确认登记", async () => {
+test("legend fill：存档不可读时保留部分结果并提示检查", async () => {
   const fixture = nativeFill({ original: [], unreadableAfterEdit: true });
   await fixture.fill();
   assertRegistration(fixture, ["b"]);
-  assert.match(fixture.messages.at(-1), /存档.*已追加.*可能已保存/);
+  assert.match(fixture.messages.at(-1), /不会自动恢复/);
 });

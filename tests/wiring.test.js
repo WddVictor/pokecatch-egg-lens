@@ -354,8 +354,8 @@ test("wiring：传说扫描走独立控制器与 native run id", () => {
   assert.match(content, /else if \(recommendTab === "legend"\)/);
   assert.match(content, /PokecatchLegendController\.create\(/);
   assert.match(content, /chrome\.storage\?\.local/);
-  assert.match(content, /type: "underground:predict", request: \{\s*mode: "legend"/);
-  assert.match(content, /legendRunId && message\.runId === legendRunId/);
+  assert.match(content, /PokecatchSimulationClient\?\.create/);
+  assert.match(content, /simulationClientOf\(\)\?\.handleMessage/);
   const start = content.indexOf("async function refreshLegend(");
   const end = content.indexOf("\n  }", start);
   const refresh = content.slice(start, end);
@@ -463,6 +463,8 @@ test("wiring：传说模拟器未安装时提示前往地下通道", async () =>
   const context = vm.createContext({
     legendRunId: null,
     onLegendProgress: null,
+    self: { PokecatchSimulationClient: require("../simulation-client.js") },
+    simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => "native-run" },
     sendBgMessage: async () => ({ ok: false, code: "setup-required", error: "尚未安装本地模拟器，请点「安装本地模拟器」" }),
   });
@@ -481,7 +483,11 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
     legendRunId: null,
     onLegendProgress: null,
     document: { scripts: [{ src: "game" }] },
-    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    self: {
+      PokecatchUndergroundRequest: { pageBuild: () => "1234567890" },
+      PokecatchSimulationClient: require("../simulation-client.js"),
+    },
+    simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => "native-run" },
     atob, Blob, DecompressionStream, Response,
     legendModel: {
@@ -516,7 +522,7 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
       return { ok: true, result };
     },
   });
-  const start = content.indexOf("function legendPageBuild()");
+  const start = content.indexOf("function gameBuild()");
   const end = content.indexOf("async function refreshLegend()", start);
   vm.runInContext(content.slice(start, end), context);
   const options = { asOf: 1, signal: new AbortController().signal };
@@ -524,7 +530,8 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
   const results = await context.computeLegendScan(save, settings, (event, rows) => progress.push({ event, rows }), options);
   assert.equal(requests.length, 1);
   const [{ type, request, runId }] = requests;
-  assert.deepEqual([type, request.mode, runId, request.seeds, request.asOf], ["underground:predict", "legend", "native-run", 10, 1]);
+  assert.deepEqual([type, request.mode, request.seeds, request.asOf], ["underground:predict", "legend", 10, 1]);
+  assert.equal(typeof runId, "string");
   assert.equal(request.save, save);
   assert.equal(request.acceptCompressedResults, true);
   assert.deepEqual(Array.from(request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length]), [[250, 2, 0], [249, 1, 0], [382, 1, 0]]);
@@ -553,7 +560,11 @@ test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果�
     legendRunId: null,
     onLegendProgress: null,
     document: { scripts: [] },
-    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    self: {
+      PokecatchUndergroundRequest: { pageBuild: () => "1234567890" },
+      PokecatchSimulationClient: require("../simulation-client.js"),
+    },
+    simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => `native-run-${requests.length}` },
     legendModel: {
       targets: () => [250, 249].map(zone => ({ zone, nextTier: 1, boss: zone })),
@@ -565,7 +576,7 @@ test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果�
       return message.cancel ? Promise.resolve({ ok: true }) : new Promise(resolve => { finish = resolve; });
     },
   });
-  vm.runInContext(content.slice(content.indexOf("function legendPageBuild()"), content.indexOf("async function refreshLegend()")), context);
+  vm.runInContext(content.slice(content.indexOf("function gameBuild()"), content.indexOf("async function refreshLegend()")), context);
   const publish = (_event, rows) => assert.equal(rows, undefined);
   const settings = { seeds: 10, candidates: 1 };
   const failed = context.computeLegendScan({}, settings, publish, { ...options, signal: new AbortController().signal });
@@ -592,13 +603,17 @@ function legendScanContext(overrides) {
     legendRunId: null,
     onLegendProgress: null,
     document: { scripts: [] },
-    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    self: {
+      PokecatchUndergroundRequest: { pageBuild: () => "1234567890" },
+      PokecatchSimulationClient: require("../simulation-client.js"),
+    },
+    simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => "native-run" },
     setTimeout,
     ...overrides,
   });
   vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
-    + content.slice(content.indexOf("function legendPageBuild()"), content.indexOf("async function refreshLegend()")), context);
+    + content.slice(content.indexOf("function gameBuild()"), content.indexOf("async function refreshLegend()")), context);
   return context;
 }
 
@@ -729,8 +744,10 @@ test("wiring：地下模拟从面板发给本机，并校验页面客户端版�
   assert.ok(manifest.permissions.includes("nativeMessaging"));
   assert.ok(scripts.includes("underground-request.js"));
   assert.ok(scripts.indexOf("underground-request.js") < scripts.indexOf("content.js"));
-  assert.match(content, /requestModel\.pageBuild\(Array\.from\(document\.scripts/);
-  assert.match(content, /sendBgMessage\(\{ type: "underground:predict", request:/);
+  assert.match(content, /function gameBuild\(\)/);
+  assert.match(content, /PokecatchUndergroundRequest\.pageBuild\(Array\.from\(document\.scripts/);
+  assert.match(content, /simulationClientOf\(\)/);
+  assert.match(content, /client\.request\(\{/);
   assert.match(content, /target\.closest\("\[data-under-predict\]"\)/);
   assert.match(content, /target\.closest\("\[data-under-compare\]"\)/);
   assert.match(content, /self\.PokecatchBattleData\.pokemon\[id\]\?\.name \|\| engine\.nameOf\(id\)/);
