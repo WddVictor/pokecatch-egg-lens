@@ -7,6 +7,50 @@ const laterSave = { ...firstSave, adv: { chapter: 2 } };
 const targetRows = [{ zone: 250, nextTier: 2 }, { zone: 249, nextTier: 1 }];
 const initialResults = { 250: { tier: 2, current: null, teams: [] }, 249: { tier: 1, current: null, teams: [] } };
 
+test("legend controller：字符串目标键可扫描和单区计算", async () => {
+  const calls = [];
+  const controller = create({
+    signature: () => "league-save",
+    now: () => 1,
+    targets: () => [{ zone: "kanto", nextTier: 1 }],
+    computeScan: async () => ({ kanto: { tier: 1, teams: [{ order: ["a"], wins: 10 }] } }),
+    computeZone: async (_save, region, tier, _settings, _publish, { action }) => {
+      calls.push([region, tier, action]);
+      return { current: { order: ["a"], wins: 8 } };
+    },
+  });
+  controller.updateSave({});
+  const scanned = await controller.scan();
+  assert.equal(scanned.results.kanto.teams[0].wins, 10);
+  const evaluated = await controller.evaluate("kanto", 1);
+  assert.deepEqual(calls, [["kanto", 1, "evaluate"]]);
+  assert.equal(evaluated.resultsByTier.kanto[1].current.wins, 8);
+});
+
+test("legend controller：字符串目标键支持无阶扫描结果和推荐", async () => {
+  const calls = [];
+  const controller = create({
+    signature: () => "league-save",
+    targets: () => [{ zone: "kanto", nextTier: 1 }],
+    computeScan: async (_save, _settings, publish) => {
+      publish({}, { kanto: { current: { wins: 8 } } });
+      assert.equal(controller.snapshot().resultsByTier.kanto[1].current.wins, 8);
+      return { kanto: { current: { wins: 8 } } };
+    },
+    computeZone: async (_save, zone, tier, _settings, _publish, { action }) => {
+      calls.push([zone, tier, action]);
+      return { teams: [{ wins: 10 }] };
+    },
+  });
+  controller.updateSave({});
+  const scanned = await controller.scan();
+  assert.equal(scanned.resultsByTier.kanto[1].current.wins, 8);
+  const recommended = await controller.recommend("kanto", 1);
+  assert.deepEqual(calls, [["kanto", 1, "recommend"]]);
+  assert.equal(recommended.resultsByTier.kanto[1].current.wins, 8);
+  assert.equal(recommended.resultsByTier.kanto[1].teams[0].wins, 10);
+});
+
 function makeController(options = {}) {
   return create({
     signature: (save) => `${save.adv.chapter}:${save.elite?.[250]?.t}`,

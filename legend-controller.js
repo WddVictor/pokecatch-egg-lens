@@ -140,7 +140,7 @@
     }
 
     function resultTier(zone, result, rows) {
-      return result.tier ?? rows.find(row => row.zone === Number(zone))?.nextTier;
+      return result.tier ?? rows.find(row => String(row.zone) === String(zone))?.nextTier;
     }
 
     function snapshot() {
@@ -292,8 +292,8 @@
 
     return {
       updateSave, scan: () => run("scan"),
-      evaluate: (zone, tier) => run("evaluate", Number(zone), Number(tier)),
-      recommend: (zone, tier) => run("recommend", Number(zone), Number(tier)),
+      evaluate: (zone, tier) => run("evaluate", zone, Number(tier)),
+      recommend: (zone, tier) => run("recommend", zone, Number(tier)),
       setSeeds: value => setSetting("seeds", value), setCandidates: value => setSetting("candidates", value),
       setRegion: value => setSetting("region", value),
       cancel, snapshot,
