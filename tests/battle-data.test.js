@@ -2,9 +2,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const data = require("../battle-data.js");
 
-test("battle-data：精英联盟五人、完成判定与阶级常量完整", () => {
+test("battle-data：精英联盟成员、完成判定与阶级常量完整", () => {
   const regions = data.league?.regions || {};
   assert.deepEqual(Object.keys(regions).sort(), ["hoenn", "johto", "kalos", "kanto", "sinnoh", "unova"]);
+  assert.equal(regions.unova.members.length, 6);
   const kanto = regions.kanto;
   assert.equal(kanto.lastChapter, 13);
   assert.equal(kanto.championBadge, "Maître");
