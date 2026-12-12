@@ -74,3 +74,10 @@ test("league panel：计算中显示进度和取消并禁用控件", () => {
   assert.match(html, /data-league-recommend="kanto" disabled/);
   assert.match(html, /data-league-setting="seeds" disabled/);
 });
+
+test("league panel：推荐队数仅提供一至三队", () => {
+  const html = components.leaguePanel({ tab: "league", settings: { candidates: 3 } });
+  const selector = /<select[^>]*data-league-setting="candidates"[^>]*>(.*?)<\/select>/.exec(html)?.[1] ?? "";
+  assert.deepEqual([...selector.matchAll(/<option value="(\d+)"/g)].map(([, value]) => value), ["1", "2", "3"]);
+  assert.match(selector, /value="3" selected/);
+});

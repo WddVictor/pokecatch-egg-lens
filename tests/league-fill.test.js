@@ -29,8 +29,11 @@ test("league fill accepts a legal partial team and blocks an active challenge in
   assert.equal(leagueModel.leagueFillBlock(save, "johto", 1, ["b"]), null);
 });
 
-function nativeFill({ original, elite = false, activateOnNavigation = false, corrupt = false } = {}) {
+function nativeFill({
+  original, elite = false, activateOnNavigation = false, corrupt = false, dedupeOnOpen = false, hiddenUid = null,
+} = {}) {
   const save = makeSave(original);
+  if (original?.includes("a-duplicate")) save.mons.push({ ...save.mons[0], uid: "a-duplicate" });
   const clicks = [];
   const messages = [];
   const edits = [];
@@ -56,7 +59,7 @@ function nativeFill({ original, elite = false, activateOnNavigation = false, cor
   });
   const slots = () => (picker || []).map(uid => edit("remove", uid));
   const grid = { querySelectorAll: () => save.mons
-    .filter(mon => !picker.includes(mon.uid) && input.value === String(mon.id))
+    .filter(mon => mon.uid !== hiddenUid && !picker.includes(mon.uid) && input.value === String(mon.id))
     .map(mon => edit("add", mon.uid)) };
   const dialog = {
     querySelector(selector) {
@@ -80,7 +83,11 @@ function nativeFill({ original, elite = false, activateOnNavigation = false, cor
       return button("elite view", () => { elite = true; });
     }
     if (selector === '[data-lg-team="kanto"]:not(:disabled):not([hidden], [hidden] *)'
-      && detail && elite && region === "kanto") return button("league team", () => { picker = [...save.eventTeams[key]]; });
+      && detail && elite && region === "kanto") return button("league team", () => {
+      const registration = save.eventTeams[key];
+      if (dedupeOnOpen) registration.splice(registration.indexOf("a-duplicate"), 1);
+      picker = [...registration];
+    });
     return null;
   } };
   const document = { querySelector(selector) {
@@ -173,6 +180,27 @@ test("league fill reports a mismatched registration with league-specific recover
   fixture.click("[data-legend-fill-confirm]");
   await setImmediate();
   assert.match(fixture.messages.at(-1), /顺序不一致.*联盟登记队伍/);
+});
+
+test("league fill reports native cleanup when a missing picker member stops preflight", async () => {
+  for (const dedupeOnOpen of [true, false]) {
+    const fixture = nativeFill({ original: ["a", "a-duplicate"], dedupeOnOpen, hiddenUid: "b" });
+    fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
+    fixture.click("[data-legend-fill-confirm]");
+    await setImmediate();
+    const message = fixture.messages.at(-1);
+    assert.deepEqual(fixture.edits, []);
+    assert.equal(fixture.clicks.at(-1), "close picker");
+    assert.match(message, /找不到 b/);
+    if (dedupeOnOpen) {
+      assert.deepEqual(fixture.save.eventTeams[key], ["a"]);
+      assert.match(message, /打开选择器时.*更改.*联盟登记队伍/);
+      assert.doesNotMatch(message, /未改动/);
+    } else {
+      assert.deepEqual(fixture.save.eventTeams[key], ["a", "a-duplicate"]);
+      assert.match(message, /未改动队伍/);
+    }
+  }
 });
 
 test("league rendering keeps the selected tier and six Unova members and disables only the active region's fill", () => {

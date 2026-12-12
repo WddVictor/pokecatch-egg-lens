@@ -1235,7 +1235,7 @@
       const busy = status === "computing";
       const disabled = busy ? " disabled" : "";
       const seeds = settings?.seeds ?? 10;
-      const candidates = Math.min(6, settings?.candidates ?? 1);
+      const candidates = Math.min(3, settings?.candidates ?? 1);
       const region = settings?.region ?? "all";
       const regionChoices = [
         ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
@@ -1293,7 +1293,7 @@
         + '<section class="league-view" data-rec-section="league"><div class="rec-head"><div class="legend-controls">'
         + `<select aria-label="扫描地区" data-league-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
         + `<select aria-label="模拟次数" data-league-setting="seeds"${disabled}>${options([...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right), seeds, value => `模拟 ${value} 次`)}</select>`
-        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3, 4, 5, 6], candidates, value => `推荐 ${value} 队`)}</select></div></div>`
+        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3], candidates, value => `推荐 ${value} 队`)}</select></div></div>`
         + recommendStatus({ at, stale, error: status === "error" ? (error || "计算失败，请重试。") : "" })
         + (busy ? `<div class="legend-progress"><span role="status">${progressLabel}</span><button class="rec-fill" type="button" data-league-cancel>取消</button><progress aria-label="四天王模拟进度" value="${count ? done : 0}" max="${count ? total : 1}"></progress></div>` : "")
         + (targets.length ? targets.map(row).join("") : status === "error" || busy ? "" : '<p class="rec-state">暂无四天王地区</p>')

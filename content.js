@@ -3814,6 +3814,7 @@
     }
     let owner;
     let started = false;
+    let registrationChangedOnOpen = false;
     const readPicker = () => pickerTeam(owner?.dialog);
     const matches = (expected) => sameTeamOrder(readPicker(), expected)
       && (!registered || sameTeamOrder(readNativeFillTeam(kind), expected));
@@ -3825,8 +3826,10 @@
     };
     try {
       owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen));
+      const savedAfterOpen = registered ? readNativeFillTeam(kind) : null;
+      registrationChangedOnOpen = league && !sameTeamOrder(savedAfterOpen, currentBeforeOpen);
       const original = readPicker();
-      if (registered && !sameTeamOrder(readNativeFillTeam(kind), original)) {
+      if (registered && !sameTeamOrder(savedAfterOpen, original)) {
         throw new Error("选择器与游戏内队伍原始顺序不一致");
       }
       const plan = self.PokecatchTeamFill.plan({
@@ -3843,13 +3846,14 @@
         return { ok: true, unchanged: true, count: target.length };
       }
       const inTeam = new Set(original);
+      const preflightSuffix = registrationChangedOnOpen ? "" : "，未改动队伍";
       for (const uid of target) {
         if (inTeam.has(uid)) continue;
         const mon = monOf(uid);
-        if (!mon) throw new Error(`推荐成员 ${uid} 不在当前可选盒子，未改动队伍`);
+        if (!mon) throw new Error(`推荐成员 ${uid} 不在当前可选盒子${preflightSuffix}`);
         const cell = await cellFor(uid, mon);
-        if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}，未改动队伍`);
-        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选，未改动队伍`);
+        if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}${preflightSuffix}`);
+        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选${preflightSuffix}`);
       }
       validate?.(readSave());
       started = true;
@@ -3878,6 +3882,9 @@
       if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
       return { ok: true, count: target.length };
     } catch (error) {
+      if (!started && registrationChangedOnOpen) {
+        throw new Error(`${error.message}。打开选择器时游戏已更改联盟登记队伍，请检查队伍`);
+      }
       if (!started) throw error;
       const teamLabel = league ? "联盟登记队伍" : zone ? "区域登记队伍" : "游戏内队伍";
       throw new Error(`${error.message}；已清空或部分填入的成员不会自动恢复，请检查${teamLabel}`);
