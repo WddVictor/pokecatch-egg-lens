@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在队伍推荐页新增「四天王」标签，用当前存档为每个地区精英联盟生成整套五连战推荐，并支持填入 `league:<地区>`。
+**Goal:** 在队伍推荐页新增「四天王」标签，用当前存档为每个地区精英联盟生成整套联盟战推荐，并支持填入 `league:<地区>`。
 
-**Architecture:** 扩展 `battle-data.js` 提供联盟五人数据；新增 `league-model.js` 负责目标、当前队伍和填入校验；复用参数化后的 `legend-controller.js` 管刷新、缓存和过期；新增本地 `league-sim.mjs` 用客户端真实五连战模拟候选队伍；最后由 `components.js`、`content.js` 接入第五个标签和原生填入。
+**Architecture:** 扩展 `battle-data.js` 提供联盟成员数据；新增 `league-model.js` 负责目标、当前队伍和填入校验；复用参数化后的 `legend-controller.js` 管刷新、缓存和过期；新增本地 `league-sim.mjs` 用客户端真实整套联盟战模拟候选队伍；最后由 `components.js`、`content.js` 接入第五个标签和原生填入。
 
 **Tech Stack:** Chrome MV3 content script、UMD 纯函数模块、Node test runner、客户端沙箱、本地 native messaging 模拟器。
 
@@ -15,6 +15,7 @@
 - `manifest.json` 是版本唯一来源；新功能从 `0.37.0` 升到 `0.38.0`，并同步 README。
 - 默认模拟 10 个种子、推荐 1 队；可选 10–60 个种子、1–3 队。
 - 模拟成功信号是 `leagueEliteDone`；首次 `defeat` 立即结束，不能等 `chapterEnd`。
+- 使用客户端实际联盟成员数：合众为 6 场，关都等其他地区为 5 场；不得把 5 写死。
 - 打开标签、切标签和存档轮询都不得自动扫描；只有刷新图标触发扫描。
 - 默认扫描只包含推荐队伍；当前队伍通过「计算当前队」单独模拟。
 - 填入只写 `eventTeams["league:<地区>"]`，不开始挑战，不写真实存档。
@@ -35,9 +36,9 @@
 ## File Structure
 
 - **Create** `league-model.js`：联盟目标、当前队伍、候选资格、签名和填入校验。
-- **Create** `underground-predictor/league-sim.mjs`：五连战沙箱、候选生成、结果汇总。
+- **Create** `underground-predictor/league-sim.mjs`：整套联盟战沙箱、候选生成、结果汇总。
 - **Modify** `legend-controller.js`：目标键支持字符串，保持数字键兼容。
-- **Modify** `dev/extract-battle-data.cjs`、`battle-data.js`：生成联盟五人数据和联盟阶级常量。
+- **Modify** `dev/extract-battle-data.cjs`、`battle-data.js`：生成联盟成员数据和联盟阶级常量。
 - **Modify** `underground-predictor/engine.mjs`：加载 `mode:"league"` 并暴露 `Adventure.startLeague`。
 - **Modify** `underground-predictor/worker.mjs`、`legend-pool.mjs`、`predict.mjs`：接入 league 请求和 worker。
 - **Modify** `components.js`、`styles.js`：第五个标签、联盟面板和样式。
@@ -64,7 +65,7 @@
 Add to `tests/battle-data.test.js`:
 
 ```js
-test("battle-data：精英联盟五人、完成判定与阶级常量完整", () => {
+test("battle-data：精英联盟成员、完成判定与阶级常量完整", () => {
   const regions = data.league?.regions || {};
   assert.deepEqual(Object.keys(regions).sort(), ["hoenn", "johto", "kalos", "kanto", "sinnoh", "unova"]);
   const kanto = regions.kanto;
@@ -74,6 +75,7 @@ test("battle-data：精英联盟五人、完成判定与阶级常量完整", () 
   assert.deepEqual(kanto.members.map(({ leader }) => leader), ["Olga", "Aldo", "Agatha", "Peter", "Blue"]);
   assert.deepEqual(kanto.members.map(({ champion }) => champion), [false, false, false, false, true]);
   assert.deepEqual(kanto.members[0].team, [87, 91, 73, 80, 124, 131]);
+  assert.equal(regions.unova.members.length, 6);
   assert.deepEqual(data.legendZones.ELITE.LEAGUE.POWER, { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 });
   assert.deepEqual(data.legendZones.ELITE.LEAGUE.FRAMES, [5]);
 });
@@ -355,7 +357,7 @@ git commit -m "feat: load league simulation mode"
 
 ---
 
-### Task 5: Five-Battle League Simulator
+### Task 5: League Simulator
 
 **Files:**
 - Create: `underground-predictor/league-sim.mjs`
@@ -480,7 +482,7 @@ Expected: PASS, including real-client tests when `dev/local/` exists.
 
 ```bash
 git add underground-predictor/league-sim.mjs tests/league-sim.test.js
-git commit -m "feat: simulate elite league five-battle runs"
+git commit -m "feat: simulate elite league runs"
 ```
 
 ---
@@ -637,7 +639,7 @@ const assert = require("node:assert/strict");
 const { create } = require("../components.js");
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
-test("league panel：第五个标签、五人、结果和填入", () => {
+test("league panel：第五个标签、成员、结果和填入", () => {
   const team = { order: ["a"], team: [{ uid: "a", id: 445, level: 100 }], clears: 9, seeds: 10, worstHp: 0.18, mostCommonFurthest: 5 };
   const html = components.leaguePanel({
     tab: "league", status: "ready", at: 1, stale: false,
@@ -831,7 +833,7 @@ git commit -m "feat: ship elite league team recommendations"
 
 ## Self-Review
 
-**Spec coverage:** Data, model, shared controller, five-battle simulator, native host, content scan, UI, fill, cache, tests and version are covered by Tasks 1–10. Active challenge, invalid registration, `leagueEliteDone`, `paidLeaders`, and separate current-team evaluation are pinned in Review Focus and their owning tasks.
+**Spec coverage:** Data, model, shared controller, league simulator, native host, content scan, UI, fill, cache, tests and version are covered by Tasks 1–10. Active challenge, invalid registration, `leagueEliteDone`, `paidLeaders`, actual member count, and separate current-team evaluation are pinned in Review Focus and their owning tasks.
 
 **Type consistency:** `LeagueTarget`, `LeagueTeamResult`, `LeagueRun`, `currentTeam.source`, `data-league-*` hooks, `league:<region>` and `leagueEliteDone` are used consistently across tasks.
 
