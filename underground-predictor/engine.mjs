@@ -53,8 +53,8 @@ export function loadEngine(source, request) {
   if (request.build && !hash.startsWith(request.build)) throw new Error("游戏版本不匹配，请更新模拟器的本地游戏脚本");
   const clock = source.indexOf("a.TabLock=function");
   const dex = source.indexOf("a.POKEDEX=", clock);
-  const legend = request.mode === "legend";
-  const end = source.indexOf(legend ? "a.MegaChapters=function" : "a.Events=function", dex);
+  const simulation = request.mode === "legend" || request.mode === "league";
+  const end = source.indexOf(simulation ? "a.MegaChapters=function" : "a.Events=function", dex);
   if (!source.startsWith("(function(){") || clock < 0 || dex < 0 || end < 0) {
     throw new Error("不支持此游戏脚本结构，请使用匹配版本的官方 app.js");
   }
@@ -66,10 +66,11 @@ export function loadEngine(source, request) {
   run(source.slice(0, clock) + "a.Clock={now:()=>requestTime};" + source.slice(dex, end)
     + "globalThis.game = a;})();");
   const { Game, Underground, CONFIG } = context.game;
-  if (legend) {
+  if (simulation) {
     for (const [module, method] of [
       ["Game", "sandbox"], ["Game", "setDice"], ["Game", "awayDice"], ["Game", "stopSaving"],
-      ["Adventure", "startZone"], ["Adventure", "step"], ["LegendZones", "get"], ["Roaming", "weatherAt"],
+      ["Adventure", request.mode === "league" ? "startLeague" : "startZone"],
+      ["Adventure", "step"], ["LegendZones", "get"], ["Roaming", "weatherAt"],
     ]) {
       if (typeof context.game[module]?.[method] !== "function") {
         throw new Error(`游戏脚本缺少 ${module}.${method}`);
@@ -81,7 +82,7 @@ export function loadEngine(source, request) {
   }
   run(`
     const state = JSON.parse(inputText);
-    state.trainer ${legend ? "??=" : "="} { id: "10000", since: 1700000000000 };
+    state.trainer ${simulation ? "??=" : "="} { id: "10000", since: 1700000000000 };
     localStorage.setItem(game.CONFIG.SAVE_KEY, JSON.stringify(state));
     game.Game.setClock(requestTime);
     game.Game.load();
@@ -122,7 +123,7 @@ export function loadEngine(source, request) {
   }
 
   const engine = { game: context.game, simulate, setTime, hash, version };
-  if (legend) {
+  if (simulation) {
     const { asOf } = request;
     const weatherSlotMs = CONFIG.WEATHER.SLOT_MS;
     const roamingSeedTime = Math.floor(asOf / weatherSlotMs) * weatherSlotMs;
