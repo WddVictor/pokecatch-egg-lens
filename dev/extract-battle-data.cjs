@@ -93,15 +93,37 @@ const chapters = property(story, "CHAPTERS").elements.map((chapter, index) => {
     const value = property(node, key);
     return value && literal(value, client);
   };
+  const gym = property(chapter, "steps").elements.find((step) => read(step, "kind") === "gym");
+  const readGym = (key) => gym && read(gym, key);
   return {
     index,
     region: read(chapter, "reg") || "kanto",
     league: read(chapter, "league"),
+    gym: gym && {
+      leader: readGym("leader"),
+      sprite: readGym("sprite"),
+      type: readGym("type"),
+      champion: !!readGym("champion"),
+      team: readGym("team")?.map(([id]) => id),
+      badge: readGym("badge"),
+    },
     badge: property(chapter, "steps").elements
       .map((step) => read(step, "champion") && read(step, "badge"))
       .find(Boolean),
   };
 });
+const leagueRegions = Object.fromEntries(regions.flatMap(({ key }) => {
+  const local = chapters.filter((chapter) => chapter.region === key && chapter.league);
+  if (!local.length) return [];
+  const champion = local.find((chapter) => chapter.gym?.champion)?.gym;
+  return [[key, {
+    lastChapter: local.at(-1).index,
+    championBadge: champion.badge,
+    championLeader: champion.leader,
+    members: local.map(({ gym: { leader, sprite, type, champion, team } }) =>
+      ({ leader, sprite, type, champion, team })),
+  }]];
+}));
 const dailyRegions = regions.map(({ key, dex }) => {
   const local = chapters.filter((chapter) => chapter.region === key);
   const finale = local.findLast((chapter) => chapter.league) || local.at(-1);
@@ -150,7 +172,7 @@ const legendZones = {
   ROAM_ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${roamName}=(?=\\[\\{roam:)`)),
     legendSource, legendBindings),
   ELITE: {
-    ...Object.fromEntries(["TIERS", "REWARDS", "HURT", "RESIST", "OVER", "BASE", "HP", "POWER", "LEGENDS", "ITEMS"]
+    ...Object.fromEntries(["TIERS", "REWARDS", "HURT", "RESIST", "OVER", "BASE", "HP", "POWER", "LEGENDS", "ITEMS", "LEAGUE"]
       .map((key) => [key, literal(property(eliteConfig, key), client)])),
     ADJ: extract(legendSource, new RegExp(`(?:[,;]|const )${adjName}=(?=\\{\\d+:\\[\\[)`)),
     CHROMA: extract(legendSource, new RegExp(`(?:[,;]|const )${chromaName}=(?=\\{\\d+:\\[)`)),
@@ -456,6 +478,7 @@ const output = {
   blocBoss,
   legendZones,
   legendZone,
+  league: { regions: leagueRegions },
   dailyRegions,
   shinyDex: { ...shinyDex, excluded: shinyDexExcluded },
   evolutions,

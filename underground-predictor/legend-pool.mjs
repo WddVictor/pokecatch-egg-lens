@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { loadEngine } from "./engine.mjs";
 import { simulateLegendBatch } from "./legend-sim.mjs";
+import { simulateLeagueBatch } from "./league-sim.mjs";
 import { createWorkerGroup } from "./worker-group.mjs";
 
 if (!isMainThread) {
@@ -11,9 +12,11 @@ if (!isMainThread) {
     const engine = loadEngine(readFileSync(bundle, "utf8"), request);
     parentPort.on("message", async ({ zones, seeds }) => {
       try {
-        const result = await simulateLegendBatch(
+        const league = request.mode === "league";
+        const simulate = league ? simulateLeagueBatch : simulateLegendBatch;
+        const result = await simulate(
           engine,
-          { ...request, zones, seeds },
+          { ...request, [league ? "regions" : "zones"]: zones, seeds },
           progress => parentPort.postMessage({ type: "progress", progress }),
         );
         parentPort.postMessage({ type: "done", results: result.results });
@@ -27,7 +30,8 @@ if (!isMainThread) {
 }
 
 export async function simulateLegendPool({ bundle, request, size = 6, onProgress }) {
-  const zones = Array.isArray(request.zones) ? request.zones : [];
+  const entries = request.mode === "league" ? request.regions : request.zones;
+  const zones = Array.isArray(entries) ? entries : [];
   if (!zones.length) return { results: {} };
   const count = Math.max(1, Math.min(size, zones.length));
   const groups = Array.from({ length: count }, () => []);
@@ -38,6 +42,8 @@ export async function simulateLegendPool({ bundle, request, size = 6, onProgress
     asOf: request.asOf,
     build: request.build,
     timeZone: request.timeZone,
+    generate: request.generate,
+    candidates: request.candidates,
   };
   const results = {};
   let settled = false;

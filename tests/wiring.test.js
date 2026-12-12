@@ -345,6 +345,32 @@ test("wiring：legend-model.js 在 battle-model.js 与 content.js 之间加载",
   assert.ok(legend < scripts.indexOf("content.js"));
 });
 
+test("wiring：联盟模型紧随传说模型加载，先于 content.js 初始化", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const league = scripts.indexOf("league-model.js");
+  assert.ok(league >= 0, "manifest 应包含 league-model.js");
+  assert.equal(league, scripts.indexOf("legend-model.js") + 1);
+  assert.ok(scripts.indexOf("team-rules.js") < league);
+  assert.ok(scripts.indexOf("save-signature.js") < league);
+  assert.ok(league < scripts.indexOf("content.js"));
+});
+
+test("wiring：四天王面板接收填队操作并识别联盟登记队伍", () => {
+  assert.match(content, /leaguePanelOpen/);
+  assert.match(content, /data-league-fill/);
+  assert.match(content, /kind\.startsWith\("league:"\)/);
+});
+
+test("wiring：队伍面板按顺序渲染五个标签并选中四天王", () => {
+  const components = require("../components.js").create({
+    formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "",
+  });
+  const html = components.recommendPanel({ tab: "league" });
+  const tabs = Array.from(html.matchAll(/data-rec-tab="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(tabs, ["candy", "bloc", "under", "legend", "league"]);
+  assert.match(html, /data-rec-tab="league"[^>]*aria-pressed="true"/);
+});
+
 test("wiring：传说扫描走独立控制器与 native run id", () => {
   const scripts = manifest.content_scripts[0].js;
   const controller = scripts.indexOf("legend-controller.js");
@@ -709,6 +735,391 @@ test("wiring：传说扫描按地区筛选目标", async () => {
   await context.computeLegendScan({}, { seeds: 10, candidates: 1, region: "johto" }, () => {},
     { asOf: 1, signal: new AbortController().signal });
   assert.deepEqual(Array.from(requests[0].request.zones, ({ zone }) => zone), [250]);
+});
+
+function leagueScanContext(overrides = {}) {
+  const requests = [];
+  const client = require("../simulation-client.js").create({
+    send: message => {
+      requests.push(message);
+      return context.sendBgMessage(message);
+    },
+  });
+  const context = vm.createContext({
+    document: { scripts: [] },
+    self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
+    simulationClientOf: () => client,
+    leagueModel: {
+      targets: () => [
+        { zone: "kanto", region: "kanto", nextTier: 1, members: Array(5).fill({}) },
+        { zone: "unova", region: "unova", nextTier: 2, members: Array(6).fill({}) },
+        { zone: "kalos", region: "kalos", nextTier: 5, complete: true, members: Array(5).fill({}) },
+      ],
+      currentTeam: () => ({ team: [{ uid: "starter" }], source: "active", warnings: ["removed"] }),
+    },
+    sendBgMessage: async ({ request }) => ({
+      ok: true, result: { results: Object.fromEntries(request.regions.map(({ region }) => [region, []])) },
+    }),
+    setTimeout, atob, Blob, DecompressionStream, Response,
+    ...overrides,
+  });
+  const start = content.indexOf("async function requestLeague(");
+  assert.ok(start >= 0, "league request path must exist");
+  vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
+    + content.slice(content.indexOf("function gameBuild()"), content.indexOf("async function requestLegend("))
+    + content.slice(start, content.indexOf("async function refreshUndergroundSetup()", start)), context);
+  return { context, requests, client };
+}
+
+const leagueOptions = () => ({ asOf: 1, signal: new AbortController().signal });
+const leagueSettings = { seeds: 10, candidates: 1, region: "all" };
+
+test("wiring：联盟扫描使用 client 生成队伍且不混入当前队", async () => {
+  assert.match(content, /PokecatchLeagueModel/);
+  assert.match(content, /leagueController/);
+  assert.match(content, /async function requestLeague/);
+  assert.match(content, /async function computeLeagueScan/);
+  const { context, requests } = leagueScanContext();
+  const save = { trainer: { id: "keep" } };
+  const results = await context.computeLeagueScan(save, { ...leagueSettings, region: "kanto" }, () => {}, leagueOptions());
+  assert.equal(requests.length, 1);
+  const [{ request }] = requests;
+  assert.equal(request.mode, "league");
+  assert.deepEqual(Array.from(request.regions, ({ region, tier }) => [region, tier]), [["kanto", 1]]);
+  assert.equal(request.regions[0].generate, "client");
+  assert.equal(request.regions[0].candidates, 1);
+  assert.equal(request.regions[0].teams.length, 0);
+  assert.equal(request.seeds, 10);
+  assert.equal(request.acceptCompressedResults, true);
+  assert.equal(request.save, save);
+  assert.equal(request.build, "1234567890");
+  assert.equal(request.asOf, 1);
+  assert.deepEqual(Object.keys(results), ["kanto"]);
+  assert.equal(results.kanto.current, undefined);
+});
+
+test("wiring：联盟单区评估只发送当前队，推荐按 clears 和血量及回合排序", async () => {
+  const teams = [
+    { order: ["slow"], clears: 10, worstHp: 0.8, avgHp: 0.9, runs: [{ turns: 5 }] },
+    { order: ["fast"], clears: 10, worstHp: 0.8, avgHp: 0.9, runs: [{ turns: 3 }] },
+    { order: ["loser"], clears: 9, worstHp: 1, avgHp: 1, runs: [{ turns: 1 }] },
+  ];
+  const { context, requests } = leagueScanContext({
+    sendBgMessage: async ({ request }) => ({ ok: true, result: { results: {
+      kanto: request.regions[0].generate ? teams : [teams[1]],
+    } } }),
+  });
+  const current = await context.computeLeagueRegion({}, "kanto", 1, leagueSettings, () => {},
+    { ...leagueOptions(), action: "evaluate" });
+  assert.equal(current.current.source, "active");
+  assert.deepEqual(Array.from(current.warnings), ["removed"]);
+  assert.deepEqual(Array.from(requests[0].request.regions[0].teams[0].order), ["starter"]);
+  assert.equal(requests[0].request.regions[0].generate, undefined);
+  assert.equal(requests[0].request.regions[0].teams.length, 1);
+  const recommended = await context.computeLeagueRegion({}, "kanto", 1, leagueSettings, () => {},
+    { ...leagueOptions(), action: "recommend" });
+  assert.equal(recommended.teams.length, 1);
+  assert.equal(recommended.teams[0].order[0], "fast");
+  assert.equal(Object.hasOwn(recommended, "current"), false);
+  await assert.rejects(context.computeLeagueRegion({}, "kanto", 2, leagueSettings, () => {},
+    { ...leagueOptions(), action: "evaluate" }), /当前不可用/);
+  await assert.rejects(context.computeLeagueRegion({}, "missing", 1, leagueSettings, () => {},
+    { ...leagueOptions(), action: "recommend" }), /当前不可用/);
+});
+
+test("wiring：手动联盟扫描重算已有推荐的地区，按地区发布进度并支持压缩结果", async () => {
+  const updates = [];
+  const cached = { tier: 1, teams: [{ order: ["cached"], clears: 10 }] };
+  let client;
+  const fixture = leagueScanContext({
+    sendBgMessage: async ({ request, runId }) => {
+      client.handleMessage({ type: "underground:progress", runId, progress: { stage: "prepare" } });
+      const result = { order: ["unova"], clears: 10, mostCommonFurthest: 6 };
+      client.handleMessage({ type: "underground:progress", runId, progress: {
+        stage: "league", region: "unova", tier: 2, teamIndex: 0, teamTotal: 1, result,
+      } });
+      assert.deepEqual(Array.from(request.regions, ({ region }) => region), ["kanto", "unova"]);
+      return { ok: true, result: {
+        encoding: "gzip-base64", data: gzipSync(JSON.stringify({ results: { kanto: [], unova: [result] } })).toString("base64"),
+      } };
+    },
+  });
+  client = fixture.client;
+  const results = await fixture.context.computeLeagueScan({}, leagueSettings, (event, partial) => updates.push({ event, partial }),
+    { ...leagueOptions(), force: true, cached: { kanto: cached, unova: { tier: 1, teams: [] } } });
+  assert.equal(results.kanto.teams.length, 0);
+  assert.equal(results.unova.teams[0].mostCommonFurthest, 6);
+  assert.deepEqual(updates.flatMap(({ event }) => event.done == null ? [] : [event.done]), [0, 1, 2]);
+  assert.ok(updates.some(({ event }) => event.stage === "prepare"));
+  assert.equal(updates.find(({ partial }) => partial?.unova)?.partial.unova.teams[0].clears, 10);
+  const count = fixture.requests.length;
+  await fixture.context.computeLeagueScan({}, { ...leagueSettings, region: "kalos" }, () => {}, leagueOptions());
+  assert.equal(fixture.requests.length, count);
+});
+
+test("wiring：联盟仅允许在下一阶发起单区模拟", async () => {
+  const { context, requests } = leagueScanContext({
+    sendBgMessage: async ({ request }) => ({ ok: true, result: { results: {
+      unova: request.regions[0].generate ? [] : [{ order: ["starter"] }],
+    } } }),
+  });
+  for (const action of ["evaluate", "recommend"]) {
+    for (const [region, tier] of [["unova", 1], ["kalos", 5]]) {
+      await assert.rejects(context.computeLeagueRegion({}, region, tier, leagueSettings, () => {},
+        { ...leagueOptions(), action }), /当前不可用/);
+    }
+    await context.computeLeagueRegion({}, "unova", 2, leagueSettings, () => {}, { ...leagueOptions(), action });
+  }
+  assert.deepEqual(requests.map(({ request }) => request.regions[0].tier), [2, 2]);
+});
+
+test("wiring：联盟请求检查安装与结果格式，取消后忽略晚到结果与进度", async () => {
+  const { context } = leagueScanContext();
+  const region = [{ region: "kanto", tier: 1, teams: [{ order: ["starter"] }] }];
+  context.sendBgMessage = async () => ({ ok: false, code: "setup-required" });
+  await assert.rejects(context.requestLeague({}, region, 10, { ...leagueOptions(), build: "build" }), /地下通道/);
+  for (const results of [null, [], {}, { kanto: [] }, { kanto: {} }]) {
+    context.sendBgMessage = async () => ({ ok: true, result: { results } });
+    await assert.rejects(context.requestLeague({}, region, 10, { ...leagueOptions(), build: "build" }), /联盟结果/);
+  }
+  let finish;
+  let publishCount = 0;
+  const pendingFixture = leagueScanContext({
+    sendBgMessage: message => message.cancel ? Promise.resolve({ ok: true })
+      : new Promise(resolve => { finish = resolve; }),
+  });
+  const abort = new AbortController();
+  const pending = pendingFixture.context.computeLeagueScan({}, leagueSettings, () => publishCount++,
+    { asOf: 1, signal: abort.signal });
+  const before = publishCount;
+  abort.abort();
+  pendingFixture.client.handleMessage({ type: "underground:progress", runId: pendingFixture.requests[0].runId,
+    progress: { stage: "league", region: "kanto", teamIndex: 0, teamTotal: 1, result: {} } });
+  finish({ ok: true, result: { results: { kanto: [], unova: [] } } });
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(publishCount, before);
+  assert.equal(pendingFixture.requests[1].cancel, true);
+  assert.equal(pendingFixture.requests[1].request.mode, "league");
+});
+
+function leagueControllerContext(stored = {}, overrides = {}, existingContext) {
+  const data = require("../battle-data.js");
+  const context = Object.assign(existingContext ?? vm.createContext({}), {
+    self: {
+      ...existingContext?.self,
+      PokecatchBattleData: data,
+      PokecatchLeagueModel: require("../league-model.js"),
+      PokecatchLegendController: require("../legend-controller.js"),
+    },
+    leagueStorage: {
+      get: async key => ({ [key]: stored[key] }),
+      set: async patch => Object.assign(stored, structuredClone(patch)),
+    },
+    gameBuild: () => "1234567890",
+    computeLeagueScan: async () => ({}),
+    computeLeagueRegion: async () => ({}),
+    renderLeagueIfOpen: () => {},
+    ...overrides,
+  });
+  const start = content.indexOf("const leagueModel =");
+  assert.ok(start >= 0, "league controller instance must exist");
+  vm.runInContext(content.slice(start, content.indexOf("const legendModel", start))
+    + "\nglobalThis.controller = leagueController;", context);
+  return { context, controller: context.controller };
+}
+
+test("wiring：同一范围连续手动刷新发起原生推荐请求并保留当前队评估", async () => {
+  let save = { adv: { unlocked: 1000, badges: ["Forêt"] }, team: ["starter"],
+    mons: [{ uid: "starter", id: 445, level: 100 }] };
+  let generated = 0;
+  const partials = [];
+  const fixture = leagueScanContext({
+    leaguePanelOpen: () => true,
+    readSave: () => save,
+    sendBgMessage: async ({ request, runId }) => {
+      const [{ region, tier, generate }] = request.regions;
+      const entry = { order: [generate ? `recommend-${++generated}` : "starter"], seeds: 10, clears: 10 };
+      fixture.client.handleMessage({ type: "underground:progress", runId, progress: {
+        stage: "league", region, tier, teamIndex: 0, teamTotal: 1, result: entry,
+      } });
+      return { ok: true, result: { results: { [region]: [entry] } } };
+    },
+  });
+  const { context, requests } = fixture;
+  const { controller } = leagueControllerContext({}, {
+    computeLeagueScan: context.computeLeagueScan,
+    computeLeagueRegion: context.computeLeagueRegion,
+    renderLeagueIfOpen: () => { if (context.controller) partials.push(context.controller.snapshot()); },
+  }, context);
+  controller.setRegion("unova");
+  controller.updateSave(save);
+  await context.refreshLeague();
+  await controller.evaluate("unova", 1);
+  partials.length = 0;
+  await context.refreshLeague();
+  assert.deepEqual(requests.map(({ request }) => Array.from(request.regions, ({ region, tier, generate }) =>
+    [region, tier, generate])), [[["unova", 1, "client"]], [["unova", 1, undefined]], [["unova", 1, "client"]]]);
+  const refreshed = controller.snapshot().resultsByTier.unova[1];
+  assert.equal(refreshed.teams[0].order[0], "recommend-2");
+  assert.equal(refreshed.current.order[0], "starter");
+  const partial = partials.find(snapshot => snapshot.status === "computing"
+    && snapshot.results.unova?.teams?.[0]?.order[0] === "recommend-2");
+  assert.equal(partial?.results.unova.current.order[0], "starter");
+  await controller.evaluate("unova", 1);
+  assert.equal(requests.length, 3);
+  save = { ...save, eliteLeague: { unova: { t: 1 } } };
+  await context.refreshLeague();
+  assert.equal(requests[3].request.regions[0].tier, 2);
+  assert.equal(controller.snapshot().resultsByTier.unova[1].teams[0].order[0], "recommend-2");
+});
+
+test("wiring：联盟控制器隔离设置并限制种子和候选数", async () => {
+  const stored = { leagueSettings: { seeds: 99, candidates: 6, region: "unova" }, legendSettings: { seeds: 20, candidates: 5 } };
+  const { controller } = leagueControllerContext(stored);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 60, candidates: 3, region: "unova" });
+  controller.setSeeds(1);
+  controller.setCandidates(8);
+  controller.setRegion("kanto");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 10, candidates: 3, region: "kanto" });
+  assert.deepEqual(stored.leagueSettings, { seeds: 10, candidates: 3, region: "kanto" });
+  assert.deepEqual(stored.legendSettings, { seeds: 20, candidates: 5 });
+  controller.setCandidates(-3);
+  assert.equal(controller.snapshot().settings.candidates, 1);
+  controller.setCandidates("invalid");
+  assert.equal(controller.snapshot().settings.candidates, 1);
+});
+
+test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境变化使缓存失效", async () => {
+  const stored = {};
+  const baseSave = { adv: { badges: ["Forêt", "Maître Unys"] } };
+  let calls = 0;
+  let evaluations = 0;
+  const runs = Array.from({ length: 10 }, () => ({
+    cleared: true, battlesWon: 6, furthest: 6, worstHp: 0.5, avgHp: 0.75, turns: 12,
+  }));
+  const result = { tier: 1, teams: [{ order: ["starter"], seeds: 10, clears: 10,
+    worstHp: 0.5, avgHp: 0.75, mostCommonFurthest: 6, runs }] };
+  const overrides = {
+    computeLeagueScan: async (_save, settings, _publish, { cached }) => {
+      if (cached.unova) return cached;
+      calls++;
+      return { unova: { ...result, teams: result.teams.map(team => ({
+        ...team, seeds: settings.seeds, clears: settings.seeds,
+        runs: Array.from({ length: settings.seeds }, () => runs[0]),
+      })) } };
+    },
+    computeLeagueRegion: async () => {
+      evaluations++;
+      return { current: { ...result.teams[0], source: "active" } };
+    },
+  };
+  const { controller } = leagueControllerContext(stored, overrides);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.updateSave(baseSave);
+  assert.equal(controller.snapshot().status, "idle");
+  assert.equal(calls, 0);
+  await controller.scan();
+  assert.equal(Object.hasOwn(controller.snapshot().results.unova, "current"), false);
+  await controller.evaluate("unova", 1);
+  assert.equal(evaluations, 1);
+  assert.equal(controller.snapshot().results.unova.current.source, "active");
+  await controller.evaluate("unova", 1);
+  assert.equal(evaluations, 1);
+  assert.equal(controller.snapshot().results.unova.teams[0].worstHp, 0.5);
+  assert.equal(controller.snapshot().resultsByTier.unova[1].teams[0].runs[0].furthest, 6);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stored.leagueCacheV1.entries.length, 1);
+  assert.equal(stored.legendCacheV1, undefined);
+  const restored = leagueControllerContext(stored, overrides).controller;
+  restored.updateSave(baseSave);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restored.snapshot().status, "ready");
+  assert.deepEqual(restored.snapshot().results.unova.teams[0].runs, runs);
+  assert.deepEqual(restored.snapshot().results.unova.current.runs, runs);
+  assert.equal(restored.snapshot().results.unova.teams[0].avgHp, 0.75);
+  await restored.scan();
+  assert.equal(calls, 1);
+  restored.setSeeds(11);
+  await restored.scan();
+  assert.equal(calls, 2);
+  for (const save of [
+    { eliteLeague: { unova: { t: 1 } } },
+    { adv: { league: { reg: "unova", team: ["new"] } } },
+    { adv: { badges: ["Forêt"] } },
+    { adv: { paidLeaders: { "13:1": true } } },
+    { roam: { at: { 1: { until: 1 } } } },
+    { travel: { to: ["johto"] } },
+  ]) {
+    assert.equal(restored.updateSave(baseSave).stale, false);
+    assert.equal(restored.updateSave({ ...baseSave, ...save, adv: { ...baseSave.adv, ...save.adv } }).stale, true,
+      JSON.stringify(save));
+  }
+  let contextOptions;
+  leagueControllerContext({}, {
+    self: {
+      PokecatchBattleData: {},
+      PokecatchLeagueModel: { create: () => ({
+        targets: () => [], simulationSignature: (_save, asOf) => `environment:${asOf}`,
+        signature: () => "unchanged",
+      }) },
+      PokecatchLegendController: { create: options => { contextOptions = options; return {}; } },
+    },
+  });
+  assert.match(contextOptions.signature({}, 123), /1234567890:environment:123/);
+  assert.notEqual(contextOptions.signature({}, 123), contextOptions.signature({}, 456));
+});
+
+test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫描或触发其他标签", async () => {
+  let scans = 0;
+  const models = [];
+  const actions = [];
+  const fixture = leagueScanContext({
+    screen: "recommend", recommendTab: "candy", lastRecommendHtml: "", dexRegions: {},
+    shadow: { querySelector: () => ({
+      querySelector: () => null, querySelectorAll: () => [], innerHTML: "", scrollTop: 0,
+    }) },
+    leagueController: {
+      updateSave: () => {}, scan: async () => { scans++; },
+      evaluate: async (region, tier) => actions.push(["evaluate", region, tier]),
+      recommend: async (region, tier) => actions.push(["recommend", region, tier]),
+      snapshot: () => ({ status: "computing", settings: { region: "unova" }, targets: [{ region: "kanto" }, { region: "unova" }] }),
+    },
+    readSave: () => ({}),
+    leaguePanelOpen: () => fixture.context.screen === "recommend" && fixture.context.recommendTab === "league",
+    renderLeagueIfOpen: () => {},
+    components: { recommendPanel: model => { models.push(model); return "league"; } },
+    stopRecommendSpinner: () => {},
+    startRecommendSpinner: () => assert.fail("league must not start candy spinner"),
+  });
+  await fixture.context.refreshLeague();
+  await fixture.context.refreshLeagueRegion("kanto", 1, true);
+  assert.equal(scans, 0);
+  assert.deepEqual(actions, []);
+  fixture.context.recommendTab = "league";
+  vm.runInContext(content.slice(content.indexOf("function renderRecommend(save)"), content.indexOf("function openGameTab(")), fixture.context);
+  const liveSave = { team: ["starter"] };
+  fixture.context.leagueModel.currentTeam = (save, region) => {
+    assert.equal(region, "unova");
+    return { source: "league", team: save.team, warnings: save.team.length ? [] : ["removed"] };
+  };
+  fixture.context.renderRecommend(liveSave);
+  assert.equal(scans, 0);
+  assert.equal(models[0].tab, "league");
+  assert.equal(models[0].targets.length, 1);
+  assert.equal(models[0].targets[0].region, "unova");
+  assert.deepEqual(models[0].currentTeams.unova, { source: "league", team: ["starter"], warnings: [] });
+  fixture.context.renderRecommend({ team: [] });
+  assert.deepEqual(models[1].currentTeams.unova, { source: "league", team: [], warnings: ["removed"] });
+  await fixture.context.refreshLeague();
+  assert.equal(scans, 1);
+  await fixture.context.refreshLeagueRegion("unova", 2, true);
+  await fixture.context.refreshLeagueRegion("kanto", 1, false);
+  assert.deepEqual(actions, [["evaluate", "unova", 2], ["recommend", "kanto", 1]]);
+  const tick = content.slice(content.indexOf("function tick()"), content.indexOf('if (document.readyState === "loading")'));
+  const tabClick = content.slice(content.indexOf('const recTab = target.closest("[data-rec-tab]")'), content.indexOf("const underCompare"));
+  for (const code of [tick, tabClick]) assert.doesNotMatch(code, /refreshLeague|leagueController\.scan\(/);
 });
 
 test("wiring：队伍推荐入口、手动刷新与加载顺序", () => {

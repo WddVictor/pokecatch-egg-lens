@@ -1099,7 +1099,7 @@
     }
 
     function recommendTabs(tab) {
-      const tabs = [["candy", "糖果工厂"], ["bloc", "方块首领"], ["under", "地下通道"], ["legend", "传说"]];
+      const tabs = [["candy", "糖果工厂"], ["bloc", "方块首领"], ["under", "地下通道"], ["legend", "传说"], ["league", "四天王"]];
       return '<div class="rec-tabs" role="group" aria-label="队伍视图">' + tabs.map(([key, title]) =>
         `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${title}</button>`).join("") + "</div>";
     }
@@ -1230,8 +1230,104 @@
         + "</section></div>";
     }
 
+    function leaguePanel(model) {
+      const { status, targets = [], results = {}, resultsByTier = {}, currentTeams = {}, tiers = {},
+        regionNames = {}, nameOf, settings, at, stale, error, progress } = model;
+      const busy = status === "computing";
+      const disabled = busy ? " disabled" : "";
+      const seeds = settings?.seeds ?? 10;
+      const candidates = Math.min(3, settings?.candidates ?? 1);
+      const region = settings?.region ?? "all";
+      const regionChoices = [
+        ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
+        ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
+      ];
+      const options = (choices, selected, label) => choices.map(choice =>
+        `<option value="${esc(choice)}"${choice === selected ? " selected" : ""}>${esc(label(choice))}</option>`).join("");
+      const pokemonIcon = (id, label = nameOf?.(id) || `#${id}`) =>
+        `<img class="legend-boss" src="${esc(assetUrl("mon", id))}" alt="${esc(label)}" title="${esc(label)}" loading="lazy" decoding="async">`;
+      const row = target => {
+        const { region, nextTier, complete, open, members = [] } = target;
+        const key = esc(region);
+        const picked = tiers[region];
+        const tier = Number.isInteger(picked) && picked >= 1 && picked <= nextTier ? picked : nextTier;
+        const latest = results[region];
+        const result = resultsByTier[region]?.[tier] ?? ((latest?.tier ?? nextTier) === tier ? latest : null);
+        const teams = (result?.teams || []).slice(0, candidates);
+        const canCalculate = !complete && open !== false && tier === nextTier;
+        const actionDisabled = canCalculate ? disabled : " disabled";
+        const { team: roster = [], source, warnings = [] } = currentTeams[region] || {};
+        const evaluated = result?.current;
+        const matchesRoster = roster.length > 0 && evaluated && evaluated.source === source
+          && evaluated.order?.length === roster.length && roster.every((mon, index) => mon.uid === evaluated.order[index]);
+        const metrics = entry => {
+          const failedMember = members[entry.mostCommonFurthest - 1];
+          const failure = failedMember?.champion ? "冠军" : `第 ${entry.mostCommonFurthest} 位`;
+          return `全通 ${esc(entry.clears)}/${esc(entry.seeds)}`
+            + (entry.clears < entry.seeds ? ` · 最常倒在${esc(failure)}` : "")
+            + ` · 最差血量 ${trimPct(entry.worstHp)}`;
+        };
+        const fillButton = (teamKey, count) => canCalculate && count
+          ? `<button class="rec-fill" type="button" data-league-fill="${key}" data-league-tier="${esc(tier)}" data-league-team="${teamKey}"${disabled}>填入</button>` : "";
+        const teamHtml = (entry, teamKey, label) => {
+          const team = entry.team || [];
+          const byUid = new Map(team.map(mon => [mon.uid, mon]));
+          const ordered = entry.order ? entry.order.map(uid => byUid.get(uid)).filter(Boolean) : team;
+          return `<div class="legend-team"><div class="rec-subhead"><b>${label}</b><span>${metrics(entry)}</span><em>${ordered.length}/6</em>`
+            + fillButton(teamKey, ordered.length)
+            + `</div>${recommendTeamGrid(ordered, nameOf)}</div>`;
+        };
+        const sourceLabel = { active: "挑战中", league: "联盟登记", adventure: "冒险队伍" }[source] || "不可用";
+        const unavailable = source === "league" ? "联盟登记队伍不可用" : "无可用的当前配队";
+        const currentHtml = `<div class="legend-team"><div class="rec-subhead"><b>当前配队 · ${sourceLabel}</b>`
+          + (matchesRoster ? `<span>${metrics(evaluated)}</span>` : "")
+          + `<em>${roster.length}/6</em>${matchesRoster ? fillButton("current", roster.length) : ""}</div>`
+          + (roster.length ? recommendTeamGrid(roster, nameOf) : `<div class="rec-state">${unavailable}</div>`)
+          + (evaluated && !matchesRoster ? `<div class="rec-state">队伍已变更${canCalculate && roster.length ? "，请重新计算当前队" : ""}</div>` : "")
+          + (warnings.length ? `<ul class="rec-warnings">${warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
+          + "</div>";
+        const choices = LEGEND_RANKS.slice(0, nextTier).map((rank, index) => index + 1);
+        const memberHtml = members.map(member => `<div class="league-member${member.champion ? " league-champion" : ""}">`
+          + `${member.champion ? "冠军 · " : ""}${esc(member.leader)} · ${esc(TYPE_NAMES[member.type] || member.type)}`
+          + `<div class="league-member-roster">${(member.team || []).map(id => pokemonIcon(id)).join("")}</div></div>`).join("");
+        const memberIcons = members.map(({ team, leader, champion }) => team?.length
+          ? `<span class="league-summary-member${champion ? " league-champion" : ""}">${pokemonIcon(team[0], leader)}${champion ? "冠军" : ""}</span>` : "").join("");
+        const best = teams[0] || (matchesRoster ? evaluated : null);
+        const body = `<div class="legend-body"><div class="league-members">${memberHtml}</div>`
+          + `<div class="legend-controls"><select aria-label="${esc(regionNames[region] || region)}目标阶" data-league-tier="${key}"${disabled}>${options(choices, tier, value => `精英 ${LEGEND_RANKS[value - 1]}`)}</select>`
+          + (complete ? "" : `<button type="button" data-league-evaluate="${key}"${actionDisabled}>计算当前队</button>`
+            + `<button type="button" data-league-recommend="${key}"${actionDisabled}>计算推荐</button>`)
+          + `</div>${currentHtml}`
+          + `<details class="rec-order-details legend-teams" data-rec-disclosure="league-teams-${key}"><summary>推荐队伍${teams.length ? ` · ${teams.length} 队` : ""}</summary>`
+          + (teams.length ? teams.map((team, index) => teamHtml(team, index, `推荐 ${index + 1}`)).join("") : '<div class="rec-state">暂无推荐队伍结果</div>')
+          + "</details></div>";
+        return `<details class="league-row" data-rec-disclosure="league-region-${key}"><summary><strong>${esc(regionNames[region] || region)}</strong>`
+          + `<span>${complete ? "已全通" : `下一阶 精英 ${esc(LEGEND_RANKS[nextTier - 1])}`}</span>`
+          + (open === false && !complete ? '<small class="legend-closed">未开放</small>' : "")
+          + (memberIcons ? `<span class="league-summary-members">${memberIcons}</span>` : "")
+          + (best ? `<span class="rec-prediction">${complete || tier !== nextTier ? `精英 ${esc(LEGEND_RANKS[tier - 1])} · ` : ""}${teams.length ? "推荐" : "当前"} ${metrics(best)}</span>` : "")
+          + `</summary>${body}</details>`;
+      };
+      const total = progress?.total > 0 ? progress.total : progress?.teamTotal;
+      const done = progress?.total > 0 ? progress.done : progress?.teamCompleted;
+      const count = total > 0 && Number.isInteger(done) && done >= 0 && done <= total;
+      const progressLabel = progress?.stage === "prepare" ? "正在准备当前游戏版本"
+        : count ? `已模拟 ${done} / ${total} ${progress?.total > 0 ? "区" : "队"}` : "正在准备模拟";
+      return '<div class="recommend-view">'
+        + recommendHeader("league", { busy, stale, label: "刷新四天王推荐", animate: false })
+        + '<section class="league-view" data-rec-section="league"><div class="rec-head"><div class="legend-controls">'
+        + `<select aria-label="扫描地区" data-league-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
+        + `<select aria-label="模拟次数" data-league-setting="seeds"${disabled}>${options([...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right), seeds, value => `模拟 ${value} 次`)}</select>`
+        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3], candidates, value => `推荐 ${value} 队`)}</select></div></div>`
+        + recommendStatus({ at, stale, error: status === "error" ? (error || "计算失败，请重试。") : "" })
+        + (busy ? `<div class="legend-progress"><span role="status">${progressLabel}</span><button class="rec-fill" type="button" data-league-cancel>取消</button><progress aria-label="四天王模拟进度" value="${count ? done : 0}" max="${count ? total : 1}"></progress></div>` : "")
+        + (targets.length ? targets.map(row).join("") : status === "error" || busy ? "" : '<p class="rec-state">暂无四天王地区</p>')
+        + "</section></div>";
+    }
+
     function recommendPanel(model) {
       if (model?.tab === "legend") return legendPanel(model);
+      if (model?.tab === "league") return leaguePanel(model);
       const status = model?.status || "idle";
       const result = model?.result || null;
       const error = model?.error || "";
@@ -1347,6 +1443,7 @@
       questChecklist,
       recommendPanel,
       legendPanel,
+      leaguePanel,
       undergroundProgressPanel,
       assetUrl,
     };
