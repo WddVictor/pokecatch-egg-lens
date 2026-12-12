@@ -345,6 +345,16 @@ test("wiring：legend-model.js 在 battle-model.js 与 content.js 之间加载",
   assert.ok(legend < scripts.indexOf("content.js"));
 });
 
+test("wiring：联盟模型紧随传说模型加载，先于 content.js 初始化", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const league = scripts.indexOf("league-model.js");
+  assert.ok(league >= 0, "manifest 应包含 league-model.js");
+  assert.equal(league, scripts.indexOf("legend-model.js") + 1);
+  assert.ok(scripts.indexOf("team-rules.js") < league);
+  assert.ok(scripts.indexOf("save-signature.js") < league);
+  assert.ok(league < scripts.indexOf("content.js"));
+});
+
 test("wiring：传说扫描走独立控制器与 native run id", () => {
   const scripts = manifest.content_scripts[0].js;
   const controller = scripts.indexOf("legend-controller.js");
@@ -906,6 +916,7 @@ test("wiring：联盟控制器隔离设置并限制种子和候选数", async ()
 
 test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境变化使缓存失效", async () => {
   const stored = {};
+  const baseSave = { adv: { badges: ["Forêt", "Maître Unys"] } };
   let calls = 0;
   let evaluations = 0;
   const runs = Array.from({ length: 10 }, () => ({
@@ -929,7 +940,7 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
   };
   const { controller } = leagueControllerContext(stored, overrides);
   await new Promise(resolve => setImmediate(resolve));
-  controller.updateSave({});
+  controller.updateSave(baseSave);
   assert.equal(controller.snapshot().status, "idle");
   assert.equal(calls, 0);
   await controller.scan();
@@ -945,7 +956,7 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
   assert.equal(stored.leagueCacheV1.entries.length, 1);
   assert.equal(stored.legendCacheV1, undefined);
   const restored = leagueControllerContext(stored, overrides).controller;
-  restored.updateSave({});
+  restored.updateSave(baseSave);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(restored.snapshot().status, "ready");
   assert.deepEqual(restored.snapshot().results.unova.teams[0].runs, runs);
@@ -964,8 +975,9 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
     { roam: { at: { 1: { until: 1 } } } },
     { travel: { to: ["johto"] } },
   ]) {
-    assert.equal(restored.updateSave({}).stale, false);
-    assert.equal(restored.updateSave(save).stale, true, JSON.stringify(save));
+    assert.equal(restored.updateSave(baseSave).stale, false);
+    assert.equal(restored.updateSave({ ...baseSave, ...save, adv: { ...baseSave.adv, ...save.adv } }).stale, true,
+      JSON.stringify(save));
   }
   let contextOptions;
   leagueControllerContext({}, {

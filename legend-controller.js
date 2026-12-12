@@ -239,10 +239,11 @@
         if (action === "scan") {
           const cached = {};
           if (!forceCompute) {
-            for (const entry of tierCache.values()) {
-              if (entry.key !== key) continue;
+            for (const { zone, nextTier } of runState.rows) {
+              const entry = tierCache.get(`${zone}/${nextTier}`);
+              if (entry?.key !== key) continue;
               const result = withSeedCount(entry.result, settings.seeds);
-              if (result) cached[entry.zone] = result;
+              if (result) cached[zone] = result;
             }
           }
           const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached });

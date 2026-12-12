@@ -6,6 +6,7 @@
   const FOCUS_COMMAND = "Emulation.setFocusEmulationEnabled";
   const SITE_PATTERN = /^https:\/\/pokecatch-online\.app\//;
   const UNDERGROUND_HOST = "com.pokecatch_egg_lens.underground";
+  const SIMULATION_MODES = new Set(["legend", "league"]);
   const LEGEND_SETTINGS = "legendSettings";
   const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };
   const LEGEND_REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
@@ -40,7 +41,7 @@
     // 每个标签页一条会话；pending 避免连续点击时重复 attach。
     const sessions = new Set();
     const pending = new Map();
-    const legendRuns = new Map();
+    const simulationRuns = new Map();
     let legendSettingWrites = Promise.resolve();
 
     function notify(tabId, active, error) {
@@ -156,18 +157,18 @@
       const tabId = source && source.tabId;
       const frame = params && params.frame;
       if (tabId == null || !frame || frame.parentId) return;
-      cancelLegendRuns(tabId);
+      cancelSimulationRuns(tabId);
       if (sessions.has(tabId) && !isAllowedUrl(frame.url)) void stop(tabId);
     }
 
     function onRemoved(tabId) {
-      cancelLegendRuns(tabId);
+      cancelSimulationRuns(tabId);
       sessions.delete(tabId);
       pending.delete(tabId);
     }
 
     async function onUpdated(tabId, changeInfo, tab) {
-      if (changeInfo.status === "loading") cancelLegendRuns(tabId);
+      if (changeInfo.status === "loading") cancelSimulationRuns(tabId);
       if (!sessions.has(tabId)) return;
       const url = changeInfo.url || (tab && tab.url);
       if (url && !isAllowedUrl(url)) {
@@ -184,9 +185,9 @@
       }
     }
 
-    function cancelLegendRuns(tabId) {
+    function cancelSimulationRuns(tabId) {
       const prefix = `${tabId}:`;
-      for (const [key, cancel] of legendRuns) {
+      for (const [key, cancel] of simulationRuns) {
         if (key.startsWith(prefix)) cancel();
       }
     }
@@ -213,7 +214,7 @@
     function predictWithProgress(tabId, runId, request) {
       return new Promise((resolve, reject) => {
         const port = chrome.runtime.connectNative(UNDERGROUND_HOST);
-        const key = request?.mode === "legend" ? `${tabId}:${runId}` : null;
+        const key = SIMULATION_MODES.has(request?.mode) ? `${tabId}:${runId}` : null;
         const chunks = [];
         let settled = false;
         const onTimeout = () => finish(resolve, { ok: false, error: "模拟超时：本地模拟器长时间没有报告进度，请重试" });
@@ -221,7 +222,7 @@
         function cleanup() {
           settled = true;
           clearTimeout(timer);
-          if (key) legendRuns.delete(key);
+          if (key) simulationRuns.delete(key);
         }
         function finish(settle, value) {
           if (settled) return;
@@ -255,7 +256,7 @@
             timer = setTimeout(onTimeout, 125000);
             return;
           }
-          if (!["loading", "scout", "sample", "refine", "combine", "legend"].includes(progress?.stage)) return;
+          if (!["loading", "scout", "sample", "refine", "combine", "legend", "league"].includes(progress?.stage)) return;
           clearTimeout(timer);
           timer = setTimeout(onTimeout, 125000);
           Promise.resolve(chrome.tabs.sendMessage(tabId, { type: MESSAGE.PROGRESS, runId, progress }, { frameId: 0 })).catch(() => {});
@@ -266,7 +267,7 @@
           cleanup();
           reject(new Error(error?.message || "本地模拟器已断开"));
         });
-        if (key) legendRuns.set(key, () => finish(resolve, { ok: false, code: "cancelled" }));
+        if (key) simulationRuns.set(key, () => finish(resolve, { ok: false, code: "cancelled" }));
         try { port.postMessage({ ...request, progress: true, ...(key && { cancelOnDisconnect: true }) }); }
         catch (error) { finish(reject, error); }
       });
@@ -355,8 +356,8 @@
         }
         try {
           const validRun = typeof message.runId === "string" && /^[a-f0-9-]{36}$/.test(message.runId);
-          if (message.cancel === true && message.request?.mode === "legend") {
-            const cancel = validRun ? legendRuns.get(`${target.tabId}:${message.runId}`) : undefined;
+          if (message.cancel === true && SIMULATION_MODES.has(message.request?.mode)) {
+            const cancel = validRun ? simulationRuns.get(`${target.tabId}:${message.runId}`) : undefined;
             cancel?.();
             return { ok: true, cancelled: Boolean(cancel) };
           }

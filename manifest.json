@@ -25,6 +25,7 @@
         "team-rules.js",
         "save-signature.js",
         "legend-model.js",
+        "league-model.js",
         "legend-controller.js",
         "recommend.js",
         "underground-progress.js",

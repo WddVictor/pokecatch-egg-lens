@@ -396,6 +396,40 @@ test("legend-controller：扫描把有效单区缓存交给 computeScan 复用",
   assert.deepEqual(result.results[249].teams, []);
 });
 
+for (const zone of [250, "kanto"]) {
+  test(`legend-controller：${zone} 扫描三阶后评估一阶不遮挡下一阶缓存`, async () => {
+    const scanned = { tier: 3, teams: [{ order: ["recommended"], seeds: 10 }] };
+    const evaluated = { current: { order: ["current"], seeds: 10 } };
+    const seen = [];
+    let computations = 0;
+    const controller = makeController({
+      signature: () => "same-save",
+      targets: () => [{ zone, nextTier: 3 }],
+      computeScan: async (_save, _settings, _publish, { cached }) => {
+        seen.push(cached[zone]?.tier);
+        if (cached[zone]?.tier === 3) return {};
+        computations++;
+        return { [zone]: scanned };
+      },
+      computeZone: async (_save, requestedZone, tier, _settings, _publish, { action }) => {
+        assert.equal(requestedZone, zone);
+        assert.equal(tier, 1);
+        assert.equal(action, "evaluate");
+        return evaluated;
+      },
+    });
+    controller.updateSave(firstSave);
+    await controller.scan();
+    await controller.evaluate(zone, 1);
+    const result = await controller.scan();
+    assert.deepEqual(seen, [undefined, 3]);
+    assert.equal(computations, 1);
+    assert.deepEqual(result.results[zone], scanned);
+    assert.deepEqual(result.resultsByTier[zone][1], { ...evaluated, tier: 1 });
+    assert.deepEqual(result.resultsByTier[zone][3], scanned);
+  });
+}
+
 test("legend-controller：扫描期间 hp/xp/adv/stats 变化不会立刻标记过期", async () => {
   const model = require("../legend-model.js").create({ data: require("../battle-data.js") });
   const save = {
