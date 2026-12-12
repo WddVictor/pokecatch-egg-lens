@@ -355,6 +355,12 @@ test("wiring：联盟模型紧随传说模型加载，先于 content.js 初始�
   assert.ok(league < scripts.indexOf("content.js"));
 });
 
+test("wiring：四天王面板接收填队操作并识别联盟登记队伍", () => {
+  assert.match(content, /leaguePanelOpen/);
+  assert.match(content, /data-league-fill/);
+  assert.match(content, /kind\.startsWith\("league:"\)/);
+});
+
 test("wiring：传说扫描走独立控制器与 native run id", () => {
   const scripts = manifest.content_scripts[0].js;
   const controller = scripts.indexOf("legend-controller.js");
