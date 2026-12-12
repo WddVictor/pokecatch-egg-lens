@@ -361,6 +361,16 @@ test("wiring：四天王面板接收填队操作并识别联盟登记队伍", ()
   assert.match(content, /kind\.startsWith\("league:"\)/);
 });
 
+test("wiring：队伍面板按顺序渲染五个标签并选中四天王", () => {
+  const components = require("../components.js").create({
+    formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "",
+  });
+  const html = components.recommendPanel({ tab: "league" });
+  const tabs = Array.from(html.matchAll(/data-rec-tab="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(tabs, ["candy", "bloc", "under", "legend", "league"]);
+  assert.match(html, /data-rec-tab="league"[^>]*aria-pressed="true"/);
+});
+
 test("wiring：传说扫描走独立控制器与 native run id", () => {
   const scripts = manifest.content_scripts[0].js;
   const controller = scripts.indexOf("legend-controller.js");
