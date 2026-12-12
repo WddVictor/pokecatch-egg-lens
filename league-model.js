@@ -117,7 +117,11 @@
     }
 
     function signature(save = {}, region, tier, order, seeds) {
-      return saveSignature.signature(save, [region, tier, order, seeds]);
+      const { unlocked, badges, paidLeaders, league } = save.adv || {};
+      return saveSignature.signature(save, [
+        region, tier, order, seeds,
+        { eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league },
+      ]);
     }
 
     function simulationSignature(save = {}, asOf = Date.now()) {

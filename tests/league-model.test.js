@@ -101,3 +101,36 @@ test("signatures track simulation inputs and remain stable across object key ord
   assert.equal(typeof sim, "string");
   assert.notEqual(sim, model.simulationSignature({ ...input, trainer: { level: 2 } }, 10000));
 });
+
+for (const [name, signature] of [
+  ["signature", (model, input) => model.signature(input, "kanto", 1, ["a"], [1])],
+  ["simulationSignature", (model, input) => model.simulationSignature(input, 10000)],
+]) {
+  test(`${name} changes with league progress, challenge and access`, () => {
+    const model = create({ data });
+    const input = save({ eliteLeague: { kanto: { t: 0 } } });
+    const atZero = signature(model, input);
+    const atOne = signature(model, { ...input, eliteLeague: { kanto: { t: 1 } } });
+    const atFive = signature(model, { ...input, eliteLeague: { kanto: { t: 5 } } });
+    assert.notEqual(atZero, atOne);
+    assert.notEqual(atOne, atFive);
+    const challenge = { ...input, adv: { ...input.adv, league: { reg: "kanto", team: ["a"] } } };
+    assert.notEqual(atZero, signature(model, challenge));
+    assert.notEqual(signature(model, challenge), signature(model, {
+      ...challenge, adv: { ...challenge.adv, league: { reg: "kanto", team: ["b"] } },
+    }));
+    assert.notEqual(signature(model, challenge), signature(model, {
+      ...challenge, adv: { ...challenge.adv, league: { reg: "johto", team: ["a"] } },
+    }));
+    for (const change of [
+      { unlocked: 13 }, { badges: [] }, { paidLeaders: { "13:Blue": 1 } },
+    ]) {
+      assert.notEqual(atZero, signature(model, { ...input, adv: { ...input.adv, ...change } }));
+    }
+    const reordered = {
+      ...challenge,
+      adv: { league: { team: ["a"], reg: "kanto" }, paidLeaders: {}, badges: ["Forêt"], unlocked: 14 },
+    };
+    assert.equal(signature(model, challenge), signature(model, reordered));
+  });
+}
