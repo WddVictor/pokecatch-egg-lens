@@ -147,20 +147,17 @@ test("league fill confirms replacement and uses the native map and elite picker 
   assert.equal(fixture.save.adv.league, undefined);
 });
 
-test("league fill leaves an identical registration alone and skips switching an already active elite view", async () => {
-  for (const original of [["b"], []]) {
-    const fixture = nativeFill({ original, elite: true });
-    fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
-    fixture.click("[data-legend-fill-confirm]");
-    await setImmediate();
-    assert.deepEqual(fixture.save.eventTeams[key], ["b"]);
-    if (original.length) {
-      assert.deepEqual(fixture.clicks, []);
-      assert.match(fixture.messages.at(-1), /已是推荐顺序/);
-    } else {
-      assert.deepEqual(fixture.clicks, ["adventure", "map", "kanto tab", "kanto league row", "league team", "close picker"]);
-    }
-  }
+test("league fill navigates and opens the picker even when the registration already matches", async () => {
+  const fixture = nativeFill({ original: ["b"], elite: true });
+  fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
+  fixture.click("[data-legend-fill-confirm]");
+  await setImmediate();
+  assert.deepEqual(fixture.save.eventTeams[key], ["b"]);
+  assert.deepEqual(fixture.clicks, [
+    "adventure", "map", "kanto tab", "kanto league row", "league team", "close picker",
+  ]);
+  assert.deepEqual(fixture.edits, []);
+  assert.match(fixture.messages.at(-1), /已是推荐顺序/);
 });
 
 test("league fill revalidates a challenge that starts during map navigation", async () => {

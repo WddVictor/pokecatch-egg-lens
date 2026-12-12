@@ -3814,7 +3814,7 @@
       return mon ? recommender.keyOf(mon) : uid;
     } : keyOf;
     const currentBeforeOpen = [...readNativeFillTeam(kind, save)];
-    if (registered && sameTeamOrder(currentBeforeOpen, target)) {
+    if (zone && sameTeamOrder(currentBeforeOpen, target)) {
       return { ok: true, unchanged: true, count: target.length };
     }
     let owner;
