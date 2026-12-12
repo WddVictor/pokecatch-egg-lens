@@ -734,6 +734,17 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .legend-row>summary::-webkit-details-marker{display:none}
 .legend-row>summary::before{content:"›";width:10px;color:var(--dim);text-align:center}
 .legend-row[open]>summary::before{content:"⌄"}
+.league-view{display:grid;gap:6px;min-width:0}
+.league-row{border-top:1px solid var(--line);padding:4px 0}
+.league-row>summary{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;list-style:none;cursor:pointer}
+.league-row>summary::-webkit-details-marker{display:none}
+.league-row>summary::before{content:"›";width:10px;color:var(--dim);text-align:center}
+.league-row[open]>summary::before{content:"⌄"}
+.league-row>summary span{color:var(--dim);font-size:11px}
+.league-members{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
+.league-member{padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:10px}
+.league-champion{border-color:#806a38;color:#e9c77f}
+.league-view button:disabled,.league-view select:disabled{opacity:.55;cursor:default}
 .legend-boss,.legend-gem{flex:none;object-fit:contain;image-rendering:pixelated}
 .legend-boss{width:26px;height:26px}
 .legend-gem{width:14px;height:14px}
