@@ -28,7 +28,7 @@
 - 正在进行的联盟挑战：当前队伍应取 `adv.league.team`，来源显示「挑战中」，填入必须禁用；测试放在 Task 2 和 Task 9。
 - 登记队伍原始非空但归一化后为空：显示不可用并 warning，不能静默换冒险队；测试放在 Task 2。
 - 第一次 `victory` 不是通关：必须等到 `leagueEliteDone`；测试放在 Task 5。
-- 地区完成判定：必须接受 `adv.paidLeaders`，且 `lastChapter` 是冠军章；测试放在 Task 2。
+- 地区完成判定：接受 `adv.unlocked > lastChapter` 或冠军徽章；`adv.paidLeaders` 单独存在不开放联盟，因为付费重赛意味着联盟已完成。测试放在 Task 2。
 - 默认扫描不含当前队伍：当前队单独评估，避免默认耗时翻倍；测试放在 Task 7。
 
 ---
@@ -170,7 +170,7 @@ function save(extra = {}) {
   };
 }
 
-test("league targets：下一阶、完成、paidLeaders", () => {
+test("league targets：下一阶、完成、paidLeaders 不视为开放", () => {
   const model = create({ data });
   const rows = model.targets(save());
   assert.deepEqual(rows.map(row => [row.region, row.nextTier]), [["kanto", 1]]);
@@ -178,7 +178,7 @@ test("league targets：下一阶、完成、paidLeaders", () => {
   assert.equal(rows[0].members.length, 5);
   assert.equal(rows[0].complete, false);
   const paid = model.targets(save({ adv: { unlocked: 0, badges: ["Forêt"], paidLeaders: { "13:Blue": 1 } } }));
-  assert.equal(paid.some(row => row.region === "kanto"), true);
+  assert.equal(paid.some(row => row.region === "kanto"), false);
   const done = model.targets(save({ eliteLeague: { kanto: { t: 5 } } }));
   assert.equal(done.find(row => row.region === "kanto").complete, true);
   assert.equal(model.targets(save({ adv: { unlocked: 14, badges: [], paidLeaders: {} } })).length, 0);
@@ -219,10 +219,8 @@ Implement the UMD module with the exact interfaces above. Use `stateOf`-style re
 
 ```js
 function regionDone(save, entry) {
-  const leaderKey = `${entry.lastChapter}:${entry.championLeader}`;
   return (save.adv?.unlocked ?? 0) > entry.lastChapter
-    || !!save.adv?.badges?.includes(entry.championBadge)
-    || !!save.adv?.paidLeaders?.[leaderKey];
+    || !!save.adv?.badges?.includes(entry.championBadge);
 }
 ```
 
@@ -833,7 +831,7 @@ git commit -m "feat: ship elite league team recommendations"
 
 ## Self-Review
 
-**Spec coverage:** Data, model, shared controller, league simulator, native host, content scan, UI, fill, cache, tests and version are covered by Tasks 1–10. Active challenge, invalid registration, `leagueEliteDone`, `paidLeaders`, actual member count, and separate current-team evaluation are pinned in Review Focus and their owning tasks.
+**Spec coverage:** Data, model, shared controller, league simulator, native host, content scan, UI, fill, cache, tests and version are covered by Tasks 1–10. Active challenge, invalid registration, `leagueEliteDone`, actual member count, and separate current-team evaluation are pinned in Review Focus and their owning tasks.
 
 **Type consistency:** `LeagueTarget`, `LeagueTeamResult`, `LeagueRun`, `currentTeam.source`, `data-league-*` hooks, `league:<region>` and `leagueEliteDone` are used consistently across tasks.
 

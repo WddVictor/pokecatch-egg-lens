@@ -123,7 +123,7 @@ league: {
 
 - `members` 必须按游戏实际顺序排列，最后一位为 `champion: true`。
 - `lastChapter` 是该地区最后一个联盟章节（冠军章），不是地区最后一个普通章节。
-- `championBadge` 与 `championLeader` 用于复刻客户端 `regionDone`；地区完成判定还必须接受 `adv.paidLeaders` 中对应冠军的付费重赛记录。
+- `championBadge` 与 `championLeader` 用于复刻客户端 `regionDone`。`adv.paidLeaders` 对应的冠军付费重赛不作为联盟开放依据：付费重赛本身意味着联盟已经完成，客户端也不会用它单独开放联盟。
 - `team` 只用于展示和候选评分；真实战斗仍由客户端 `Adventure.startLeague` 生成。
 - 形态缺失或联盟章节结构变化时，提取器明确失败，不生成猜测数据。
 - 重新生成 `battle-data.js` 时沿用 `dev/README.md` 的临时文件替换流程，不提交 `dev/local/`。
@@ -146,7 +146,7 @@ leagueFillBlock(save, region, tier, order) -> string | null
 
 - 遍历 `data.league.regions`，只保留：
   - 地下通道已开放（`adv.badges` 含 `Forêt`）；
-  - 地区剧情完成：复刻客户端 `Game.regionDone`，接受 `adv.unlocked > lastChapter`、对应冠军徽章，或 `adv.paidLeaders` 中该冠军的记录；
+  - 地区剧情完成：接受 `adv.unlocked > lastChapter` 或对应冠军徽章；不把 `adv.paidLeaders` 当作联盟开放依据；
   - 存在联盟成员。
 - `maxCleared = save.eliteLeague?.[region]?.t ?? 0`。
 - `complete = maxCleared >= 5`。
@@ -366,7 +366,7 @@ leagueFillBlock(save, region, tier, order) -> string | null
 **模型**
 
 - `eliteLeague.kanto.t = 0` 显示精英 I；`t = 5` 显示已全通。
-- 地区剧情未完成、地下通道未开放时不生成可扫描目标；`adv.paidLeaders` 对应的冠军记录视为完成。
+- 地区剧情未完成、地下通道未开放时不生成可扫描目标；只有 `adv.unlocked > lastChapter` 或对应冠军徽章视为完成，`adv.paidLeaders` 单独存在时不开放联盟。
 - 登记队伍为空时回退冒险队伍；登记队伍原始非空但归一化后为空时显示不可用，不回退。
 - 同地区联盟挑战进行中时，当前队伍取 `adv.league.team`，来源为“挑战中”，并禁用填入。
 - `leagueFillBlock` 拒绝重复、互斥、地区不符、超过 1 只传说和错误阶数。
