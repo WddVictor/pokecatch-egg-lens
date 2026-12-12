@@ -84,7 +84,7 @@ try {
     }
   } else {
     const engine = load();
-    const pool = request.mode === "remaining" ? createSimulationPool(Number(size), bundle, request) : null;
+    const pool = createSimulationPool(Number(size), bundle, request, { withLoot: false });
     try {
       if (pool && cacheMode) {
         trialSimulation = createTrialSimulation(trialContext(request, engine), payload.trials, pool.simulateBatch,

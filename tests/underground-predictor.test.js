@@ -67,6 +67,17 @@ function fixture(t) {
   return { data, input, output, app, invoke };
 }
 
+function nativeCacheRun(cliDir, bundles, request) {
+  const call = spawnSync(process.execPath, [cliDir, "--native", "--cache", bundles], {
+    input: frame(request), encoding: "buffer", timeout: 15000,
+  });
+  assert.equal(call.status, 0, String(call.stderr));
+  const messages = unframe(call.stdout);
+  const output = messages.pop();
+  assert.equal(output.ok, true, output.error);
+  return { ...output, steps: messages.map(message => message.progress) };
+}
+
 function frame(data) {
   const payload = Buffer.from(JSON.stringify(data));
   const length = Buffer.alloc(4);
@@ -143,6 +154,66 @@ test("Chrome Native Messaging 包装与 CLI 返回同一份报告", { skip: proc
   assert.deepEqual(message, { ok: true, result: JSON.parse(terminal.stdout) });
 });
 
+test("单槽求解优先使用批量模拟", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const wire = require("../save-wire.js");
+  const normalized = normalizeRequest(data, wire, requestShape);
+  const batches = [];
+  const engine = loadEngine(bundle, normalized);
+  engine.game.Adventure = {
+    counterParts: (mon) => ({ value: mon.id === 7 ? 100 : mon.id, dot: 0, para: 0 }),
+    counterTeam: pool => pool.slice(0, 3).map(mon => mon.uid),
+  };
+  engine.game.Underground.guardsOf = () => [1, 4, 7];
+  const result = await solve(normalized, {
+    ...engine,
+    simulate: async () => { throw new Error("单槽求解不应逐局调用 simulate"); },
+    simulateBatch: async (team, theme, start, seeds, tick) => {
+      batches.push({ uids: team.map(mon => mon.uid), theme: theme.key, start, count: seeds.length });
+      return seeds.map(() => {
+        tick();
+        return { floors: start, loot: { shards: 1, money: 0, geodes: [0, 0, 0, 0, 0], items: {}, fossils: [], plates: [] } };
+      });
+    },
+  });
+  assert.ok(batches.length > 0);
+  assert.equal(batches[0].count, 3);
+  assert.ok(batches.some(batch => batch.count === data.seeds));
+  assert.ok(batches.some(batch => batch.uids.join(",") === "mon-7,mon-25,mon-4"));
+  assert.equal(result.recommended.floors.length, data.seeds);
+});
+
+test("单槽并行计算与串行结果一致", { skip: process.platform !== "darwin" }, async (t) => {
+  const { data, invoke } = fixture(t);
+  const original = [150, 7, 1].map(id => ({ id, uid: `sent-${id}`, level: 100, rank: 2 }));
+  data.bay = 1;
+  data.save.under.sent = 8;
+  data.save.under.next = { 1: "volcanic" };
+  data.save.under.slots = [
+    { bay: 0, start: data.asOf, mons: [] },
+    { bay: 1, theme: "dark", from: 1, start: data.asOf - 2 * 3600000,
+      team: original.map(mon => mon.uid), mons: original, res: { floors: 165, at: [1, 2, 4] } },
+  ];
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const wire = require("../save-wire.js");
+  const normalized = normalizeRequest(data, wire, requestShape);
+  const serial = await solve(normalized, loadEngine(bundle, normalized));
+  const native = invoke(["--native"], { input: frame({ ...data, progress: true }), encoding: "buffer" });
+  assert.equal(native.status, 0, native.stderr.toString());
+  const messages = unframe(native.stdout);
+  const output = messages.pop();
+  assert.deepEqual(output, { ok: true, result: JSON.parse(JSON.stringify(serial)) });
+  const steps = messages.map(message => message.progress);
+  assert.deepEqual([...new Set(steps.map(step => step.stage))], ["loading", "scout", "sample", "combine"]);
+  const scout = steps.filter(step => step.stage === "scout");
+  const sample = steps.filter(step => step.stage === "sample");
+  assert.equal(scout.at(-1).completed, scout[0].total);
+  assert.equal(sample.at(-1).completed, sample[0].total);
+});
+
 test("原生进度按真实模拟局数递增，带进度与 CLI 结果相同", { skip: process.platform !== "darwin" }, (t) => {
   const { data, input, invoke } = fixture(t);
   const save = data.save;
@@ -166,7 +237,7 @@ test("原生进度按真实模拟局数递增，带进度与 CLI 结果相同", 
   }
 });
 
-test("四槽并行保留串行推荐、逐局层数、收益和各阶段模拟局数", { skip: process.platform !== "darwin" }, async (t) => {
+test("四槽并行保留串行深度推荐、逐局层数和各阶段模拟局数", { skip: process.platform !== "darwin" }, async (t) => {
   const { data, invoke } = fixture(t);
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
@@ -183,8 +254,7 @@ test("四槽并行保留串行推荐、逐局层数、收益和各阶段模拟�
   const messages = unframe(native.stdout);
   const result = messages.pop();
   assert.deepEqual(result, JSON.parse(JSON.stringify({ ok: true, result: serial })));
-  assert.equal(result.result.plans.climb.slots.length, 4);
-  assert.equal(result.result.plans.loot.slots.length, 4);
+  assert.equal(result.result.plan.slots.length, 4);
   const steps = messages.map(message => message.progress);
   assert.deepEqual([...new Set(steps.map(step => step.stage))], ["loading", "scout", "sample", "refine", "combine"]);
   for (const stage of ["scout", "sample", "refine"]) {
@@ -193,7 +263,7 @@ test("四槽并行保留串行推荐、逐局层数、收益和各阶段模拟�
     assert.equal(stageSteps.at(-1).completed, counts[stage]);
   }
   const status = invoke(["--native"], { input: frame({ action: "status" }), encoding: "buffer" });
-  assert.equal(unframe(status.stdout)[0].remainingWorkers, 4);
+  assert.equal(unframe(status.stdout)[0].remainingWorkers, 6);
 });
 
 test("已登记模拟器跨进程复用逐局结果，变更起始层只重算需要的局", { skip: process.platform !== "darwin" }, (t) => {
@@ -228,7 +298,9 @@ test("已登记模拟器跨进程复用逐局结果，变更起始层只重算�
   const partial = run(changed, true);
   assert.deepEqual(partial.result, run(changed, false).result);
   assert.ok(partial.cache.reused > 0 && partial.cache.simulated > 0);
-  assert.equal(run({ ...input, asOf: input.asOf + 1000 }, true).cache.reused, 0);
+  const later = run({ ...input, asOf: input.asOf + 1000 }, true);
+  assert.deepEqual(later.result, cold.result);
+  assert.deepEqual(later.cache, { reused: cold.cache.simulated, simulated: 0 });
   writeFileSync(journal, "{not valid}\n");
   const recovered = run(input, true);
   assert.deepEqual(recovered.result, cold.result);
@@ -240,42 +312,42 @@ test("已登记模拟器跨进程复用逐局结果，变更起始层只重算�
   assert.equal(unavailable.cache.reused, 0);
 });
 
-test("审计过的客户端按有效规则复用，跨昼夜、天气阶段和掉落池失效", async () => {
+test("单槽缓存按队伍命中，并忽略无关存档变化", { skip: process.platform !== "darwin" }, (t) => {
+  const { data, app } = fixture(t);
+  const bundles = path.join(path.dirname(app), "bundles");
+  const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);
+  mkdirSync(bundles);
+  writeFileSync(path.join(bundles, `app.${build}.js`), bundle);
+  Object.assign(data.save.under, { best: 100, next: { 0: "volcanic" } });
+  const request = { ...data, build, progress: true };
+  const cold = nativeCacheRun(cli, bundles, request);
+  assert.equal(cold.cache?.reused, 0);
+  assert.ok(cold.cache.simulated > 0);
+
+  const changed = structuredClone(request);
+  changed.asOf += 3 * 3600000;
+  changed.save.adv = { chapter: 1, unlocked: 1, badges: [] };
+  changed.save.travel = { to: ["johto"] };
+  changed.save.under.plates = { grass: 1 };
+  changed.save.updatedAt = changed.asOf;
+  for (const mon of changed.save.mons) Object.assign(mon, { hp: 1, wins: 99, caughtAt: 1, where: "elsewhere" });
+  const warm = nativeCacheRun(cli, bundles, changed);
+  assert.deepEqual(warm.result, cold.result);
+  assert.deepEqual(warm.cache, { reused: cold.cache.simulated, simulated: 0 });
+  assert.deepEqual(warm.steps.at(-1).cache, warm.cache);
+});
+
+test("地下缓存只按脚本区分，不依赖存档或模拟时间", async () => {
   const { trialContext } = await import("../underground-predictor/trial-cache.mjs");
-  const input = { asOf: 1000, timeZone: "Asia/Shanghai", save: {
-    mons: [{ uid: "unused-mon" }], under: { slots: [], best: 120, sent: 0, used: {} }, dex: { 25: 1 }, updatedAt: 1000,
-  } };
-  let period = "day";
-  let weather = 100;
-  let day = "2026-12-10";
-  let ownsPlate = false;
-  const game = {
-    Game: { owns: () => ownsPlate }, FORMS: { plateForm: () => 493 },
-    CONFIG: { UNDERGROUND: { LOOT: { PLATES: { grass: 1 } } } },
-    DAYTIME: { phase: () => ({ key: period }), season: () => ({ key: "spring" }) },
-    WEATHER: { slot: () => weather }, Underground: { dayKey: () => day },
+  const base = { asOf: 1000, timeZone: "Asia/Shanghai", save: { mons: [], under: { slots: [] } } };
+  const engine = { hash: "a".repeat(64), game: {} };
+  const changed = {
+    mode: undefined, asOf: 2000, timeZone: "Europe/Paris",
+    save: { mons: [{ uid: "different" }], adv: { chapter: 80 }, travel: { to: ["johto"] }, under: { plates: { grass: 1 } } },
   };
-  const engine = { hash: "4a1547283bb3a58ef66b3deec431658b12ce1e7b1dd2898da535ad437b848f29", game };
-  const key = trialContext(input, engine);
-  const next = structuredClone(input);
-  next.asOf += 2000;
-  Object.assign(next.save, { updatedAt: next.asOf, mons: [] });
-  Object.assign(next.save.under, { best: 140, sent: 1, used: { used: 1 }, slots: [{ res: { loot: [] } }] });
-  assert.equal(trialContext(next, engine), key);
-  next.save.under.slots[0].res.loot = [[{ k: "plate", type: "grass" }]];
-  assert.notEqual(trialContext(next, engine), key);
-  ownsPlate = true;
-  assert.notEqual(trialContext(input, engine), key);
-  ownsPlate = false;
-  period = "night";
-  assert.notEqual(trialContext(input, engine), key);
-  period = "day";
-  weather++;
-  assert.notEqual(trialContext(input, engine), key);
-  weather--;
-  day = "2026-12-11";
-  assert.notEqual(trialContext(input, engine), key);
-  assert.notEqual(trialContext(input, { ...engine, hash: "0".repeat(64) }), key);
+  assert.equal(trialContext(changed, engine), trialContext(base, engine));
+  assert.equal(trialContext({ ...changed, mode: "remaining" }, engine), trialContext(base, engine));
+  assert.notEqual(trialContext(base, { ...engine, hash: "b".repeat(64) }), trialContext(base, engine));
 });
 
 test("模拟器提示存档或游戏版本错误", { skip: process.platform !== "darwin" }, (t) => {
@@ -353,7 +425,7 @@ test("满槽也能按已出发队伍的原始条件模拟，并返回游戏记�
   assert.equal(recalledResult.current.floors.length, 10);
 });
 
-test("联合推荐跳过已出发槽位，并把同一个体分给最需要的洞窟", { skip: process.platform !== "darwin" }, (t) => {
+test("联合深度推荐跳过已出发槽位，并把同一个体分给最需要的洞窟", { skip: process.platform !== "darwin" }, (t) => {
   const { data, input, invoke } = fixture(t);
   data.save.mons.push({ id: 151, level: 100, uid: "mon-151" }, { id: 152, level: 100, uid: "mon-152" });
   Object.assign(data.save.under, { best: 100, sent: 6, extra: 2, next: { 0: "volcanic", 1: "flooded", 2: "crystal" },
@@ -369,28 +441,22 @@ test("联合推荐跳过已出发槽位，并把同一个体分给最需要的�
     assert.equal(response.status, 0, response.stderr);
     return JSON.parse(response.stdout);
   }
-  const { plans, remaining } = calculate();
+  const { plan, remaining } = calculate();
   assert.equal(remaining, 2);
-  for (const plan of Object.values(plans)) {
-    assert.deepEqual(plan.slots.map(slot => slot.bay), [0, 2]);
-    assert.equal(plan.slots[1].start, 25);
-    assert.deepEqual(plan.slots.map(slot => slot.floors.length), [16, 16]);
-    const uids = plan.slots.flatMap(slot => slot.team.map(mon => mon.uid));
-    assert.equal(new Set(uids).size, 6);
-    assert.ok(!uids.includes("mon-150"));
-  }
-  assert.ok(plans.climb.slots[0].team.some(mon => mon.uid === "mon-1"));
-  assert.equal(plans.climb.recordChance, 1);
-  assert.ok(plans.loot.slots[1].team.some(mon => mon.uid === "mon-1"));
-  assert.equal(plans.loot.rewards.shards, 40);
-  assert.deepEqual(plans.loot.rewards.geodes, [2, 0, 0, 0, 0]);
+  assert.deepEqual(plan.slots.map(slot => slot.bay), [0, 2]);
+  assert.equal(plan.slots[1].start, 25);
+  assert.deepEqual(plan.slots.map(slot => slot.floors.length), [16, 16]);
+  const uids = plan.slots.flatMap(slot => slot.team.map(mon => mon.uid));
+  assert.equal(new Set(uids).size, 6);
+  assert.ok(!uids.includes("mon-150"));
+  assert.ok(plan.slots[0].team.some(mon => mon.uid === "mon-1"));
+  assert.ok(plan.peakMedian > 0);
   data.save.under.sent = 7;
   const one = calculate();
-  assert.deepEqual(one.plans.climb.slots.map(slot => slot.bay), [0]);
-  assert.deepEqual(one.plans.loot.slots.map(slot => slot.bay), [2]);
+  assert.deepEqual(one.plan.slots.map(slot => slot.bay), [0]);
   data.save.under.sent = 8;
   const none = calculate();
-  assert.equal(none.plans.climb.slots.length, 0);
+  assert.equal(none.plan.slots.length, 0);
   assert.deepEqual(none.unavailable.map(slot => slot.reason), ["daily-limit", "daily-limit"]);
 });
 
@@ -406,13 +472,11 @@ test("可用个体不足时不重复配队，所有槽位已出发则返回空�
   };
   const limited = calculate();
   assert.deepEqual(limited.available, [0, 1, 2, 3]);
-  assert.equal(limited.plans.climb.slots.length, 1);
-  assert.equal(limited.plans.loot.slots.length, 1);
+  assert.equal(limited.plan.slots.length, 1);
   save.under.slots = limited.available.map(bay => ({ bay, start: asOf, mons: [] }));
   const occupied = calculate();
   assert.deepEqual(occupied.available, []);
-  assert.deepEqual(occupied.plans.climb.slots, []);
-  assert.deepEqual(occupied.plans.loot.slots, []);
+  assert.deepEqual(occupied.plan.slots, []);
 });
 
 test("单条命令推导解包扩展 ID，并使用已缓存的匹配游戏脚本", { skip: process.platform !== "darwin" }, (t) => {
@@ -433,11 +497,12 @@ test("单条命令推导解包扩展 ID，并使用已缓存的匹配游戏脚�
     assert.equal(native.status, 0, native.stderr.toString());
     return unframe(native.stdout)[0];
   };
-  assert.deepEqual(invoke({ action: "status", build }), { ok: true, ready: false, managed: true, progress: true, remainingWorkers: 4 });
+  assert.deepEqual(invoke({ action: "status", build }), { ok: true, ready: false, managed: true, progress: true, remainingWorkers: 6 });
   assert.equal(invoke({ ...data, build }).code, "bundle-required");
   mkdirSync(cache, { recursive: true });
   writeFileSync(path.join(cache, `app.${build}.js`), bundle);
-  assert.deepEqual(invoke({ action: "prepare", build }), { ok: true, ready: true, managed: true, progress: true, remainingWorkers: 4 });
+  assert.deepEqual(invoke({ action: "prepare", build }), { ok: true, ready: true, managed: true, progress: true, remainingWorkers: 6 });
+  data.save.under.best = 100;
   assert.equal(invoke({ ...data, build }).ok, true);
 });
 

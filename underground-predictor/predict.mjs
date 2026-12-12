@@ -9,7 +9,7 @@ import { openTrialStore } from "./trial-store.mjs";
 
 const MAX_INPUT = 8 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
-const REMAINING_WORKERS = 4;
+const SIMULATION_WORKERS = 6;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
 const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
@@ -25,7 +25,7 @@ async function predict(input, bundle, onProgress, trialDirectory, cancelOnDiscon
     const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, POKECATCH_HOST_PID: String(process.pid) };
     const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)",
       process.execPath, "--experimental-permission", "--allow-worker", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
-      WORKER, bundlePath, String(REMAINING_WORKERS), ...(trials ? ["--trial-cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
+      WORKER, bundlePath, String(SIMULATION_WORKERS), ...(trials ? ["--trial-cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
     const killWorker = () => child.kill("SIGKILL");
     const terminate = () => process.exit(1);
     process.once("exit", killWorker);
@@ -127,12 +127,12 @@ async function runNative(input, { bundle, cache }) {
     }
     if (action === "prepare" && managed && build) await prepareBundle(cache, build);
     const ready = Boolean(game && await checkBundle(game, build));
-    return { ok: true, ready, managed, progress: true, remainingWorkers: REMAINING_WORKERS };
+    return { ok: true, ready, managed, progress: true, remainingWorkers: SIMULATION_WORKERS };
   }
   if (managed && (!game || !await checkBundle(game, build))) {
     return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
   }
-  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode === "remaining" ? cache : null,
+  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode !== "legend" ? cache : null,
     cancelOnDisconnect === true);
 }
 

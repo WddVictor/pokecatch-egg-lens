@@ -272,6 +272,53 @@
       });
     }
 
+    async function prepareSimulator(build) {
+      if (typeof chrome.runtime.sendNativeMessage !== "function") {
+        return { ok: false, error: "本地模拟器未安装" };
+      }
+      try {
+        const reply = await chrome.runtime.sendNativeMessage(UNDERGROUND_HOST, { action: "prepare", build });
+        return reply?.ok && reply.ready === true
+          ? { ok: true }
+          : { ok: false, error: reply?.error || "当前游戏版本准备失败" };
+      } catch (error) {
+        return { ok: false, error: errorText(error) };
+      }
+    }
+
+    async function predictWithAutoPrepare(tabId, runId, request) {
+      const send = () => {
+        if (typeof chrome.runtime.connectNative === "function" && runId) {
+          return predictWithProgress(tabId, runId, request);
+        }
+        if (typeof chrome.runtime.sendNativeMessage !== "function") throw new Error("Native messaging unavailable");
+        return chrome.runtime.sendNativeMessage(UNDERGROUND_HOST, request);
+      };
+      const response = await send();
+      const build = request?.build;
+      if (response?.code !== "bundle-required" || typeof build !== "string" ||
+          !/^[a-f0-9]{10}$/.test(build)) {
+        return response;
+      }
+      if (runId) {
+        try {
+          await chrome.tabs.sendMessage(tabId, {
+            type: MESSAGE.PROGRESS, runId, progress: { stage: "prepare" },
+          }, { frameId: 0 });
+        } catch (error) {
+          // 页面已关闭时继续准备；下次请求仍可复用已下载的脚本。
+        }
+      }
+      const prepared = await prepareSimulator(build);
+      if (!prepared.ok) {
+        return {
+          ...response,
+          error: `无法自动准备当前游戏版本（${prepared.error}）。请到「地下通道」点「准备当前游戏版本」重试。`,
+        };
+      }
+      return await send();
+    }
+
     async function handleMessage(message, sender) {
       const type = message && message.type;
       if (type === MESSAGE.PREDICT || type === MESSAGE.SETUP || type === MESSAGE.STATUS || type === MESSAGE.LEGEND_SETTING) {
@@ -313,11 +360,7 @@
             cancel?.();
             return { ok: true, cancelled: Boolean(cancel) };
           }
-          if (typeof chrome.runtime.connectNative === "function" && validRun) {
-            return await predictWithProgress(target.tabId, message.runId, message.request);
-          }
-          if (typeof chrome.runtime.sendNativeMessage !== "function") throw new Error("Native messaging unavailable");
-          return await chrome.runtime.sendNativeMessage(UNDERGROUND_HOST, message.request);
+          return await predictWithAutoPrepare(target.tabId, validRun ? message.runId : null, message.request);
         } catch (error) {
           const needsSetup = nativeSetupRequired(error);
           return { ok: false, ...(needsSetup ? { code: "setup-required" } : {}), error: needsSetup

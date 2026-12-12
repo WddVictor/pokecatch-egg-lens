@@ -115,6 +115,7 @@ test("地下通道在已出发队伍旁展示模拟推荐和比较数据", () =>
         theme: "熔岩洞窟", start: 25, seeds: Array(40).fill("seed"),
         recommended: { team: [{ id: 25, level: 100, rank: 2, shiny: true }], median: 338, p10: 321, p90: 351 },
         current: { team: [{ id: 9, level: 100 }], median: 305, p10: 290, p90: 310 },
+        cache: { reused: 30, simulated: 10 },
       },
     },
   });
@@ -123,6 +124,7 @@ test("地下通道在已出发队伍旁展示模拟推荐和比较数据", () =>
   assert.match(html, /338 层.*321–351 层/);
   assert.match(html, /305 层/);
   assert.match(html, /40 局/);
+  assert.match(html, /已复用 30 局 · 本次模拟 10 局/);
   assert.match(html, /&lt;皮卡丘&gt;/);
 });
 
@@ -149,36 +151,28 @@ test("占用中的地下槽位按记录设置对比游戏层数、原队模拟�
   assert.doesNotMatch(html, /#72481|出发前估计/);
 });
 
-test("地下通道名单按目标显示主指标，折叠明细并逐槽填入", () => {
-  const rewards = { shards: 31.5, money: 8000, geodes: [1, 0, 0, 0, 0], fossils: 0, plates: 0, items: {} };
-  const slot = { bay: 1, theme: "熔岩洞窟", start: 25, median: 110, p10: 99, p90: 120, rewards,
+test("地下通道名单按深度显示主指标，折叠明细并逐槽填入", () => {
+  const slot = { bay: 1, theme: "熔岩洞窟", start: 25, median: 110, p10: 99, p90: 120,
     team: [{ id: 72481, level: 100, rank: 2, shiny: true }, { id: 7, level: 100 }, { id: 6, level: 100 }] };
-  const plan = { slots: [slot], peakMedian: 110, recordChance: 0.75, rewards };
-  const climbPlan = { ...plan, slots: [{ ...slot, team: [...slot.team].reverse() }] };
+  const plan = { slots: [slot], peakMedian: 110, averageMedian: 110 };
   const result = { record: 100, remaining: 1, samples: 40, available: [0, 1], unavailable: [],
-    cache: { reused: 518, simulated: 175 }, plans: { climb: climbPlan, loot: plan } };
-  const render = mode => components.recommendPanel({ tab: "under", squads: [],
+    cache: { reused: 518, simulated: 175 }, plan };
+  const html = components.recommendPanel({ tab: "under", squads: [],
     nameOf: id => ({ 7: "<杰尼龟>", 6: "喷火龙", 72481: "超级班基拉斯" })[id],
-    remaining: { empty: 2, mode, setup: "missing", result } });
-  const loot = render("loot");
-  assert.match(loot, /data-under-remaining[^>]*>计算剩余 2 槽/);
-  assert.match(loot, /data-under-setup[^>]*>安装本地模拟器/);
-  assert.match(loot, /data-under-mode="loot"[^>]*aria-pressed="true"/);
-  assert.match(loot, /<details[^>]*data-rec-disclosure="under-slot-1"[^>]*><summary[^>]*>.*槽位 2.*熔岩洞窟.*25 层起.*<strong>31\.5 碎片<\/strong>.*<\/summary>.*99–120 层.*8,000 金币.*普通 1.*<\/details>/);
-  assert.match(loot, /<details[^>]*data-rec-disclosure="under-plan"[^>]*>.*今日剩余 1 次.*40 局采样.*已复用 518 局.*本次模拟 175 局/);
-  assert.match(loot, /<ol[^>]*class="under-team"[^>]*>.*\/shiny\/still\/72481\.png.*超级班基拉斯.*\/still\/7\.png.*&lt;杰尼龟&gt;.*\/still\/6\.png.*喷火龙.*<\/ol>/);
-  assert.match(loot, /99–120 层.*闪光超级班基拉斯 Lv\.100 R2.*<\/details>/);
-  assert.match(loot, /data-under-fill="1"[^>]*>填入/);
-  assert.doesNotMatch(loot, /data-under-fill="0"/);
-  const climb = render("climb");
-  assert.match(climb, /data-under-mode="climb"[^>]*aria-pressed="true"/);
-  assert.match(climb, /<summary[^>]*>.*槽位 2.*<strong>110 层<\/strong>.*<\/summary>/);
-  assert.match(climb, /<ol[^>]*class="under-team"[^>]*>.*喷火龙.*&lt;杰尼龟&gt;.*超级班基拉斯.*<\/ol>/);
+    remaining: { empty: 2, setup: "missing", result } });
+  assert.match(html, /data-under-remaining[^>]*>计算剩余 2 槽/);
+  assert.match(html, /data-under-setup[^>]*>安装本地模拟器/);
+  assert.doesNotMatch(html, /data-under-mode|总收益|碎片|金币/);
+  assert.match(html, /<details[^>]*data-rec-disclosure="under-slot-1"[^>]*><summary[^>]*>.*槽位 2.*熔岩洞窟.*25 层起.*<strong>110 层<\/strong>.*<\/summary>.*99–120 层.*闪光超级班基拉斯 Lv\.100 R2.*<\/details>/);
+  assert.match(html, /<details[^>]*data-rec-disclosure="under-plan"[^>]*>.*今日剩余 1 次.*40 局采样.*已复用 518 局.*本次模拟 175 局.*最深一队中位数 110 层.*平均中位数 110 层/);
+  assert.match(html, /<ol[^>]*class="under-team"[^>]*>.*\/shiny\/still\/72481\.png.*超级班基拉斯.*\/still\/7\.png.*&lt;杰尼龟&gt;.*\/still\/6\.png.*喷火龙.*<\/ol>/);
+  assert.match(html, /data-under-fill="1"[^>]*>填入/);
+  assert.doesNotMatch(html, /data-under-fill="0"/);
 });
 
 test("本地模拟器已就绪时隐藏安装入口，显示当前阶段的实际完成局数", () => {
   const options = { tab: "under", nameOf: id => `#${id}`, squads: [] };
-  const remaining = { empty: 2, mode: "climb", setup: "ready", status: "computing",
+  const remaining = { empty: 2, setup: "ready", status: "computing",
     progress: { stage: "scout", completed: 12, total: 30, cache: { reused: 9, simulated: 3 } } };
   const html = components.recommendPanel({ ...options, remaining });
   assert.doesNotMatch(html, /安装本地模拟器|data-under-setup/);
@@ -188,6 +182,12 @@ test("本地模拟器已就绪时隐藏安装入口，显示当前阶段的实�
   const unprepared = components.recommendPanel({ ...options, remaining: { ...remaining, status: "idle", setup: "prepare" } });
   assert.match(unprepared, /准备当前游戏版本/);
   assert.doesNotMatch(unprepared, /安装本地模拟器|<progress/);
+});
+
+test("地下通道自动准备游戏脚本时显示当前阶段", () => {
+  const html = components.recommendPanel({ tab: "under", nameOf: id => `#${id}`, squads: [],
+    remaining: { empty: 2, setup: "prepare", status: "computing", progress: { stage: "prepare" } } });
+  assert.match(html, /正在准备当前游戏版本/);
 });
 
 test("已出发记录保留实际层数，并能打开对应槽位的单槽对比", () => {
@@ -200,5 +200,5 @@ test("已出发记录保留实际层数，并能打开对应槽位的单槽对�
   assert.match(busy, /data-under-compare="1"[^>]* disabled/);
   const running = components.recommendPanel({ ...model,
     prediction: { ...model.prediction, status: "computing", progress: { stage: "sample", completed: 5, total: 40 } } });
-  assert.match(running, /id="under-single-compare"[^>]* open><summary>单槽对比 · 计算中…<\/summary>.*<progress[^>]*value="5"[^>]*max="40"/);
+  assert.match(running, /id="under-single-compare"[^>]* open><summary>单槽对比 · 计算中… 5\/40<\/summary>.*<progress[^>]*value="5"[^>]*max="40"/);
 });

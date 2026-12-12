@@ -8,12 +8,14 @@ const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const count = value => Array.isArray(value) ? value.length : value;
 
 function storedRun(run) {
-  if (!validCount(run?.floors) || run.floors > 1000) return;
-  const { money, shards, geodes, items, fossils, plates } = run.loot || {};
+  const floors = typeof run === "number" ? run : run?.floors;
+  if (!validCount(floors) || floors > 1000) return;
+  if (typeof run === "number" || !run.loot) return { floors };
+  const { money, shards, geodes, items, fossils, plates } = run.loot;
   if (![money, shards, count(fossils), count(plates)].every(validCount) ||
       !Array.isArray(geodes) || geodes.length !== 5 || !geodes.every(validCount) ||
       !items || typeof items !== "object" || Array.isArray(items) || !Object.values(items).every(validCount)) return;
-  return { floors: run.floors, loot: { money, shards, geodes, items, fossils: count(fossils), plates: count(plates) } };
+  return { floors, loot: { money, shards, geodes, items, fossils: count(fossils), plates: count(plates) } };
 }
 
 function readRows(file, now) {

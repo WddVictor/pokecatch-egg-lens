@@ -1,21 +1,22 @@
 import { createHash } from "node:crypto";
 
-const VERSION = "trials-v1";
-const AUDITED_BUNDLE = "4a1547283bb3a58ef66b3deec431658b12ce1e7b1dd2898da535ad437b848f29";
+const VERSION = "trials-floor-v2";
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const TEAM_FIELDS = ["uid", "id", "level", "xp", "shiny", "rank", "taste", "statMult", "hpMult", "mega", "form"];
+const stable = value => Array.isArray(value)
+  ? value.map(stable)
+  : value && typeof value === "object"
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]))
+    : value;
 
-export function trialContext(request, { hash, game }) {
-  const { save, asOf, timeZone } = request;
-  if (hash !== AUDITED_BUNDLE) return digest([VERSION, hash, timeZone, asOf, save]);
+function teamFingerprint(team) {
+  return stable(team.map(mon => Object.fromEntries(TEAM_FIELDS
+    .filter(key => mon?.[key] !== undefined)
+    .map(key => [key, mon[key]]))));
+}
 
-  const shared = { ...save };
-  for (const field of ["mons", "under", "eventTeams", "candy", "updatedAt"]) delete shared[field];
-  const clock = [game.Underground.dayKey(asOf), game.DAYTIME.phase().key, game.DAYTIME.season().key, game.WEATHER.slot()];
-  const plateTypes = Object.keys(game.CONFIG.UNDERGROUND.LOOT.PLATES);
-  const owned = plateTypes.filter(type => game.Game.owns(game.FORMS.plateForm(type)));
-  const reserved = [...new Set(save.under.slots.flatMap(slot => (slot.res?.loot || []).flat())
-    .filter(drop => drop.k === "plate").map(drop => drop.type))].sort();
-  return digest([VERSION, hash, timeZone, clock, shared, save.under.plates, owned, reserved]);
+export function trialContext(_request, { hash }) {
+  return digest([VERSION, hash]);
 }
 
 export function createTrialSimulation(context, entries, simulateBatch, persist) {
@@ -24,7 +25,7 @@ export function createTrialSimulation(context, entries, simulateBatch, persist) 
   return {
     stats,
     async simulateBatch(team, theme, start, seeds, tick) {
-      const batch = digest([context, team, theme.key, start]);
+      const batch = digest([context, teamFingerprint(team), theme.key, start]);
       const keys = seeds.map(seed => digest([batch, seed]));
       const runs = keys.map(key => cache.get(key));
       const missing = [];

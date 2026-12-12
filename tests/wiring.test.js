@@ -473,6 +473,28 @@ test("wiring：传说模拟器未安装时提示前往地下通道", async () =>
   await assert.rejects(context.requestLegend({}, [{ zone: 250, tier: 2, teams: [] }], 10, options), /请到「地下通道」安装本地模拟器/);
 });
 
+test("wiring：自动准备游戏脚本的进度会传给传说控制器", async () => {
+  const start = content.indexOf("async function runLegendPlans(");
+  const end = content.indexOf("async function computeLegendScan(", start);
+  const published = [];
+  const context = vm.createContext({
+    requestLegend: async (save, zones, seeds, options, onProgress) => {
+      onProgress({ stage: "prepare" });
+      return { 250: [] };
+    },
+  });
+  vm.runInContext(content.slice(start, end), context);
+  const plan = {
+    request: { zone: 250, tier: 2, teams: [] },
+    received: [],
+    finished: new Set(),
+    resultOf: rows => ({ tier: 2, teams: rows }),
+  };
+  const result = await context.runLegendPlans({}, [plan], 10, {}, update => published.push(update));
+  assert.deepEqual(published.map(update => ({ ...update })), [{ stage: "prepare" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { 250: { tier: 2, teams: [] } });
+});
+
 test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁的区域，按队发布结果", async () => {
   const requests = [];
   const progress = [];
@@ -752,4 +774,7 @@ test("wiring：地下模拟从面板发给本机，并校验页面客户端版�
   assert.match(content, /target\.closest\("\[data-under-compare\]"\)/);
   assert.match(content, /self\.PokecatchBattleData\.pokemon\[id\]\?\.name \|\| engine\.nameOf\(id\)/);
   assert.match(content, /const expedition = expeditionAt\(save, bay\)/);
+  const remaining = content.slice(content.indexOf("async function predictRemainingUnderground"),
+    content.indexOf("async function openUndergroundSetup"));
+  assert.match(remaining, /onProgress: progress =>/);
 });

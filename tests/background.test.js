@@ -80,6 +80,108 @@ test("地下通道模拟在未注册本地程序时返回安装提示", async ()
   assert.match(response.error, /安装.*模拟器/);
 });
 
+test("当前游戏脚本缺失时自动准备并重试一次", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const sent = [];
+  let predictions = 0;
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    sent.push(request);
+    if (request.action === "prepare") return { ok: true, ready: true, managed: true, progress: true };
+    predictions += 1;
+    return predictions === 1
+      ? { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" }
+      : { ok: true, result: { samples: 12 } };
+  };
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  const build = "4a1547283b";
+  const response = await background.create(chromeApi).handleMessage({
+    type: "underground:predict", runId, request: { mode: "legend", build },
+  }, sender);
+  assert.deepEqual(response, { ok: true, result: { samples: 12 } });
+  assert.deepEqual(sent, [
+    { mode: "legend", build },
+    { action: "prepare", build },
+    { mode: "legend", build },
+  ]);
+  assert.deepEqual(calls.messages, [{ tabId: 7, message: {
+    type: "underground:progress", runId, progress: { stage: "prepare" },
+  } }]);
+});
+
+test("原生端口同样自动准备当前游戏脚本", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const prepared = [];
+  let ports = 0;
+  chromeApi.runtime.connectNative = () => {
+    ports += 1;
+    const first = ports === 1;
+    return {
+      onMessage: { addListener(listener) {
+        queueMicrotask(() => listener(first
+          ? { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页" }
+          : { ok: true, result: { samples: 24 } }));
+      } },
+      onDisconnect: { addListener() {} },
+      postMessage() {},
+      disconnect() {},
+    };
+  };
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    prepared.push(request);
+    return { ok: true, ready: true, managed: true, progress: true };
+  };
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  const build = "4a1547283b";
+  const response = await background.create(chromeApi).handleMessage({
+    type: "underground:predict", runId, request: { mode: "remaining", build },
+  }, sender);
+  assert.deepEqual(response, { ok: true, result: { samples: 24 } });
+  assert.equal(ports, 2);
+  assert.deepEqual(prepared, [{ action: "prepare", build }]);
+  assert.deepEqual(calls.messages, [{ tabId: 7, message: {
+    type: "underground:progress", runId, progress: { stage: "prepare" },
+  } }]);
+});
+
+test("自动准备失败时保留错误并提示手动准备", async () => {
+  const { chromeApi } = makeChrome();
+  const sent = [];
+  let predictions = 0;
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    sent.push(request);
+    if (request.action === "prepare") return { ok: false, error: "无法下载该版本的官方游戏脚本" };
+    predictions += 1;
+    return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页" };
+  };
+  const response = await background.create(chromeApi).handleMessage({
+    type: "underground:predict", request: { mode: "legend", build: "4a1547283b" },
+  }, sender);
+  assert.equal(response.ok, false);
+  assert.equal(response.code, "bundle-required");
+  assert.match(response.error, /无法自动准备当前游戏版本/);
+  assert.match(response.error, /地下通道/);
+  assert.equal(predictions, 1);
+  assert.deepEqual(sent, [
+    { mode: "legend", build: "4a1547283b" },
+    { action: "prepare", build: "4a1547283b" },
+  ]);
+});
+
+test("缺少游戏版本指纹时不自动准备", async () => {
+  const { chromeApi, calls } = makeChrome();
+  const sent = [];
+  chromeApi.runtime.sendNativeMessage = async (host, request) => {
+    sent.push(request);
+    return { ok: false, code: "bundle-required", error: "缺少版本指纹" };
+  };
+  const response = await background.create(chromeApi).handleMessage({
+    type: "underground:predict", request: { mode: "legend" },
+  }, sender);
+  assert.deepEqual(response, { ok: false, code: "bundle-required", error: "缺少版本指纹" });
+  assert.deepEqual(sent, [{ mode: "legend" }]);
+  assert.deepEqual(calls.messages, []);
+});
+
 test("只有游戏顶层页面可打开扩展自己的模拟器安装页", async () => {
   const { chromeApi } = makeChrome();
   const opened = [];

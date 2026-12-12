@@ -126,6 +126,12 @@ test("legend panel：计算使用静态指示和确定型进度条", () => {
   assert.match(html, /<progress[^>]*value="0" max="1"/);
 });
 
+test("legend panel：自动准备游戏脚本时显示当前阶段", () => {
+  const html = components.legendPanel({ status: "computing", progress: { stage: "prepare" } });
+  assert.match(html, /正在准备当前游戏版本/);
+  assert.match(html, /<progress[^>]*value="0" max="1"/);
+});
+
 test("legend panel：扫描进度、取消、过期和错误状态", () => {
   const computing = components.legendPanel({ status: "computing", progress: { done: 2, total: 6 }, stale: true });
   assert.match(computing, /2 \/ 6 区/);

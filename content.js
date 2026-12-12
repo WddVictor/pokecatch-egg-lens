@@ -207,7 +207,6 @@
   let undergroundTheme = "flooded";
   let undergroundRunning = false;
   let undergroundReport = null;
-  let undergroundPlanMode = "climb";
   let undergroundPlanStatus = "idle";
   let undergroundPlanMessage = "";
   let undergroundPlans = null;
@@ -3009,6 +3008,10 @@
     const zones = plans.map(plan => plan.request);
     const byZone = new Map(plans.map(plan => [plan.request.zone, plan]));
     const rows = zones.length ? await requestLegend(save, zones, seeds, options, progress => {
+      if (progress?.stage === "prepare") {
+        publish({ stage: "prepare" });
+        return;
+      }
       const { zone, teamIndex, result } = progress;
       const plan = byZone.get(zone);
       if (!plan || !Number.isInteger(teamIndex) || teamIndex < 0) return;
@@ -3101,6 +3104,7 @@
     undergroundProgress = null;
     if (response.code === "setup-required") undergroundSetupState = "missing";
     else if (response.code === "bundle-required") undergroundSetupState = "prepare";
+    else if (response.ok) undergroundSetupState = "ready";
   }
 
   async function predictUnderground() {
@@ -3135,7 +3139,7 @@
     endUndergroundRun(response);
     const result = response.ok ? response.result : null;
     undergroundReport = { key: selection.key, result: result && {
-      ...result, theme: requestModel.themes[result.theme] || result.theme,
+      ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
     }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
     if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
   }
@@ -3174,6 +3178,10 @@
       request: {
         mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
+      onProgress: progress => {
+        undergroundProgress = progress;
+        if (undergroundPanelOpen()) renderRecommend(readSave());
+      },
     });
     undergroundPlanStatus = "idle";
     endUndergroundRun(response);
@@ -3194,9 +3202,11 @@
   function undergroundRemainingModel(save, prediction) {
     if (!save) return null;
     const themes = self.PokecatchUndergroundRequest.themes;
-    const result = undergroundPlans && { ...undergroundPlans, plans: Object.fromEntries(Object.entries(undergroundPlans.plans)
-      .map(([key, plan]) => [key, { ...plan, slots: plan.slots.map(slot => ({ ...slot, theme: themes[slot.theme] || slot.theme })) }])) };
-    return { empty: prediction.bays.filter(row => !row.occupied).length, mode: undergroundPlanMode, result,
+    const result = undergroundPlans && { ...undergroundPlans, plan: {
+      ...undergroundPlans.plan,
+      slots: undergroundPlans.plan.slots.map(slot => ({ ...slot, theme: themes[slot.theme] || slot.theme })),
+    } };
+    return { empty: prediction.bays.filter(row => !row.occupied).length, result,
       status: undergroundPlanStatus === "idle" && undergroundRunning ? "busy" : undergroundPlanStatus, message: undergroundPlanMessage,
       setup: undergroundSetupState, progress: undergroundProgress };
   }
@@ -3627,7 +3637,7 @@
 
   async function fillUndergroundSlot(bay) {
     if (undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
-    const slot = undergroundPlans?.plans[undergroundPlanMode]?.slots.find(row => row.bay === bay);
+    const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
     if (!slot) return;
     const validate = () => {
       const save = readSave();
@@ -4350,14 +4360,6 @@
       }
       if (target.closest("[data-under-setup]")) {
         void openUndergroundSetup();
-        return;
-      }
-      const underMode = target.closest("[data-under-mode]");
-      if (underMode) {
-        undergroundPlanMode = underMode.dataset.underMode === "loot" ? "loot" : "climb";
-        undergroundPlanMessage = "";
-        renderRecommend(readSave());
-        shadow.querySelector(`[data-under-mode="${undergroundPlanMode}"]`)?.focus({ preventScroll: true });
         return;
       }
       const underFill = target.closest("[data-under-fill]");

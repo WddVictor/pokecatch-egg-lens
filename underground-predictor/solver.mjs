@@ -127,6 +127,36 @@ function selectTeams(eligible, theme, game, legal, scoutLimit = SCOUT_LIMIT) {
   return [];
 }
 
+function clientTeam(roster, theme, game) {
+  const { Adventure, Game, Underground } = game;
+  if (typeof Adventure?.counterParts !== "function" || typeof Adventure?.counterTeam !== "function") return null;
+  const guards = Underground?.guardsOf?.(theme.key);
+  if (!Array.isArray(guards) || !guards.length) return null;
+  const byUid = new Map(roster.map(mon => [mon.uid, mon]));
+  const bySpecies = new Map();
+  for (const mon of roster) {
+    const value = guards.reduce((sum, id) => {
+      const parts = Adventure.counterParts(mon, { id, level: 100, boss: false });
+      return sum + (Number.isFinite(parts?.value) ? parts.value : 0);
+    }, 0) / guards.length;
+    const key = Game.speciesOf?.(mon) ?? Game.beingOf?.(mon) ?? mon.id;
+    const entry = { ...mon, uid: mon.uid, value, dot: 0, para: 0, legend: !!Game.isLegend?.(mon.id) };
+    if (!bySpecies.has(key) || entry.value > bySpecies.get(key).value) bySpecies.set(key, entry);
+  }
+  let pool = [...bySpecies.values()].sort((left, right) => right.value - left.value);
+  for (let attempt = 0; attempt < 4 && pool.length >= 3; attempt++) {
+    const team = Adventure.counterTeam(pool, 3).map(uid => byUid.get(uid)).filter(Boolean);
+    const valid = team.length === 3 && team.every((mon, index) =>
+      !Game.holdsOne?.(team.slice(0, index).map(member => member.uid), mon) &&
+      !team.slice(0, index).some(other => Game.teamApart?.(mon, other)));
+    if (valid) return team;
+    const drop = team.find(Boolean) ?? pool.at(-1);
+    if (!drop) break;
+    pool = pool.filter(row => row.uid !== drop.uid);
+  }
+  return null;
+}
+
 function availableMons(request, { Game, Underground }) {
   const day = Underground.dayKey?.(request.asOf) ?? new Date(request.asOf).toISOString().slice(0, 10);
   const under = Game.S.under || {};
@@ -142,35 +172,12 @@ function availableMons(request, { Game, Underground }) {
     .map(mon => [mon.uid, mon]));
 }
 
-function rewardsOf(loots, divisor = 1) {
-  const totals = { shards: 0, money: 0, geodes: [0, 0, 0, 0, 0], items: Object.create(null), fossils: 0, plates: 0 };
-  for (const loot of loots) {
-    totals.shards += loot.shards || 0;
-    totals.money += loot.money || 0;
-    totals.fossils += Array.isArray(loot.fossils) ? loot.fossils.length : (loot.fossils || 0);
-    totals.plates += Array.isArray(loot.plates) ? loot.plates.length : (loot.plates || 0);
-    totals.geodes.forEach((_, index) => { totals.geodes[index] += loot.geodes?.[index] || 0; });
-    for (const [id, count] of Object.entries(loot.items || {})) {
-      if (Number.isFinite(count)) totals.items[id] = (totals.items[id] ?? 0) + count;
-    }
-  }
-  for (const key of ["shards", "money", "fossils", "plates"]) totals[key] /= divisor;
-  totals.geodes = totals.geodes.map(count => count / divisor);
-  totals.items = Object.fromEntries(Object.entries(totals.items).map(([id, count]) => [id, count / divisor]));
-  return totals;
-}
-
-function compareRewards(left, right) {
-  const shards = right.shards - left.shards;
-  return Math.abs(shards) > 1e-9 ? shards : right.money - left.money;
-}
-
 function teamKey(team) {
-  return JSON.stringify(team.map(mon => mon.uid));
+  return JSON.stringify(team.map(mon => mon.uid).sort());
 }
 
 function summarizeRuns(runs) {
-  return { ...summary(runs.map(run => run.floors)), rewards: rewardsOf(runs.map(run => run.loot), runs.length) };
+  return summary(runs.map(run => typeof run === "number" ? run : run.floors));
 }
 
 function peakMedian(slots, limit) {
@@ -186,48 +193,47 @@ function peakMedian(slots, limit) {
   return low;
 }
 
-function bestCombinations(groups, remaining, record, limit) {
+function bestPlan(groups, remaining, limit) {
   const assigned = [];
   const used = new Set();
-  let climb;
-  let loot;
-  function visit(index, shards, money, misses) {
-    if (climb && assigned.length + Math.min(remaining - assigned.length, groups.length - index) < climb.slots.length) return;
-    if (index < groups.length && assigned.length < remaining) {
-      for (const slot of groups[index]) {
-        if (slot.team.some(mon => used.has(mon.uid))) continue;
-        for (const mon of slot.team) used.add(mon.uid);
-        assigned.push(slot);
-        visit(index + 1, shards + slot.rewards.shards, money + slot.rewards.money, misses * slot.cdf[record]);
-        assigned.pop();
-        for (const mon of slot.team) used.delete(mon.uid);
-      }
-      visit(index + 1, shards, money, misses);
+  let best = null;
+  function score() {
+    const peak = peakMedian(assigned, limit);
+    const average = assigned.reduce((sum, slot) => sum + slot.median, 0) / assigned.length;
+    const deepest = Math.max(...assigned.map(slot => slot.median));
+    return [assigned.length, peak ?? 0, average, deepest];
+  }
+  function better(left, right) {
+    for (let index = 0; index < left.length; index++) {
+      if (left[index] !== right[index]) return left[index] > right[index];
+    }
+    return false;
+  }
+  function visit(index) {
+    if (best && assigned.length + Math.min(remaining - assigned.length, groups.length - index) < best.score[0]) return;
+    if (index === groups.length || assigned.length === remaining) {
+      if (!assigned.length) return;
+      const current = score();
+      if (!best || better(current, best.score)) best = { score: current, slots: [...assigned] };
       return;
     }
-    const count = assigned.length;
-    const choice = { shards, money, recordChance: 1 - misses };
-    const recordDelta = loot ? compareRewards(choice, loot) : 0;
-    if (!loot || count > loot.slots.length || (count === loot.slots.length && recordDelta < -1e-9)) {
-      loot = { ...choice, slots: [...assigned] };
+    for (const slot of groups[index]) {
+      if (slot.team.some(mon => used.has(mon.uid))) continue;
+      for (const mon of slot.team) used.add(mon.uid);
+      assigned.push(slot);
+      visit(index + 1);
+      assigned.pop();
+      for (const mon of slot.team) used.delete(mon.uid);
     }
-    const chanceDelta = choice.recordChance - (climb?.recordChance ?? 0);
-    if (!climb || count > climb.slots.length || (count === climb.slots.length && chanceDelta >= -1e-9)) {
-      const peak = peakMedian(assigned, limit);
-      if (!climb || count > climb.slots.length || chanceDelta > 1e-9 || peak > climb.peak ||
-          (peak === climb.peak && compareRewards(choice, climb) < -1e-9)) {
-        climb = { ...choice, peak, slots: [...assigned] };
-      }
-    }
+    visit(index + 1);
   }
-  visit(0, 0, 0, 1);
-  const output = plan => ({
-    recordChance: plan.recordChance,
-    peakMedian: plan.peak ?? peakMedian(plan.slots, limit),
-    rewards: rewardsOf(plan.slots.map(slot => slot.rewards)),
-    slots: plan.slots.map(({ cdf, runs, ...slot }) => slot),
-  });
-  return { climb: output(climb), loot: output(loot) };
+  visit(0);
+  if (!best) return { slots: [], peakMedian: null, averageMedian: null };
+  return {
+    slots: best.slots.map(({ cdf, runs, ...slot }) => slot),
+    peakMedian: peakMedian(best.slots, limit),
+    averageMedian: best.slots.reduce((sum, slot) => sum + slot.median, 0) / best.slots.length,
+  };
 }
 
 function countRuns(report, stage, total) {
@@ -273,9 +279,13 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
     const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
     const limit = Math.min(available.length, remaining);
     const fallback = new Map();
+    const clientByBay = new Map();
     const reserved = new Set();
     for (const { bay, theme } of available) {
-      const [team] = selectTeams(roster.filter(mon => !reserved.has(mon.uid)), theme, game, legal, 1);
+      const availableRoster = roster.filter(mon => !reserved.has(mon.uid));
+      const recommended = clientTeam(availableRoster, theme, game);
+      const [team] = recommended ? [recommended] : selectTeams(availableRoster, theme, game, legal, 1);
+      clientByBay.set(bay, recommended);
       if (!team) continue;
       fallback.set(bay, team);
       for (const mon of team) reserved.add(mon.uid);
@@ -283,7 +293,14 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
     }
     const shortlists = [];
     for (const { bay, theme, start } of available) {
-      const options = new Map(selectTeams(roster, theme, game, legal, BATCH_SCOUT_LIMIT).map(team => [teamKey(team), team]));
+      const recommended = clientByBay.has(bay) ? clientByBay.get(bay) : clientTeam(roster, theme, game);
+      const options = new Map();
+      if (recommended) options.set(teamKey(recommended), recommended);
+      for (const team of selectTeams(roster, theme, game, legal, BATCH_SCOUT_LIMIT)) {
+        const key = teamKey(team);
+        if (options.size >= BATCH_SCOUT_LIMIT && !options.has(key)) break;
+        if (!options.has(key)) options.set(key, team);
+      }
       const alternatives = new Map();
       for (let depth = 0, excluded = new Set(); depth < limit; depth++) {
         const [team] = depth ? selectTeams(roster.filter(mon => !excluded.has(mon.uid)), theme, game, legal, 1) : options.values();
@@ -292,7 +309,7 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
         if (depth) alternatives.set(teamKey(team), team);
       }
       if (fallback.has(bay)) alternatives.set(teamKey(fallback.get(bay)), fallback.get(bay));
-      for (const [key, team] of alternatives) options.set(key, team);
+      for (const [key, team] of alternatives) if (!options.has(key)) options.set(key, team);
       const measure = async (team, kind, count, tick, runs = []) => {
         const seeds = Array.from({ length: count - runs.length }, (_, index) =>
           `egg-lens-bay-${bay}-${theme.key}-${start}-${kind}-${runs.length + index + 1}`);
@@ -305,13 +322,10 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
       const { options, measure, alternatives } = row;
       const scouted = await map(options, async ([key, team]) =>
         ({ key, team, ...summarizeRuns(await measure(team, "scout", 3, scout)) }));
-      const recordHits = row => row.floors.filter(floor => floor > record).length;
-      const byClimb = [...scouted].sort((left, right) => recordHits(right) - recordHits(left) || compare(left, right));
-      const byLoot = [...scouted].sort((left, right) => compareRewards(left.rewards, right.rewards) || compare(left, right));
-      const finalists = new Map([...byClimb.slice(0, BATCH_FINALISTS), ...byLoot.slice(0, BATCH_FINALISTS)]
-        .map(row => [row.key, row.team]));
+      const byRanked = [...scouted].sort(compare);
+      const finalists = new Map(byRanked.slice(0, BATCH_FINALISTS).map(row => [row.key, row.team]));
       for (const [key, team] of alternatives) finalists.set(key, team);
-      Object.assign(row, { finalists, byClimb, byLoot });
+      Object.assign(row, { finalists, byRanked });
     });
     function candidate(slot, runs) {
       const measured = summarizeRuns(runs);
@@ -322,16 +336,15 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
       return { bay: slot.bay, theme: slot.theme, start: slot.start, team: slot.team, ...measured, cdf, runs };
     }
     const trials = Math.min(request.seeds, BATCH_TRIALS);
-    for (const { bay, theme, finalists, byClimb, byLoot } of shortlists) {
+    for (const { bay, theme, finalists, byRanked } of shortlists) {
       for (const other of shortlists) {
         if (other.bay === bay || limit < 2) continue;
-        for (const [ranked, best] of [[byClimb, other.byClimb[0]], [byLoot, other.byLoot[0]]]) {
-          if (!best) continue;
-          const avoid = new Set(best.team.map(mon => mon.uid));
-          const alternative = ranked.find(row => row.team.every(mon => !avoid.has(mon.uid)))?.team ??
-            selectTeams(roster.filter(mon => !avoid.has(mon.uid)), theme, game, legal, 1)[0];
-          if (alternative) finalists.set(teamKey(alternative), alternative);
-        }
+        const best = other.byRanked[0];
+        if (!best) continue;
+        const avoid = new Set(best.team.map(mon => mon.uid));
+        const alternative = byRanked.find(row => row.team.every(mon => !avoid.has(mon.uid)))?.team ??
+          selectTeams(roster.filter(mon => !avoid.has(mon.uid)), theme, game, legal, 1)[0];
+        if (alternative) finalists.set(teamKey(alternative), alternative);
       }
     }
     const sample = countRuns(report, "sample", shortlists.reduce((sum, row) => sum + row.finalists.size * trials, 0));
@@ -345,34 +358,34 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
       else unavailable.push({ bay: shortlists[index].bay, reason: "team" });
     }
     if (trials < request.seeds && groups.length) {
-      const provisional = bestCombinations(groups, remaining, record, floorLimit);
+      const provisional = bestPlan(groups, remaining, floorLimit);
       const selected = new Map();
-      for (const plan of Object.values(provisional)) {
-        for (const slot of plan.slots) {
-          if (!selected.has(slot.bay)) selected.set(slot.bay, new Set());
-          selected.get(slot.bay).add(teamKey(slot.team));
-        }
+      for (const slot of provisional.slots) {
+        if (!selected.has(slot.bay)) selected.set(slot.bay, new Set());
+        selected.get(slot.bay).add(teamKey(slot.team));
       }
-      const refine = countRuns(report, "refine", [...selected.values()].reduce((sum, teams) => sum + teams.size, 0) * (request.seeds - trials));
-      groups = await map(groups.filter(group => selected.has(group[0].bay)), group => {
-        const { bay } = group[0];
-        const { measure } = shortlists.find(row => row.bay === bay);
-        return map(group.filter(slot => selected.get(bay).has(teamKey(slot.team))), async slot => {
-          const runs = await measure(slot.team.map(mon => byUid.get(mon.uid)), "final", request.seeds, refine, slot.runs);
-          return candidate(slot, runs);
+      if (selected.size) {
+        const refine = countRuns(report, "refine", [...selected.values()].reduce((sum, teams) => sum + teams.size, 0) * (request.seeds - trials));
+        groups = await map(groups.filter(group => selected.has(group[0].bay)), group => {
+          const { bay } = group[0];
+          const { measure } = shortlists.find(row => row.bay === bay);
+          return map(group.filter(slot => selected.get(bay).has(teamKey(slot.team))), async slot => {
+            const runs = await measure(slot.team.map(mon => byUid.get(mon.uid)), "final", request.seeds, refine, slot.runs);
+            return candidate(slot, runs);
+          });
         });
-      });
+      }
     }
   }
   report({ stage: "combine" });
-  const plans = bestCombinations(groups, remaining, record, floorLimit);
-  return { mode: "remaining", plans, available: available.map(row => row.bay), unavailable, record, remaining,
+  const plan = bestPlan(groups, remaining, floorLimit);
+  return { mode: "remaining", plan, available: available.map(row => row.bay), unavailable, record, remaining,
     samples: request.seeds, bundle: { hash, version }, timeZone: request.timeZone };
 }
 
 export async function solve(request, engine, report = () => {}) {
   if (request.mode === "remaining") return solveRemaining(request, engine, report);
-  const { game, simulate, setTime, hash, version } = engine;
+  const { game, simulate, simulateBatch, setTime, hash, version } = engine;
   const { Game, Underground, CONFIG } = game;
   const { expedition } = request;
   const themeKey = expedition ? expedition.theme : (request.theme ?? request.save.under.next?.[request.bay]);
@@ -389,7 +402,15 @@ export async function solve(request, engine, report = () => {}) {
   }
   const roster = availableMons(request, game);
   const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
-  const teamOptions = selectTeams(orderedTeam(roster.values()), theme, game, legal);
+  const rosterMons = orderedTeam(roster.values());
+  const recommended = clientTeam(rosterMons, theme, game);
+  const optionMap = new Map();
+  for (const team of [...(recommended ? [recommended] : []), ...selectTeams(rosterMons, theme, game, legal)]) {
+    if (!team) continue;
+    const key = teamKey(team);
+    if (!optionMap.has(key)) optionMap.set(key, team);
+  }
+  const teamOptions = [...optionMap.values()].slice(0, SCOUT_LIMIT);
   if (!teamOptions.length && !expedition) throw new Error("盒子里没有可派遣的合法三人队");
   if (request.bay !== undefined && !expedition) {
     const blocked = Underground.canSend(teamOptions[0].map(mon => mon.uid));
@@ -402,17 +423,19 @@ export async function solve(request, engine, report = () => {}) {
     `egg-lens-${settings.theme}-${settings.start}-${kind}-${index + 1}`);
   const scoutSeeds = seedsFor("scout", 3);
   const holdoutSeeds = seedsFor("final", request.seeds);
+  const map = simulateBatch ? (items, transform) => Promise.all(Array.from(items, transform)) : mapSequential;
+  const runBatch = simulateBatch ?? ((team, theme, start, seeds, tick) => mapSequential(seeds, async seed => {
+    const floors = await simulate(team, theme, start, seed);
+    tick();
+    return floors;
+  }));
   async function measure(team, seeds, tick) {
-    const floors = [];
-    for (const seed of seeds) {
-      floors.push(await simulate(team, theme, request.start, seed));
-      tick(request.bay);
-    }
+    const runs = await runBatch(team, theme, request.start, seeds, () => tick(request.bay));
+    const floors = runs.map(run => typeof run === "number" ? run : run.floors);
     return { team: team.map(describe), ...summary(floors) };
   }
-  const screened = [];
   const scout = countRuns(report, "scout", teamOptions.length * scoutSeeds.length);
-  for (const team of teamOptions) screened.push({ team, ...summary((await measure(team, scoutSeeds, scout)).floors) });
+  const screened = await map(teamOptions, async team => ({ team, ...summary((await measure(team, scoutSeeds, scout)).floors) }));
   screened.sort(compare);
   const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => roster.get(uid));
   const compareCurrent = expedition
@@ -420,10 +443,11 @@ export async function solve(request, engine, report = () => {}) {
       Number.isInteger(mon.level) && mon.level > 0) && new Set(selected.map(mon => mon.uid)).size === selected.length
     : selected?.every(Boolean) && legal(selected);
   const sample = countRuns(report, "sample", (Math.min(FINALISTS, screened.length) + Number(Boolean(compareCurrent))) * holdoutSeeds.length);
-  const finalists = [];
-  for (const { team } of screened.slice(0, FINALISTS)) finalists.push(await measure(team, holdoutSeeds, sample));
+  const finalistTeams = screened.slice(0, FINALISTS).map(({ team }) => team);
+  const measured = await map([...finalistTeams, ...(compareCurrent ? [selected] : [])], team => measure(team, holdoutSeeds, sample));
+  const finalists = measured.slice(0, finalistTeams.length);
   finalists.sort(compare);
-  const current = compareCurrent ? await measure(selected, holdoutSeeds, sample) : null;
+  const current = compareCurrent ? measured.at(-1) : null;
   report({ stage: "combine" });
   return {
     ...settings,
