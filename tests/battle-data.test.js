@@ -2,6 +2,20 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const data = require("../battle-data.js");
 
+test("battle-data：精英联盟五人、完成判定与阶级常量完整", () => {
+  const regions = data.league?.regions || {};
+  assert.deepEqual(Object.keys(regions).sort(), ["hoenn", "johto", "kalos", "kanto", "sinnoh", "unova"]);
+  const kanto = regions.kanto;
+  assert.equal(kanto.lastChapter, 13);
+  assert.equal(kanto.championBadge, "Maître");
+  assert.equal(kanto.championLeader, "Blue");
+  assert.deepEqual(kanto.members.map(({ leader }) => leader), ["Olga", "Aldo", "Agatha", "Peter", "Blue"]);
+  assert.deepEqual(kanto.members.map(({ champion }) => champion), [false, false, false, false, true]);
+  assert.deepEqual(kanto.members[0].team, [87, 91, 73, 80, 124, 131]);
+  assert.deepEqual(data.legendZones.ELITE.LEAGUE.POWER, { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 });
+  assert.deepEqual(data.legendZones.ELITE.LEAGUE.FRAMES, [5]);
+});
+
 test("battle-data：基础、形态、招式与配置完整", () => {
   assert.deepEqual(data.pokemon[3].types, ["grass", "poison"]);
   assert.ok(data.pokemon[3].learnAll.length > 10);
