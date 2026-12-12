@@ -42,6 +42,8 @@ export async function simulateLegendPool({ bundle, request, size = 6, onProgress
     asOf: request.asOf,
     build: request.build,
     timeZone: request.timeZone,
+    generate: request.generate,
+    candidates: request.candidates,
   };
   const results = {};
   let settled = false;
