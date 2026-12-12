@@ -36,6 +36,47 @@ function makeLeagueRequest(region, tier, ids) {
   };
 }
 
+test("本地模拟器隔离进程接收 league 请求", { skip: options.skip || process.platform !== "darwin" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);
+  const host = path.join(__dirname, "..", "underground-predictor", "predict.mjs");
+  const body = Buffer.from(JSON.stringify(request));
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(body.length);
+  const child = spawnSync(process.execPath, [host, "--native", "--bundle", bundle], { input: Buffer.concat([header, body]) });
+  assert.equal(child.status, 0, child.stderr.toString());
+  const response = JSON.parse(child.stdout.subarray(4));
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.result.results.kanto.length, 1);
+});
+
+test("本地模拟器并行处理联盟地区并报告进度", { skip: options.skip || process.platform !== "darwin" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);
+  request.regions.push({ ...request.regions[0], region: "unova" });
+  request.progress = true;
+  const body = Buffer.from(JSON.stringify(request));
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(body.length);
+  const child = spawnSync(process.execPath, [path.join(__dirname, "..", "underground-predictor", "predict.mjs"),
+    "--native", "--bundle", bundle], { input: Buffer.concat([header, body]) });
+  assert.equal(child.status, 0, child.stderr.toString());
+  const messages = [];
+  for (let offset = 0; offset < child.stdout.length;) {
+    const length = child.stdout.readUInt32LE(offset);
+    offset += 4;
+    messages.push(JSON.parse(child.stdout.subarray(offset, offset + length)));
+    offset += length;
+  }
+  const response = messages.at(-1);
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.result.results.kanto.length, 1);
+  assert.equal(response.result.results.unova.length, 1);
+  const progress = messages.filter(message => message.progress?.stage === "league").map(message => message.progress);
+  assert.deepEqual(new Set(progress.map(event => event.region)), new Set(["kanto", "unova"]));
+  assert.ok(progress.every(event => event.teamIndex === 0 && event.teamTotal === 1 && event.done === 1 && event.total === 1));
+});
+
 test("engine：league 模式加载 startLeague 并隔离存档", options, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);

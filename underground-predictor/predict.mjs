@@ -12,7 +12,7 @@ const MAX_OUTPUT = 1024 * 1024;
 const SIMULATION_WORKERS = 6;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../battle-data.js", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
   .map(file => fileURLToPath(new URL(file, import.meta.url)));
 
 async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {
@@ -132,7 +132,7 @@ async function runNative(input, { bundle, cache }) {
   if (managed && (!game || !await checkBundle(game, build))) {
     return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
   }
-  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode !== "legend" ? cache : null,
+  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode !== "legend" && mode !== "league" ? cache : null,
     cancelOnDisconnect === true);
 }
 

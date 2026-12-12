@@ -5,6 +5,7 @@ import requestShape from "../underground-request.js";
 import { loadEngine } from "./engine.mjs";
 import { simulateLegendPool } from "./legend-pool.mjs";
 import { simulateLegend, simulateLegendBatch } from "./legend-sim.mjs";
+import { simulateLeague, simulateLeagueBatch } from "./league-sim.mjs";
 import { createSimulationPool } from "./simulation-pool.mjs";
 import { normalizeRequest, solve } from "./solver.mjs";
 import { createTrialSimulation, trialContext } from "./trial-cache.mjs";
@@ -17,10 +18,11 @@ let lastProgress = 0;
 let trialSimulation;
 const report = progress => {
   const now = performance.now();
-  if (progress.stage !== "legend" && progress.completed > 0 && progress.completed < progress.total && now - lastProgress < 250) return;
+  const simulationProgress = progress.stage === "legend" || progress.stage === "league";
+  if (!simulationProgress && progress.completed > 0 && progress.completed < progress.total && now - lastProgress < 250) return;
   lastProgress = now;
   const message = { type: "progress", progress: trialSimulation ? { ...progress, cache: trialSimulation.stats } : progress };
-  if (progress.stage !== "legend") {
+  if (!simulationProgress) {
     emit(message);
     return;
   }
@@ -63,16 +65,20 @@ try {
   const payload = JSON.parse(readFileSync(0, "utf8"));
   const [bundle, size, cacheMode] = process.argv.slice(2);
   const input = cacheMode ? payload.request : payload;
-  const request = input.mode === "legend" ? input : normalizeRequest(input, wire, requestShape);
+  const request = input.mode === "legend" || input.mode === "league" ? input : normalizeRequest(input, wire, requestShape);
   if (request.timeZone) process.env.TZ = request.timeZone;
   const load = () => loadEngine(readFileSync(bundle, "utf8"), request);
-  if (request.mode === "legend") {
-    const batch = Array.isArray(request.zones);
-    if (batch && request.zones.length > 1) {
+  if (request.mode === "legend" || request.mode === "league") {
+    const league = request.mode === "league";
+    const entries = league ? request.regions : request.zones;
+    const batch = Array.isArray(entries);
+    if (batch && entries.length > 1) {
       const result = await simulateLegendPool({ bundle, request, size: 6, onProgress: report });
       emitLegendResult(result, request);
     } else {
-      const simulate = batch ? simulateLegendBatch : simulateLegend;
+      const simulate = league
+        ? (batch ? simulateLeagueBatch : simulateLeague)
+        : (batch ? simulateLegendBatch : simulateLegend);
       const hostPid = Number(process.env.POKECATCH_HOST_PID);
       const engine = load();
       const result = await simulate({ ...engine, runLegendTrial(seed, fight) {
