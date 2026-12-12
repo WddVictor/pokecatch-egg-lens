@@ -1253,7 +1253,7 @@
         const teams = (result?.teams || []).slice(0, candidates);
         const metrics = entry => {
           const failedMember = members[entry.mostCommonFurthest - 1];
-          const failure = failedMember?.champion ? "冠军" : failedMember?.leader || `第 ${entry.mostCommonFurthest} 位`;
+          const failure = failedMember?.champion ? "冠军" : `第 ${entry.mostCommonFurthest} 位`;
           return `全通 ${esc(entry.clears)}/${esc(entry.seeds)} · ${entry.clears < entry.seeds
             ? `最常倒在${esc(failure)}` : `最差血量 ${trimPct(entry.worstHp)}`}`;
         };

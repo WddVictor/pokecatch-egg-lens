@@ -39,6 +39,18 @@ test("league panel：已全通不提供扫描和填入", () => {
   assert.doesNotMatch(html, /data-league-(?:recommend|evaluate|fill)/);
 });
 
+test("league panel：六人联盟按实际位置区分第五位与冠军", () => {
+  const members = ["甲", "乙", "丙", "丁", "戊", "己"].map((leader, index) => ({ leader, type: "ice", champion: index === 5 }));
+  const team = { team: [{ uid: "a", id: 1, level: 10 }], clears: 9, seeds: 10, mostCommonFurthest: 5 };
+  const model = {
+    tab: "league", targets: [{ region: "unova", nextTier: 1, open: true, members }],
+    results: { unova: { tier: 1, teams: [team] } },
+  };
+  assert.match(components.leaguePanel(model), /最常倒在第 5 位/);
+  const champion = { ...team, mostCommonFurthest: 6 };
+  assert.match(components.leaguePanel({ ...model, results: { unova: { tier: 1, teams: [champion] } } }), /最常倒在冠军/);
+});
+
 test("league panel：六名成员、全通血量与所选阶结果", () => {
   const members = ["甲", "乙", "丙", "丁", "戊", "己"].map((leader, index) => ({ leader, type: "ice", champion: index === 5 }));
   const team = { team: [{ uid: "a", id: 1, level: 10 }], clears: 10, seeds: 10, worstHp: 0.18 };
