@@ -7,6 +7,10 @@ const {
   renderBrief,
 } = require("../.agents/skills/pokecatch-growth-plan/scripts/plan.cjs");
 const { growthRouteFingerprint } = require("../.agents/skills/pokecatch-growth-plan/scripts/check-sources.cjs");
+const { buildRouteFromGuide } = require("../.agents/skills/pokecatch-growth-plan/scripts/guide-route.cjs");
+const { makeGuide } = require("./helpers/growth-guide.js");
+
+const ROUTE = buildRouteFromGuide(makeGuide());
 
 function mon(id, uid, level, rank = 0, extra = {}) {
   return { id, uid, level, rank, ...extra };
@@ -70,7 +74,7 @@ function syntheticSave() {
 }
 
 test("growth plan resolves every reported name through data.js", () => {
-  const plan = buildPlan(syntheticSave());
+  const plan = buildPlan(syntheticSave(), ROUTE);
   const entries = [
     ...plan.ranks.r5,
     ...plan.ranks.r4,
@@ -86,14 +90,14 @@ test("growth plan resolves every reported name through data.js", () => {
 });
 
 test("growth plan counts R5 per individual, not per species", () => {
-  const plan = buildPlan(syntheticSave());
+  const plan = buildPlan(syntheticSave(), ROUTE);
   const r5 = plan.ranks.r5.map((entry) => entry.id).sort((a, b) => a - b);
   assert.deepEqual(r5, [130, 376, 462]);
   assert.equal(new Set(plan.ranks.r5.map((entry) => entry.uid)).size, plan.ranks.r5.length);
 });
 
 test("growth plan reports chapter 1 upgrades and chapter 3 Genesect blocker", () => {
-  const plan = buildPlan(syntheticSave());
+  const plan = buildPlan(syntheticSave(), ROUTE);
   assert.equal(plan.chapters[0].upgrades.filter((upgrade) => upgrade.done).length, 3);
   assert.equal(plan.chapters[0].status, "partial");
   assert.equal(plan.chapters[1].status, "partial");
@@ -103,7 +107,7 @@ test("growth plan reports chapter 1 upgrades and chapter 3 Genesect blocker", ()
 });
 
 test("growth plan recommends hard gates and renders a brief report", () => {
-  const plan = buildPlan(syntheticSave());
+  const plan = buildPlan(syntheticSave(), ROUTE);
   const titles = plan.nextSteps.map((step) => step.title);
   assert.equal(titles.some((title) => title.includes(nameOf(649))), true);
   assert.equal(titles.some((title) => title.includes("精英联盟")), true);

@@ -3,15 +3,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
+const routeSource = require("./route-source.cjs");
+const guideRoute = require("./guide-route.cjs");
 
 const ROOT = path.resolve(__dirname, "../../../..");
-const ROUTE_PATH = path.resolve(__dirname, "../references/growth-route.json");
 const CACHE_DIR = path.resolve(__dirname, "../tmp");
 const CACHE_PATH = path.join(CACHE_DIR, "sources.json");
 const CACHE_SCHEMA = 1;
 const DEFAULT_MAX_AGE_MS = 5 * 60 * 1000;
 const GUIDE_ORIGIN = "https://eeeeeeeedison.github.io";
-const route = JSON.parse(fs.readFileSync(ROUTE_PATH, "utf8"));
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -84,7 +84,7 @@ function checkClient() {
   return JSON.parse(output).live || {};
 }
 
-async function checkGuide() {
+async function checkGuide(route) {
   const html = await fetchText(route.source);
   const appMatch = /src="(\/pokecatch-online-guide\/assets\/app\.[^"]+\.js)"/.exec(html);
   if (!appMatch) throw new Error("Missing guide app bundle");
@@ -97,11 +97,12 @@ async function checkGuide() {
   };
 }
 
-function referenceFingerprint() {
+function referenceFingerprint(resolved) {
+  if (!resolved?.route || !resolved.path) return null;
   return {
-    path: ROUTE_PATH,
-    sha256: sha256(fs.readFileSync(ROUTE_PATH)),
-    checked: route.checked || null,
+    path: resolved.path,
+    sha256: sha256(fs.readFileSync(resolved.path)),
+    checked: resolved.route.checked || null,
   };
 }
 
@@ -111,8 +112,10 @@ function compare(previous, current, keys) {
 }
 
 async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } = {}) {
+  const cached = routeSource.getCachedRoute();
+  const resolved = cached?.route ? cached : await guideRoute.ensureLatestRoute();
   const previous = readCache();
-  const reference = referenceFingerprint();
+  const reference = referenceFingerprint(resolved);
   const result = {
     ok: true,
     status: "error",
@@ -142,7 +145,8 @@ async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } =
     result.errors.push(`client: ${error.message}`);
   }
   try {
-    result.guide.live = await checkGuide();
+    if (resolved.route) result.guide.live = await checkGuide(resolved.route);
+    else result.errors.push(`guide: ${resolved.error || "路线参考不可用"}`);
   } catch (error) {
     result.errors.push(`guide: ${error.message}`);
   }
@@ -200,7 +204,11 @@ function summary(result) {
   } else {
     lines.push("攻略：无法核对");
   }
-  lines.push(`参考：${path.basename(result.reference.path)} / SHA ${short(result.reference.sha256)} / checked ${result.reference.checked || "?"}`);
+  if (result.reference) {
+    lines.push(`路线产物：${path.basename(result.reference.path)} / SHA ${short(result.reference.sha256)} / checked ${result.reference.checked || "?"}`);
+  } else {
+    lines.push(`路线产物：未找到已生成的 tmp/growth-route.json`);
+  }
   lines.push(`缓存：${result.cachePath}${result.usedCache ? `（${Math.round((result.cacheAgeMs || 0) / 60000)} 分钟前）` : "（已刷新）"}`);
   if (result.cacheError) lines.push(`缓存写入失败：${result.cacheError}`);
   if (result.errors.length) lines.push(`错误：${result.errors.join("；")}`);

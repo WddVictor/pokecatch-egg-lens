@@ -5,9 +5,10 @@ const vm = require("node:vm");
 const { execFileSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "../../../..");
-const ROUTE_PATH = path.resolve(__dirname, "../references/growth-route.json");
 const SAVE_KEY = "gachamon-save-v1";
 const { checkSources, summary: sourceSummary } = require("./check-sources.cjs");
+const routeSource = require("./route-source.cjs");
+const guideRoute = require("./guide-route.cjs");
 
 function loadData() {
   const context = { self: {} };
@@ -19,7 +20,8 @@ function loadData() {
 const DATA = loadData();
 const engine = require(path.join(ROOT, "engine.js"));
 const parser = engine.create(DATA);
-const route = JSON.parse(fs.readFileSync(ROUTE_PATH, "utf8"));
+let route = null;
+let routeState = null;
 
 function nameOf(id) {
   const numeric = Number(id);
@@ -153,7 +155,11 @@ function chapterStatus(gates, blocker) {
   return { status, passed, known: known.length, unknown, gates, blocker: blocker || null };
 }
 
-function buildPlan(save) {
+function buildPlan(save, routeData = route) {
+  if (!routeData) {
+    throw new Error("路线产物未就绪；请联网运行一次以生成 tmp/growth-route.json。");
+  }
+  route = routeData;
   const owned = collectOwned(save);
   const byId = groupById(owned);
   const elite = save.elite || {};
@@ -488,6 +494,7 @@ function buildPlan(save) {
     },
     chapters,
     nextSteps,
+    route: routeState,
   };
 }
 
@@ -535,9 +542,20 @@ function freshnessText(plan) {
   const parts = [
     `客户端 v${sources.client.live.version || "?"} / SHA ${sources.client.live.appSha256.slice(0, 12)}（${clientState}）`,
     `攻略 SHA ${sources.guide.live.growthRouteDataSha256.slice(0, 12)}（${guideState}）`,
-    `参考 SHA ${sources.reference.sha256.slice(0, 12)}`,
+    `路线 SHA ${sources.reference ? sources.reference.sha256.slice(0, 12) : "?"}`,
   ];
   return `数据：${parts.join("；")}`;
+}
+
+function routeText(state) {
+  if (!state) return "未核对最新攻略（--no-check）";
+  const file = state.path ? path.relative(ROOT, state.path) : "?";
+  if (state.latest == null) {
+    return `使用已生成产物（${file}，未核对最新）`;
+  }
+  return state.regenerated
+    ? `已按最新攻略重新生成（${file}）`
+    : `最新（${file}）`;
 }
 
 function renderBrief(plan) {
@@ -553,6 +571,7 @@ function renderBrief(plan) {
     lines.push(`- **卡点**：第 ${blocker.n} 章（${labels.join(" / ") || "关键门槛"}）`);
   }
   lines.push(`- **数据**：${freshnessText(plan).replace(/^数据：/, "")}`);
+  lines.push(`- **路线**：${routeText(plan.route)}`);
   lines.push(`- **Box**：${plan.core.presentCount}/${plan.core.total} 核心；R5：${plan.ranks.r5.map((entry) => entry.name).join("、") || "暂无"}`);
   lines.push("");
   lines.push("**下一步**");
@@ -563,7 +582,7 @@ function renderBrief(plan) {
   lines.push(`**攻略**：[养成路线 · 第 ${current.n} 章](${guideLink()})（页面内选择第 ${current.n} 章标签）`);
   if (plan.sources && (plan.sources.client.changed || plan.sources.guide.changed)) {
     lines.push("");
-    lines.push("> 客户端或攻略有更新；先复核 `references/growth-route.json` 的章节目标。");
+    lines.push("> 客户端或攻略有更新；先复核 `references/growth-route.json`（或 `tmp/growth-route.json` 缓存）的章节目标。");
   } else if (plan.sources?.status === "first-run") {
     lines.push("");
     lines.push("> 已生成指纹缓存 `tmp/sources.json`；下次运行会对比是否有更新。");
@@ -578,6 +597,21 @@ function renderMarkdown(plan) {
   lines.push(`存档：${plan.trainer.name || "?"}${plan.trainer.tag ? ` #${plan.trainer.tag}` : ""} · ${formatTime(plan.updatedAt)}`);
   lines.push(`Box：${plan.box.owned} 个体 / ${plan.box.species} 种 / ${plan.box.level100} 只 Lv100 / ${plan.box.shiny} 只闪光`);
   lines.push(freshnessText(plan));
+  lines.push(`路线：${routeText(plan.route)}`);
+  lines.push("");
+  lines.push("## 路线数据");
+  if (!plan.route) {
+    lines.push("- 未核对最新攻略（--no-check）");
+  } else {
+    lines.push(`- 状态：${routeText(plan.route)}`);
+    if (plan.route.guideFingerprint) {
+      lines.push(`- 攻略指纹：\`${plan.route.guideFingerprint}\``);
+    }
+    if (plan.route.guideGeneratedAt) {
+      lines.push(`- 攻略生成时间：${plan.route.guideGeneratedAt}`);
+    }
+    if (plan.route.warning) lines.push(`- 警告：${plan.route.warning}`);
+  }
   lines.push("");
   lines.push("## 数据新鲜度");
   if (!plan.sources) {
@@ -597,7 +631,11 @@ function renderMarkdown(plan) {
         : "与上次一致";
     lines.push(`- 客户端：SHA \`${plan.sources.client.live.appSha256}\` / ${clientState}`);
     lines.push(`- 攻略：SHA \`${plan.sources.guide.live.growthRouteDataSha256}\` / ${guideState}`);
-    lines.push(`- 参考：SHA \`${plan.sources.reference.sha256}\` / checked ${plan.sources.reference.checked || "?"}`);
+    lines.push(
+      plan.sources.reference
+        ? `- 路线产物：SHA \`${plan.sources.reference.sha256}\` / checked ${plan.sources.reference.checked || "?"}`
+        : "- 路线产物：未找到 `tmp/growth-route.json`。",
+    );
     lines.push(`- 缓存：\`${plan.sources.cachePath}\`${plan.sources.usedCache ? "（使用缓存）" : "（已刷新）"}`);
     if (plan.sources.cacheError) lines.push(`- 缓存写入失败：${plan.sources.cacheError}`);
   }
@@ -688,10 +726,20 @@ async function main() {
     console.log(usage());
     return;
   }
+  const resolved = args.includes("--no-check")
+    ? await routeSource.ensureRoute()
+    : await guideRoute.ensureLatestRoute();
+  if (!resolved.route) throw new Error(resolved.error);
+  route = resolved.route;
+  routeState = guideRoute.routeStatus(resolved);
   if (args.includes("--check")) {
     const sources = await checkSources({ refresh: args.includes("--refresh") });
-    if (args.includes("--json")) console.log(JSON.stringify(sources, null, 2));
-    else console.log(sourceSummary(sources));
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ ...sources, route: routeState }, null, 2));
+    } else {
+      console.log(sourceSummary(sources));
+      console.log(`路线：${routeText(routeState)}`);
+    }
     return;
   }
   const saveIndex = args.indexOf("--save");

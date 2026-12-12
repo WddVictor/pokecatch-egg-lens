@@ -33,7 +33,8 @@ node .agents/skills/pokecatch-growth-plan/scripts/plan.cjs --json
 ```
 
 `--check` only reports the current client/guide fingerprints. The normal
-report also checks by default; `--no-check` keeps it offline.
+report also fetches and compiles the latest route. `--no-check` reuses the
+existing compiled artifact offline.
 
 ## Data freshness
 
@@ -48,13 +49,19 @@ fingerprints for:
   guide's app bundle.
 
 The report prints short hashes and one of `首次记录 / 与上次一致 / 有更新`.
-`references/growth-route.json` remains the committed chapter reference; the
-report also prints its file SHA-256 and `checked` date. If the client or guide
-changed, treat the chapter targets as stale: review the guide, update the
-reference, then re-run the test.
 
-The skill never commits `tmp/` or `output/`; both are ignored by the skill's
-`.gitignore`. Deleting them is safe; the next run regenerates them.
+There is no committed route reference. On every default run the skill fetches
+the growth-route page's source data from
+`EEEEEEEEdison/pokecatch-online-guide` (`docs/.vitepress/data/growth-route.json`
+on `main`), compiles the seven-chapter reference, and writes it to
+`tmp/growth-route.json`. The plan always uses the freshly compiled artifact. If
+the guide cannot be fetched or the data shape is unsupported, the command fails
+with a clear error; it never falls back to stale data. `--no-check` reuses the
+existing `tmp/growth-route.json` artifact without network access, and fails if
+it has not been generated yet.
+
+`tmp/` is gitignored and is the only place generated files are written.
+Deleting it is safe; the next default run rebuilds it.
 
 The guide is a single-page chapter-tab layout, not one URL per chapter. The
 report links to the growth-route page with the `#养成路线` anchor and tells the
@@ -91,10 +98,11 @@ historical raid or zone teams; those are not treated as owned R5 individuals.
 The default is a short report:
 
 1. Current growth chapter and the earliest hard blocker.
-2. Client/guide fingerprint status.
-3. Core-54 count and actual R5 individuals.
-4. Four highest-priority next actions.
-5. Guide link with the chapter to select.
+2. Route artifact status (`tmp/growth-route.json`, fresh or rebuilt).
+3. Client/guide fingerprint status.
+4. Core-54 count and actual R5 individuals.
+5. Four highest-priority next actions.
+6. Guide link with the chapter to select.
 
 Use `--full` for the complete seven-chapter table, R2+ list, core-54 missing
 list, and chapter 1 upgrade checklist. Use `--json` for structured output.
@@ -106,8 +114,9 @@ list, and chapter 1 upgrade checklist. Use `--json` for structured output.
   or a save file.
 - Do not write the save, click game buttons, or call game APIs.
 - Do not commit save snapshots. Use `/tmp` for `--save` files.
-- If the guide changes, update `references/growth-route.json` and re-run the
-  test below.
+- Never hand-edit `tmp/growth-route.json`; it is rebuilt from the latest guide.
+- If the guide changes, do not patch data by hand. Re-run the default command
+  so the artifact is recompiled, then run the tests below.
 
 ## Verify
 
