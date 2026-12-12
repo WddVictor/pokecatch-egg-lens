@@ -73,12 +73,15 @@ test("league sim：leagueEliteDone 才算全通，不把第一次 victory 当结
     mon.hpMult = 100;
   }
   const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
-  const { Adventure } = engine.game;
+  const { Adventure, Game } = engine.game;
   const step = Adventure.step;
   let terminal = false;
+  let turns = 0;
   Adventure.step = () => {
     assert.equal(terminal, false, "must stop before normal league chapters");
+    const battle = Game.S.adv.battle;
     const events = step();
+    if (events.some(event => event.type === "victory")) turns += battle.turn;
     terminal = events.some(event => event.type === "leagueEliteDone");
     return events;
   };
@@ -88,6 +91,7 @@ test("league sim：leagueEliteDone 才算全通，不把第一次 victory 当结
   assert.equal(row.runs[0].cleared, true);
   assert.equal(row.runs[0].battlesWon, 5);
   assert.equal(row.runs[0].furthest, 5);
+  assert.equal(row.runs[0].turns, turns);
 });
 
 test("league sim：客户端候选不超过 6 只且传说不超过 1 只", options, async () => {
@@ -121,10 +125,25 @@ test("league sim：合众全通六名成员，重复种子复现且沙箱不修�
   request.save.adv.unlocked = 1;
   const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
   const snapshot = JSON.stringify([request, engine.game.Game.S]);
+  const { Adventure, Game } = engine.game;
+  const step = Adventure.step;
+  const turnsByRun = [];
+  let turns = 0;
+  Adventure.step = () => {
+    const battle = Game.S.adv.battle;
+    const events = step();
+    if (events.some(event => event.type === "victory")) turns += battle.turn;
+    if (events.some(event => event.type === "leagueEliteDone")) {
+      turnsByRun.push(turns);
+      turns = 0;
+    }
+    return events;
+  };
   const result = await simulateLeagueBatch(engine, request);
   const [row] = result.results.unova;
   assert.equal(row.clears, 2);
   assert.equal(row.mostCommonFurthest, 6);
+  assert.deepEqual(row.runs.map(run => run.turns), turnsByRun);
   for (const run of row.runs) {
     assert.equal(run.cleared, true);
     assert.equal(run.battlesWon, 6);
@@ -165,7 +184,7 @@ test("league sim：合众第六位僵局使用 defeat.before，汇总每场血�
       const maxHp = party.reduce((sum, mon) => sum + Game.maxHp(mon), 0);
       hp.push(party.reduce((sum, mon) => sum
         + (outcome.type === "defeat" ? outcome.before[mon.uid] : Game.curHp(mon)), 0) / maxHp);
-      turns += battle.turn + 1;
+      turns += battle.turn;
       terminal = outcome.type === "defeat";
       if (terminal) {
         assert.equal(outcome.reason, "stall");

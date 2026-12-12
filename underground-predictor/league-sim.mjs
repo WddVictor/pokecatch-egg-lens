@@ -46,7 +46,7 @@ function fightLeague(game, region, tier, order, seed) {
       if (event.type === "victory" || event.type === "defeat") {
         hp.push(party.reduce((sum, mon) => sum
           + (event.type === "defeat" ? event.before[mon.uid] : Game.curHp(mon)), 0) / maxHp);
-        turns += battle.turn + 1;
+        turns += battle.turn;
         if (event.type === "victory") battlesWon += 1;
       }
       if (event.type === "leagueEliteDone" || event.type === "defeat") {
