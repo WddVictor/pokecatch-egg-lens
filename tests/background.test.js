@@ -145,6 +145,43 @@ test("原生端口同样自动准备当前游戏脚本", async () => {
   } }]);
 });
 
+test("联盟请求在准备脚本期间取消后不会重新打开原生端口", async () => {
+  const { chromeApi } = makeChrome();
+  const { promise: preparing, resolve: markPreparing } = Promise.withResolvers();
+  const { promise: prepared, resolve: finishPreparation } = Promise.withResolvers();
+  let ports = 0;
+  let disconnected = 0;
+  chromeApi.runtime.connectNative = () => {
+    ports++;
+    return {
+      onMessage: { addListener(listener) {
+        queueMicrotask(() => listener(ports === 1 ? { ok: false, code: "bundle-required" } : { ok: true }));
+      } },
+      onDisconnect: { addListener() {} },
+      postMessage() {},
+      disconnect() { disconnected++; },
+    };
+  };
+  const build = "4a1547283b";
+  chromeApi.runtime.sendNativeMessage = (_host, request) => {
+    markPreparing(request);
+    return prepared;
+  };
+  const manager = background.create(chromeApi);
+  const run = { type: "underground:predict", runId: "3f62ca49-7121-444f-8ec0-4d1c77f72f04",
+    request: { mode: "league", build } };
+  const pending = manager.handleMessage(run, sender);
+  assert.deepEqual(await preparing, { action: "prepare", build });
+  assert.equal(disconnected, 1);
+  const cancel = { ...run, cancel: true };
+  const acknowledgement = await manager.handleMessage(cancel, sender);
+  finishPreparation({ ok: true, ready: true });
+  assert.deepEqual(await pending, { ok: false, code: "cancelled" });
+  assert.deepEqual(acknowledgement, { ok: true, cancelled: true });
+  assert.equal(ports, 1);
+  assert.deepEqual(await manager.handleMessage(cancel, sender), { ok: true, cancelled: false });
+});
+
 test("自动准备失败时保留错误并提示手动准备", async () => {
   const { chromeApi } = makeChrome();
   const sent = [];

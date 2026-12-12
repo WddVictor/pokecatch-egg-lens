@@ -110,6 +110,7 @@
     const publishTo = publish => (progress, partial) => publish(progress, partial && resultsOf(partial, true));
     const controller = self.PokecatchLegendController.create({
       targets: leagueModel.targets,
+      retainHistory: true,
       signature: (save, asOf) => `${gameBuild()}:${leagueModel.simulationSignature(save, asOf ?? Date.now())}`,
       computeScan: async (save, settings, publish, options) => resultsOf(await computeLeagueScan(save, settings,
         publishTo(publish), { ...options, cached: resultsOf(options.cached, false) }), true),
@@ -3197,7 +3198,7 @@
     const { action, asOf, signal, build = gameBuild() } = options;
     signal.throwIfAborted();
     const target = leagueModel.targets(save, asOf).find(row => row.region === region);
-    if (!target?.members?.length || !Number.isInteger(tier) || tier < 1 || tier > target.nextTier) {
+    if (!target?.members?.length || target.complete || tier !== target.nextTier) {
       throw new Error("此联盟地区或精英阶当前不可用");
     }
     const plan = planLeagueRegion(save, region, tier, settings, action);
@@ -3227,7 +3228,7 @@
     return Object.fromEntries(plans.map(({ request: { region }, resultOf }) => [region, resultOf(rows[region] ?? [])]));
   }
 
-  async function computeLeagueScan(save, settings, publish, { asOf, signal, cached = {} }) {
+  async function computeLeagueScan(save, settings, publish, { asOf, signal, cached = {}, force = false }) {
     signal.throwIfAborted();
     const targets = leagueModel.targets(save, asOf).filter(target => target.members?.length && !target.complete
       && (!settings.region || settings.region === "all" || target.region === settings.region));
@@ -3236,11 +3237,14 @@
     for (const { region, nextTier } of targets) {
       signal.throwIfAborted();
       const hit = cached[region];
-      if (hit && (hit.tier ?? nextTier) === nextTier && Array.isArray(hit.teams)) {
-        reusable[region] = hit;
+      const matching = (hit?.tier ?? nextTier) === nextTier ? hit : undefined;
+      if (!force && Array.isArray(matching?.teams)) {
+        reusable[region] = matching;
         continue;
       }
-      plans.push(planLeagueRegion(save, region, nextTier, settings, "scan"));
+      const plan = planLeagueRegion(save, region, nextTier, settings, "scan");
+      const { resultOf } = plan;
+      plans.push({ ...plan, resultOf: rows => ({ ...matching, ...resultOf(rows) }) });
       if (plans.length % 4 === 0) await delay(0);
     }
     publish({ stage: "league", done: Object.keys(reusable).length, total: targets.length });
@@ -3265,7 +3269,7 @@
   async function refreshLeague() {
     if (!leaguePanelOpen()) return;
     leagueController.updateSave(readSave());
-    const pending = leagueController.scan();
+    const pending = leagueController.scan({ force: true });
     renderLeagueIfOpen();
     await pending;
     renderLeagueIfOpen();
@@ -3432,8 +3436,9 @@
       leagueController.updateSave(save);
       const snapshot = leagueController.snapshot();
       const region = snapshot.settings?.region || "all";
-      model = { ...snapshot, tab: "league", regionNames: dexRegions,
-        targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
+      const targets = region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region);
+      const currentTeams = Object.fromEntries(targets.map(({ region }) => [region, leagueModel.currentTeam(save, region)]));
+      model = { ...snapshot, tab: "league", regionNames: dexRegions, targets, currentTeams,
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else {
       model = recommendModel(save);

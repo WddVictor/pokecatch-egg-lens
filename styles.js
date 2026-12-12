@@ -744,6 +744,9 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .league-members{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
 .league-member{padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:10px}
 .league-champion{border-color:#806a38;color:#e9c77f}
+.league-summary-members,.league-summary-member,.league-member-roster{display:flex;align-items:center;gap:2px}
+.league-summary-members,.league-member-roster{flex-wrap:wrap}
+.league-row>summary .league-champion{color:#e9c77f}
 .league-view button:disabled,.league-view select:disabled{opacity:.55;cursor:default}
 .legend-boss,.legend-gem{flex:none;object-fit:contain;image-rendering:pixelated}
 .legend-boss{width:26px;height:26px}

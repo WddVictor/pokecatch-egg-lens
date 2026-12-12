@@ -18,10 +18,8 @@
   }
 
   function regionDone(save, entry) {
-    const leaderKey = `${entry.lastChapter}:${entry.championLeader}`;
     return (save.adv?.unlocked ?? 0) > entry.lastChapter
-      || list(save.adv?.badges).includes(entry.championBadge)
-      || Boolean(save.adv?.paidLeaders?.[leaderKey]);
+      || list(save.adv?.badges).includes(entry.championBadge);
   }
 
   function create({ data }) {

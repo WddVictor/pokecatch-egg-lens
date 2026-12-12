@@ -28,7 +28,8 @@ test("targets require access and completion and retain completed regions", () =>
   assert.equal(rows[0].complete, false);
   assert.equal(rows[0].open, true);
   const paid = model.targets(save({ adv: { unlocked: 0, badges: ["Forêt"], paidLeaders: { "13:Blue": 1 } } }));
-  assert.equal(paid.some((row) => row.region === "kanto"), true);
+  assert.deepEqual(paid, []);
+  assert.deepEqual(model.targets(save({ adv: { unlocked: 13, badges: ["Forêt"] } })), []);
   assert.equal(model.targets(save({ adv: { badges: ["Forêt", "Maître"] } }))[0].region, "kanto");
   const done = model.targets(save({ eliteLeague: { kanto: { t: 5 } } }))[0];
   assert.equal(done.complete, true);

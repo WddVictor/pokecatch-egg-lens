@@ -17,7 +17,7 @@
     return bounded(name, value, fallback);
   }
 
-  function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, cache, onChange }) {
+  function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, cache, onChange, retainHistory = false }) {
     let save = null;
     let saveKey = null;
     let targetRows = [];
@@ -143,6 +143,12 @@
       return result.tier ?? rows.find(row => String(row.zone) === String(zone))?.nextTier;
     }
 
+    function isHistorical(entry) {
+      if (!retainHistory) return false;
+      const target = targetRows.find(row => String(row.zone) === String(entry.zone));
+      return target && (target.complete || entry.tier < target.nextTier);
+    }
+
     function snapshot() {
       const key = contextKey();
       let stale = scanKey !== null && scanKey !== key;
@@ -152,7 +158,7 @@
       };
       for (const entry of tierCache.values()) {
         assign(entry.zone, entry.tier, entry.result);
-        stale ||= entry.key !== key || !withSeedCount(entry.result, settings.seeds);
+        stale ||= !isHistorical(entry) && (entry.key !== key || !withSeedCount(entry.result, settings.seeds));
       }
       for (const [zone, result] of Object.entries(active?.partial ?? {})) assign(zone, resultTier(zone, result, active.rows), result);
       const normalized = Object.fromEntries(Object.entries(results)
@@ -213,7 +219,7 @@
       return snapshot();
     }
 
-    async function run(action, zone, tier) {
+    async function run(action, zone, tier, { force = false } = {}) {
       const asOf = now();
       syncSave(save, asOf);
       if (save == null) return snapshot();
@@ -246,13 +252,13 @@
               if (result) cached[zone] = result;
             }
           }
-          const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached });
+          const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached, ...(force && { force }) });
           if (active !== runState) return snapshot();
           results = { ...cached, ...runState.partial, ...scanned };
           scanKey = key;
           forceCompute = false;
           for (const [zoneKey, entry] of tierCache) {
-            if (entry.key !== key) tierCache.delete(zoneKey);
+            if (entry.key !== key && !isHistorical(entry)) tierCache.delete(zoneKey);
           }
           for (const [zone, result] of Object.entries(results)) {
             const tier = resultTier(zone, result, runState.rows);
@@ -292,7 +298,7 @@
     }
 
     return {
-      updateSave, scan: () => run("scan"),
+      updateSave, scan: options => run("scan", undefined, undefined, options),
       evaluate: (zone, tier) => run("evaluate", zone, Number(tier)),
       recommend: (zone, tier) => run("recommend", zone, Number(tier)),
       setSeeds: value => setSetting("seeds", value), setCandidates: value => setSetting("candidates", value),
