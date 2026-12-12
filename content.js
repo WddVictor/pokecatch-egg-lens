@@ -83,6 +83,65 @@
     },
     signature: recommendSignature,
   });
+  const leagueStorage = typeof chrome !== "undefined" && chrome.storage?.local;
+  const leagueModel = self.PokecatchLeagueModel.create({ data: self.PokecatchBattleData });
+  const leagueController = (() => {
+    const candidatesOf = value => {
+      const number = typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
+      return Number.isFinite(number) ? Math.max(1, Math.min(3, Math.trunc(number))) : value;
+    };
+    const resultOf = (result, encode) => {
+      const teamOf = entry => {
+        if (!entry) return entry;
+        const { runs, leagueRuns, ...rest } = entry;
+        return encode
+          ? { ...rest, ...(Array.isArray(runs) ? { leagueRuns: runs } : {}) }
+          : { ...rest, ...(Array.isArray(leagueRuns) ? { runs: leagueRuns } : {}) };
+      };
+      return {
+        ...result,
+        ...(Array.isArray(result?.teams) ? { teams: result.teams.map(teamOf) } : {}),
+        ...(Object.hasOwn(result, "current") ? { current: teamOf(result.current) } : {}),
+      };
+    };
+    const resultsOf = (results, encode) => Object.fromEntries(Object.entries(results || {})
+      .map(([region, result]) => [region, resultOf(result, encode)]));
+    const publishTo = publish => (progress, partial) => publish(progress, partial && resultsOf(partial, true));
+    const controller = self.PokecatchLegendController.create({
+      targets: leagueModel.targets,
+      signature: (save, asOf) => `${gameBuild()}:${leagueModel.simulationSignature(save, asOf ?? Date.now())}`,
+      computeScan: async (save, settings, publish, options) => resultsOf(await computeLeagueScan(save, settings,
+        publishTo(publish), { ...options, cached: resultsOf(options.cached, false) }), true),
+      computeZone: async (save, region, tier, settings, publish, options) => resultOf(
+        await computeLeagueRegion(save, region, tier, settings, publishTo(publish), options), true),
+      storage: leagueStorage ? {
+        get: async () => {
+          const stored = (await leagueStorage.get("leagueSettings"))?.leagueSettings;
+          return { legendSettings: stored && { ...stored, candidates: candidatesOf(stored.candidates) } };
+        },
+        update: async (field, value) => {
+          const stored = (await leagueStorage.get("leagueSettings"))?.leagueSettings;
+          await leagueStorage.set({ leagueSettings: { ...stored, [field]: value } });
+        },
+      } : undefined,
+      cache: leagueStorage ? {
+        load: async () => (await leagueStorage.get("leagueCacheV1"))?.leagueCacheV1,
+        save: data => leagueStorage.set({ leagueCacheV1: data }),
+      } : undefined,
+      onChange: renderLeagueIfOpen,
+    });
+    const snapshotOf = snapshot => ({
+      ...snapshot,
+      results: resultsOf(snapshot.results, false),
+      resultsByTier: Object.fromEntries(Object.entries(snapshot.resultsByTier || {})
+        .map(([region, tiers]) => [region, resultsOf(tiers, false)])),
+    });
+    return Object.fromEntries(Object.entries(controller).map(([name, method]) => [name, (...args) => {
+      if (name === "setCandidates") args[0] = candidatesOf(args[0]);
+      const result = method(...args);
+      return result?.then ? result.then(snapshotOf) : snapshotOf(result);
+    }]));
+  })();
   const legendModel = self.PokecatchLegendModel.create({
     data: self.PokecatchBattleData,
     battle: battleModel,
@@ -2919,6 +2978,14 @@
     if (legendPanelOpen()) renderRecommend(readSave());
   }
 
+  function leaguePanelOpen() {
+    return screen === "recommend" && recommendTab === "league";
+  }
+
+  function renderLeagueIfOpen() {
+    if (leaguePanelOpen()) renderRecommend(readSave());
+  }
+
   function gameBuild() {
     return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
   }
@@ -3079,6 +3146,137 @@
     renderLegendIfOpen();
   }
 
+  async function requestLeague(save, regions, seeds, { asOf, signal, build }, onProgress) {
+    signal.throwIfAborted();
+    if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
+    const client = simulationClientOf();
+    if (!client) throw new Error("模拟请求模块未加载，请刷新游戏页后重试");
+    const response = await client.request({
+      request: { mode: "league", save, regions, seeds, asOf, build, acceptCompressedResults: true },
+      signal,
+      onProgress: progress => { if (!signal.aborted) onProgress?.(progress); },
+    });
+    signal.throwIfAborted();
+    if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
+    const results = response.result?.results;
+    if (!response.ok || !results || Array.isArray(results) || regions.some(({ region, teams, generate }) =>
+      !Array.isArray(results[region]) || (generate !== "client" && results[region].length !== teams.length))) {
+      throw new Error(response.error || "本地模拟器未返回联盟结果，请检查安装和版本");
+    }
+    return results;
+  }
+
+  function planLeagueRegion(save, region, tier, settings, action) {
+    if (action === "scan" || action === "recommend") {
+      const turns = row => (row.runs || []).reduce((sum, run) => sum + run.turns, 0);
+      const bestFirst = (left, right) => right.clears - left.clears || right.worstHp - left.worstHp
+        || right.avgHp - left.avgHp || turns(left) - turns(right);
+      return {
+        request: { region, tier, teams: [], generate: "client", candidates: settings.candidates },
+        received: [],
+        finished: new Set(),
+        resultOf: rows => ({ tier, teams: rows.filter(Boolean).sort(bestFirst).slice(0, settings.candidates) }),
+      };
+    }
+    const current = leagueModel.currentTeam(save, region);
+    const teams = current.team.length ? [{ team: current.team, order: current.team.map(mon => mon.uid) }] : [];
+    return {
+      request: { region, tier, teams },
+      received: [],
+      finished: new Set(),
+      resultOf: rows => ({
+        tier, current: rows[0] ? { ...rows[0], source: current.source } : null, warnings: current.warnings,
+      }),
+    };
+  }
+
+  async function computeLeagueRegion(save, region, tier, settings, publish, options) {
+    const { action, asOf, signal, build = gameBuild() } = options;
+    signal.throwIfAborted();
+    const target = leagueModel.targets(save, asOf).find(row => row.region === region);
+    if (!target?.members?.length || !Number.isInteger(tier) || tier < 1 || tier > target.nextTier) {
+      throw new Error("此联盟地区或精英阶当前不可用");
+    }
+    const plan = planLeagueRegion(save, region, tier, settings, action);
+    publish({ stage: "league", region, tier, teamCompleted: 0, teamTotal: plan.request.teams.length });
+    const results = await runLeaguePlans(save, [plan], settings.seeds, { asOf, signal, build }, publish);
+    return results[region];
+  }
+
+  async function runLeaguePlans(save, plans, seeds, options, publish) {
+    const regions = plans.map(plan => plan.request);
+    const byRegion = new Map(plans.map(plan => [plan.request.region, plan]));
+    const rows = regions.length ? await requestLeague(save, regions, seeds, options, progress => {
+      if (progress?.stage === "prepare") {
+        publish({ stage: "prepare" });
+        return;
+      }
+      const { region, teamIndex, result } = progress || {};
+      const plan = byRegion.get(region);
+      if (!plan || !Number.isInteger(teamIndex) || teamIndex < 0) return;
+      const teamTotal = Number.isInteger(progress.teamTotal) ? progress.teamTotal : plan.request.teams.length;
+      if (teamIndex >= teamTotal) return;
+      plan.finished.add(teamIndex);
+      if (result) plan.received[teamIndex] = result;
+      publish({ stage: "league", region, tier: plan.request.tier, teamCompleted: plan.finished.size, teamTotal },
+        result ? { [region]: plan.resultOf(plan.received) } : undefined);
+    }) : {};
+    return Object.fromEntries(plans.map(({ request: { region }, resultOf }) => [region, resultOf(rows[region] ?? [])]));
+  }
+
+  async function computeLeagueScan(save, settings, publish, { asOf, signal, cached = {} }) {
+    signal.throwIfAborted();
+    const targets = leagueModel.targets(save, asOf).filter(target => target.members?.length && !target.complete
+      && (!settings.region || settings.region === "all" || target.region === settings.region));
+    const reusable = {};
+    const plans = [];
+    for (const { region, nextTier } of targets) {
+      signal.throwIfAborted();
+      const hit = cached[region];
+      if (hit && (hit.tier ?? nextTier) === nextTier && Array.isArray(hit.teams)) {
+        reusable[region] = hit;
+        continue;
+      }
+      plans.push(planLeagueRegion(save, region, nextTier, settings, "scan"));
+      if (plans.length % 4 === 0) await delay(0);
+    }
+    publish({ stage: "league", done: Object.keys(reusable).length, total: targets.length });
+    signal.throwIfAborted();
+    const completed = new Set(Object.keys(reusable));
+    const results = await runLeaguePlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild() }, (progress, partial) => {
+      if (progress.region != null && progress.teamCompleted === progress.teamTotal && !completed.has(progress.region)) {
+        completed.add(progress.region);
+        progress.done = completed.size;
+      }
+      publish(progress, partial);
+    });
+    signal.throwIfAborted();
+    for (const { request: { region } } of plans) {
+      if (completed.has(region)) continue;
+      completed.add(region);
+      publish({ done: completed.size }, { [region]: results[region] });
+    }
+    return { ...reusable, ...results };
+  }
+
+  async function refreshLeague() {
+    if (!leaguePanelOpen()) return;
+    leagueController.updateSave(readSave());
+    const pending = leagueController.scan();
+    renderLeagueIfOpen();
+    await pending;
+    renderLeagueIfOpen();
+  }
+
+  async function refreshLeagueRegion(region, tier, evaluate) {
+    if (!leaguePanelOpen()) return;
+    leagueController.updateSave(readSave());
+    const pending = evaluate ? leagueController.evaluate(region, tier) : leagueController.recommend(region, tier);
+    renderLeagueIfOpen();
+    await pending;
+    renderLeagueIfOpen();
+  }
+
   async function refreshUndergroundSetup() {
     if (!undergroundPanelOpen() || undergroundSetupChecking) return;
     const build = gameBuild();
@@ -3227,11 +3425,18 @@
       model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
         targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
+    } else if (recommendTab === "league") {
+      leagueController.updateSave(save);
+      const snapshot = leagueController.snapshot();
+      const region = snapshot.settings?.region || "all";
+      model = { ...snapshot, tab: "league", regionNames: dexRegions,
+        targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
+        nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else {
       model = recommendModel(save);
     }
     const html = components.recommendPanel(model);
-    if (recommendTab !== "legend" && model.status === "computing") startRecommendSpinner();
+    if (recommendTab !== "legend" && recommendTab !== "league" && model.status === "computing") startRecommendSpinner();
     else stopRecommendSpinner();
     if (html === lastRecommendHtml) return;
     const previousTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab;
@@ -3811,7 +4016,7 @@
     const pending = recommendController.refresh();
     renderRecommend(save);
     pending.then(() => {
-      if (screen === "recommend" && recommendTab !== "under" && !legendPanelOpen()) {
+      if (screen === "recommend" && recommendTab !== "under" && !legendPanelOpen() && !leaguePanelOpen()) {
         refreshCurrent(true);
         renderRecommend(readSave());
       }
@@ -4029,6 +4234,7 @@
     if (screen === "recommend" && next !== "recommend") {
       recommendController.cancel();
       legendController.cancel();
+      leagueController.cancel();
       stopRecommendSpinner();
       hideRecommendToast();
       hideLegendFillConfirm();
@@ -4327,6 +4533,7 @@
       if (recTab) {
         hideLegendFillConfirm();
         if (legendPanelOpen() && recTab.dataset.recTab !== "legend") legendController.cancel();
+        if (leaguePanelOpen() && recTab.dataset.recTab !== "league") leagueController.cancel();
         recommendTab = recTab.dataset.recTab;
         fillConfirm = null;
         renderRecommend(readSave());
@@ -4398,6 +4605,7 @@
       const recRefresh = target.closest("[data-rec-refresh]");
       if (recRefresh) {
         if (legendPanelOpen()) void refreshLegend();
+        else if (leaguePanelOpen()) void refreshLeague();
         else refreshRecommend();
         return;
       }
