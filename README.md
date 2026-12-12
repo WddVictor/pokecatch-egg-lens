@@ -21,7 +21,7 @@
 ## 开发约定
 
 - 当前版本：`0.34.0`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
-- 游戏客户端适配至 `v0.6.221`。同步卡洛斯御三家野外出现、电击兽/迷唇姐/巨翅飞鱼等稀有度与野外权重变化；图鉴与任务使用卡洛斯路线和新版数据，培育支持第二只百变怪及部分可继承形态，活动队伍推荐纳入卡洛斯和 Mega。
+- 游戏客户端适配至 `v0.6.231`；本版提取结果与 `v0.6.221` 一致。
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.8 → 0.15.9`）；升版本和功能放在同一个 commit。
 - 提交前跑 `TZ=Asia/Shanghai node --test tests/*.test.js`；`dev/local/` 不入库，测试用合成 fixture。
 - 共用模块：`team-rules.js` 管理物种/形态/闪光/互斥；`save-signature.js` 统一稳定存档签名；`simulation-client.js` 统一原生请求、取消、进度和 gzip；`underground-predictor/worker-group.mjs` 统一 worker 生命周期；`team-fill.js` + `runTeamFill` 统一四个 tab 的填入流程。

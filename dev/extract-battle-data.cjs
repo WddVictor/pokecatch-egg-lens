@@ -135,13 +135,14 @@ const doorHelperName = doorHelperMatch[1];
 const doorHelper = evaluateNode(
   extractNode(legendSource, new RegExp(`(?:[,;]|const )${doorHelperName}=(?=[A-Za-z_$][\\w$]*=>)`)),
   legendSource);
+const conditionBindings = Object.fromEntries(
+  [...legendSource.matchAll(/(?:[,;]|const |let |var )([A-Za-z_$][\w$]*)=(?=\{kind:"(?:owns|eggs)")/g)]
+    .map((match) => [match[1], extract(legendSource,
+      new RegExp(`(?:[,;]|const |let |var )${match[1]}=(?=\\{kind:"(?:owns|eggs)")`))]));
 const legendBindings = {
   a: { CONFIG: { CELLS: literal(cellsConfig, client) } },
-  Ze: extract(legendSource, /(?:[,;]|const )Ze=(?=\{kind:"owns",)/),
-  Se: extract(legendSource, /(?:[,;]|const )Se=(?=\{kind:"owns",)/),
-  ha: extract(legendSource, /(?:[,;]|const )ha=(?=\{kind:"eggs",)/),
+  ...conditionBindings,
   [doorHelperName]: doorHelper,
-  ve: doorHelper,
 };
 const legendZones = {
   ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${zonesName}=(?=\\[\\{id:)`)),
