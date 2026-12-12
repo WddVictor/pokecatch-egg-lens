@@ -50,7 +50,7 @@ test("legend panel：共享标签，按地区归组，当前队按出场顺序�
   };
   const html = components.recommendPanel(model);
   assert.equal(html, components.legendPanel(model));
-  assert.deepEqual([...html.matchAll(/data-rec-tab="([^"]+)"/g)].map(match => match[1]), ["candy", "bloc", "under", "legend"]);
+  assert.deepEqual([...html.matchAll(/data-rec-tab="([^"]+)"/g)].map(match => match[1]), ["candy", "bloc", "under", "legend", "league"]);
   assert.match(html, /城都[\s\S]*凤王[\s\S]*洛奇亚[\s\S]*关都[\s\S]*超梦[\s\S]*已全通/);
   assert.match(html, /当前配队[\s\S]*区域登记[\s\S]*8\/20[\s\S]*20%[\s\S]*data-uid="first"[\s\S]*data-uid="second"/);
   assert.match(html, /data-legend-rank="250"[^>]*><option value="1">阶 I<\/option><option value="2" selected>阶 II<\/option><\/select>/);
