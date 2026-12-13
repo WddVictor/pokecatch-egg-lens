@@ -203,6 +203,90 @@ test("legend-controller：显式取消或新扫描取代旧扫描后忽略晚到
   assert.equal((await current).status, "ready");
 });
 
+test("legend-controller：切换标签取消扫描时保留已完成的区域结果并写入缓存", async () => {
+  const writes = [];
+  let publish;
+  const controller = makeController({
+    signature: () => "sig",
+    computeScan: (_save, _settings, onProgress, { signal }) => new Promise((resolve, reject) => {
+      publish = onProgress;
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+    cache: { load: async () => null, save: async data => writes.push(data) },
+  });
+  controller.updateSave(firstSave);
+  const pending = controller.scan();
+  const runs = Array.from({ length: 10 }, (_, index) => ({ win: index < 9, hp: 0.5 }));
+  const finished = { tier: 2, current: null, teams: [{ order: ["a"], wins: 9, seeds: 10, runs }] };
+  const partial = { tier: 1, current: null, teams: [{ order: ["b"], wins: 4, seeds: 10, runs: [] }] };
+  publish({ stage: "legend", zone: 250, tier: 2, teamCompleted: 1, teamTotal: 1 }, { 250: finished });
+  publish({ stage: "legend", zone: 249, tier: 1, teamCompleted: 1, teamTotal: 2 }, { 249: partial });
+  controller.cancel();
+
+  const snapshot = controller.snapshot();
+  assert.equal(snapshot.status, "ready");
+  assert.equal(snapshot.at, 1);
+  assert.equal(snapshot.results[250].teams[0].wins, 9);
+  assert.equal(snapshot.results[250].teams[0].runs.length, 10);
+  assert.equal(snapshot.results[249], undefined);
+  await new Promise(setImmediate);
+  assert.deepEqual(writes.at(-1).entries.map(entry => entry.zone), ["250"]);
+  await pending.catch(() => {});
+
+  const restored = makeController({
+    signature: () => "sig",
+    cache: { load: async () => writes.at(-1), save: async () => {} },
+  });
+  restored.updateSave(firstSave);
+  await new Promise(setImmediate);
+  assert.equal(restored.snapshot().results[250].teams[0].wins, 9);
+  assert.equal(restored.snapshot().results[250].teams[0].runs.length, 10);
+});
+
+test("legend-controller：修改推荐队数后批量和单区推荐都保留当前队评估", async () => {
+  for (const action of ["scan", "recommend"]) {
+    const evaluated = { order: ["current"], wins: 7, seeds: 10 };
+    const recommended = { order: ["recommendation"], wins: 10, seeds: 10 };
+    const controller = makeController({
+      computeZone: async (_save, _zone, _tier, _settings, _publish, { action }) =>
+        action === "evaluate" ? { current: evaluated } : { teams: [recommended] },
+      computeScan: async (_save, _settings, _publish, { cached }) => ({
+        250: { ...cached[250], teams: [recommended] },
+      }),
+    });
+    controller.updateSave(firstSave);
+    await controller.evaluate(250, 2);
+    controller.setCandidates(2);
+    const result = await (action === "scan" ? controller.scan() : controller.recommend(250, 2));
+    assert.equal(result.resultsByTier[250][2].current.wins, 7);
+    assert.equal(result.resultsByTier[250][2].teams[0].wins, 10);
+  }
+});
+
+test("legend-controller：地区键取消扫描时也保留已完成结果", async () => {
+  const writes = [];
+  let publish;
+  const controller = makeController({
+    signature: () => "sig",
+    targets: () => [{ zone: "kanto", nextTier: 1 }],
+    computeScan: (_save, _settings, onProgress, { signal }) => new Promise((resolve, reject) => {
+      publish = onProgress;
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+    cache: { load: async () => null, save: async data => writes.push(data) },
+  });
+  controller.updateSave({});
+  const pending = controller.scan();
+  const finished = { tier: 1, current: null, teams: [{ order: ["a"], wins: 9, seeds: 10, runs: [] }] };
+  publish({ stage: "league", region: "kanto", tier: 1, teamCompleted: 1, teamTotal: 1 }, { kanto: finished });
+  controller.cancel();
+
+  assert.deepEqual(controller.snapshot().results.kanto, finished);
+  await new Promise(setImmediate);
+  assert.deepEqual(writes.at(-1).entries.map(entry => entry.zone), ["kanto"]);
+  await pending.catch(() => {});
+});
+
 test("legend-controller：读取并限制设置，保留载入期间用户修改的字段", async () => {
   const writes = [];
   let load;

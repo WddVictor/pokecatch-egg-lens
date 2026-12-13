@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { create } = require("../components.js");
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
-test("league panel：第五个标签、成员、结果和填入", () => {
+test("league panel：推荐队与填入直接可见，对手完整阵容按需展开", () => {
   const team = { order: ["a"], team: [{ uid: "a", id: 445, level: 100 }], clears: 9, seeds: 10, worstHp: 0.18, mostCommonFurthest: 5 };
   const html = components.leaguePanel({
     tab: "league", status: "ready", at: 1, stale: false,
@@ -29,15 +29,14 @@ test("league panel：第五个标签、成员、结果和填入", () => {
   assert.match(html, /冠军/);
   assert.match(html, /全通 9\/10/);
   assert.match(html, /最常倒在冠军/);
-  const row = html.split('data-rec-disclosure="league-region-kanto"><summary>')[1];
-  const [summary] = row.split("</summary>");
-  assert.deepEqual([...summary.matchAll(/\/still\/(\d+)\.png/g)].map(([, id]) => Number(id)), [87, 95, 94, 130, 18]);
-  assert.match(summary, /推荐 全通 9\/10 · 最常倒在冠军/);
-  const details = row.slice(summary.length, row.indexOf('data-league-tier="kanto"'));
+  const [main, details] = html.split('<details class="rec-order-details" data-rec-disclosure="league-region-kanto">');
+  assert.doesNotMatch(main, /Olga|Blue|data-league-evaluate|当前配队/);
+  assert.deepEqual([...main.matchAll(/\/still\/(\d+)\.png/g)].map(([, id]) => Number(id)), [445]);
   assert.deepEqual([...details.matchAll(/\/still\/(\d+)\.png/g)].map(([, id]) => Number(id)),
     [87, 91, 95, 107, 94, 42, 130, 149, 18, 65]);
-  assert.match(html, /推荐 1<\/b><span>全通 9\/10 · 最常倒在冠军 · 最差血量 18%/);
-  assert.match(html, /data-league-fill="kanto"/);
+  assert.match(details, /data-league-evaluate="kanto"/);
+  assert.match(main, /推荐队伍<\/b><span>全通 9\/10 · 最常倒在冠军 · 最差血量 18%/);
+  assert.match(main, /data-league-fill="kanto"/);
   assert.equal(components.recommendPanel({ tab: "league" }), components.leaguePanel({ tab: "league" }));
 });
 

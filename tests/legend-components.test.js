@@ -5,7 +5,7 @@ const { create: createLegendController } = require("../legend-controller.js");
 
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
-test("legend panel：标签、下一阶、折叠候选和设置", () => {
+test("legend panel：推荐队与填入直接可见，当前队评估按需展开", () => {
   const html = components.legendPanel({
     tab: "legend", status: "ready", at: 1, stale: false,
     settings: { seeds: 10 },
@@ -23,15 +23,20 @@ test("legend panel：标签、下一阶、折叠候选和设置", () => {
   assert.match(html, /value="10" selected>模拟 10 次/);
   assert.match(html, /value="1" selected>推荐 1 队/);
   assert.match(html, /value="all" selected>全部地区/);
-  assert.match(html, /<details[^>]*data-rec-disclosure="legend-teams-250"(?![^>]*\bopen\b)[^>]*>/);
-  assert.match(html, /data-legend-fill/);
+  const [main, details] = html.split('<details class="rec-order-details" data-rec-disclosure="legend-zone-250">');
+  assert.match(main, /data-legend-recommend="250"/);
+  assert.match(main, /data-legend-fill="250"/);
+  assert.match(main, /data-uid="ho-oh"/);
+  assert.doesNotMatch(main, /data-legend-evaluate|class="legend-boss"/);
+  assert.match(details, /data-legend-evaluate="250"/);
   assert.match(html, /未开放/);
 });
 
-test("legend panel：标签与刷新同一行，设置在其下方", () => {
+test("legend panel：批量计算按钮显示扫描范围", () => {
   const html = components.legendPanel({ tab: "legend", status: "ready" });
-  assert.match(html, /<div class="rec-head"><div class="rec-tabs"[^>]*>[\s\S]*?aria-label="刷新传说推荐"[\s\S]*?<\/div><section class="legend-view"/);
-  assert.ok(html.indexOf('aria-label="刷新传说推荐"') < html.indexOf('aria-label="扫描地区"'));
+  assert.match(html, /data-rec-refresh[^>]*>扫描全部地区<\/button>/);
+  const regional = components.legendPanel({ tab: "legend", settings: { region: "johto" } });
+  assert.match(regional, /data-rec-refresh[^>]*>扫描城都<\/button>/);
 });
 
 test("legend panel：共享标签，按地区归组，当前队按出场顺序展示，推荐至多五队", () => {
@@ -57,7 +62,8 @@ test("legend panel：共享标签，按地区归组，当前队按出场顺序�
   assert.equal([...html.matchAll(/data-legend-fill="250"/g)].length, 5);
   assert.match(html, /value="20" selected>模拟 20 次/);
   assert.match(html, /value="5" selected>推荐 5 队/);
-  assert.match(components.legendPanel({ ...model, settings: { seeds: 20, candidates: 2 } }), /推荐队伍 · 2 队/);
+  const fewer = components.legendPanel({ ...model, settings: { seeds: 20, candidates: 2 } });
+  assert.equal([...fewer.matchAll(/data-legend-fill="250"/g)].length, 2);
 });
 
 test("legend panel：登记队不重复提供填入，冒险队回退可登记", () => {
@@ -70,6 +76,27 @@ test("legend panel：登记队不重复提供填入，冒险队回退可登记",
   assert.doesNotMatch(components.legendPanel(model), /data-legend-team="current"/);
   const adventure = { ...model, results: { 250: { tier: 2, current: { ...team, source: "adventure" }, teams: [] } } };
   assert.match(components.legendPanel(adventure), /data-legend-team="current"/);
+});
+
+test("legend panel：过期评分、挑战时段和登记限制分别显示", () => {
+  const team = { order: ["a"], team: [{ uid: "a", id: 25 }], wins: 10, seeds: 10 };
+  const model = {
+    targets: [{ zone: 250, boss: 250, name: "凤王", nextTier: 1, open: false, reason: "time-window" }],
+    resultsByTier: { 250: { 1: { teams: [team] } } },
+    staleTeamsByTier: { 250: { 1: true } },
+  };
+  const available = components.legendPanel(model);
+  assert.match(available, /当前时段无法挑战/);
+  assert.match(available, /评分已过期/);
+  assert.match(available, /data-legend-fill="250"[^>]*>填入并前往/);
+  assert.match(available, /data-registered-map="zone:250"[^>]*>前往地图/);
+  const same = components.legendPanel({ ...model, fillState: () => ({ same: true }) });
+  assert.match(same, /data-registered-map="zone:250"[^>]*>前往地图/);
+  assert.doesNotMatch(same, /data-legend-fill=/);
+  const blocked = components.legendPanel({ ...model, fillState: () => ({ block: "推荐成员已离开盒子" }) });
+  assert.match(blocked, /推荐成员已离开盒子/);
+  assert.match(blocked, /data-registered-map="zone:250"/);
+  assert.doesNotMatch(blocked, /data-legend-fill=/);
 });
 
 test("legend panel：已通关阶仅显示该阶结果且不提供填入", () => {
@@ -102,26 +129,24 @@ test("legend panel：扫描 II、评估 I、切回 II 后仍显示 II 的最佳�
   const render = tier => components.recommendPanel({ ...controller.snapshot(), tab: "legend", tiers: { 250: tier } });
   controller.updateSave({});
   await controller.scan();
-  assert.match(render(2), /推荐 10\/10/);
+  assert.match(render(2), /推荐队伍<\/b><span>10\/10/);
 
   await controller.evaluate(250, 1);
   const selectedOne = render(1);
   const selectedTwo = render(2);
-  assert.match(selectedTwo, /推荐 10\/10/);
   assert.match(selectedTwo, /value="2" selected>阶 II/);
   assert.match(selectedTwo, /当前配队<\/b><span>8\/10/);
-  assert.match(selectedTwo, /推荐 1<\/b><span>10\/10/);
+  assert.match(selectedTwo, /推荐队伍<\/b><span>10\/10/);
   assert.doesNotMatch(selectedTwo, /7\/10/);
-  assert.match(selectedOne, /推荐 10\/10/);
   assert.match(selectedOne, /当前配队<\/b><span>7\/10/);
-  assert.doesNotMatch(selectedOne, /推荐 1<\/b>/);
+  assert.doesNotMatch(selectedOne, /推荐队伍<\/b>/);
   assert.deepEqual(calls, ["scan II", [250, 1, "evaluate"]]);
 });
 
 test("legend panel：计算使用静态指示和确定型进度条", () => {
   const html = components.legendPanel({ status: "computing" });
   assert.doesNotMatch(html, /data-rec-spinner/);
-  assert.match(html, /class="rec-refresh-ic" aria-hidden="true">…/);
+  assert.match(html, /data-rec-refresh[^>]*disabled[^>]*>计算中<\/button>/);
   assert.match(html, /正在准备模拟/);
   assert.match(html, /<progress[^>]*value="0" max="1"/);
 });

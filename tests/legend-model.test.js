@@ -156,6 +156,9 @@ test("legend targets：精英周形态独立于普通登记，缺少可解析形
   assert.equal(aurora({ ...save, aurora: { week: "2026-12-07", id: 38601 } }).boss, 38602);
   assert.equal(aurora({ ...save, aurora: { week: "2026-11-30", id: 38601 } }).boss, 38602);
   assert.equal(model.stateOf({ ...save, items: {} }, 386), "locked");
+  assert.notEqual(model.rotationKey(model.targets(save, day)), model.rotationKey(model.targets(save, day.getTime() + 7 * 86_400_000)));
+  assert.equal(model.rotationKey(model.targets(save, day)), model.rotationKey(model.targets(save, day.getTime() + 3600_000)));
+  assert.equal(model.rotationKey([{ zone: 250, boss: 250 }]), "");
 
   const pokemon = { ...data.pokemon };
   delete pokemon[38602];

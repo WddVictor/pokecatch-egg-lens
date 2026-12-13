@@ -93,9 +93,8 @@
       return { team: team.slice(0, TEAM_SIZE), source, warnings };
     }
 
-    function leagueFillBlock(save, region, tier, order) {
+    function leagueFillBlock(save, region, tier, order, target = save && targets(save).find(row => row.region === region)) {
       if (save?.adv?.league?.reg === region) return "联盟挑战进行中，请先结束挑战";
-      const target = save && targets(save).find((row) => row.region === region);
       if (!target) return "该联盟尚未开放";
       if (target.complete || tier !== target.nextTier) return "只能填入当前下一阶";
       if (!Array.isArray(order) || !order.length) return "没有可填入的队伍";

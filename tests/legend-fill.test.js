@@ -228,11 +228,11 @@ test("legend fill：已有正确前缀时也先清空再按推荐重填", async 
   ]);
 });
 
-test("legend fill：登记已经完全一致时无需打开原生选择器", async () => {
+test("legend fill：登记已经完全一致时也导航并打开原生选择器", async () => {
   const fixture = nativeFill({ original: ["b", "a"] });
   await fixture.fill();
   assertRegistration(fixture, ["b", "a"]);
-  assert.deepEqual(fixture.clicks, []);
+  assert.deepEqual(fixture.clicks, ["adventure", "map", "region", "zone", "elite team", "close picker"]);
   assert.deepEqual(fixture.edits, []);
   assert.match(fixture.messages.at(-1), /已是推荐顺序/);
 });

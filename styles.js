@@ -20,6 +20,7 @@
 .launch{touch-action:none;user-select:none;cursor:grab}
 .launch[data-dragging="true"],.bar[data-dragging="true"]{cursor:grabbing}
 .launch.open{display:none}
+.legend-activity{margin-left:5px;color:#f5ddb0;font-size:10px;white-space:nowrap}
 
 .panel{position:fixed;right:18px;bottom:86px;z-index:2147483647;
   width:min(470px,calc(100vw - 36px));max-height:min(78vh,calc(100vh - 110px));
@@ -690,9 +691,8 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-order-details summary{cursor:pointer}
 .rec-order-details{color:#b1b8c9;font-size:11px;margin-bottom:5px}
 .rec-order-details summary{padding:3px 0}
-.rec-refresh{position:relative;width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#181c25;color:#cfd2db;font:15px/1 system-ui,sans-serif;cursor:pointer}
+.rec-refresh{position:relative;min-height:28px;display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid #e9b85f;border-radius:6px;background:#2a2418;color:#f5ddb0;font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
 .rec-refresh:disabled{opacity:.55;cursor:default}
-.rec-refresh-ic{display:block}
 .rec-stale{position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;background:#e9b85f}
 .rec-spinner{display:inline-block;width:14px;height:14px;border:2px solid #4a5161;border-top-color:#e9b85f;border-radius:50%}
 .rec-state{padding:10px 6px;color:var(--muted);font-size:11px;text-align:center}
@@ -729,24 +729,17 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .legend-view button:disabled,.legend-controls select:disabled{opacity:.55;cursor:default}
 .legend-view .rec-refresh{flex:none}
 .legend-view h3{margin:0 0 4px;color:var(--dim);font-size:11px;font-weight:600}
-.legend-row{border-top:1px solid var(--line);padding:4px 0}
-.legend-row>summary{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;list-style:none;cursor:pointer}
-.legend-row>summary::-webkit-details-marker{display:none}
-.legend-row>summary::before{content:"›";width:10px;color:var(--dim);text-align:center}
-.legend-row[open]>summary::before{content:"⌄"}
 .league-view{display:grid;gap:6px;min-width:0}
-.league-row{border-top:1px solid var(--line);padding:4px 0}
-.league-row>summary{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;list-style:none;cursor:pointer}
-.league-row>summary::-webkit-details-marker{display:none}
-.league-row>summary::before{content:"›";width:10px;color:var(--dim);text-align:center}
-.league-row[open]>summary::before{content:"⌄"}
-.league-row>summary span{color:var(--dim);font-size:11px}
+.legend-row,.league-row{display:grid;gap:5px;min-width:0;border-top:1px solid var(--line);padding:6px 0}
+.rec-target-header{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.rec-target-header>.legend-controls{margin-left:auto}
+.rec-target-message{margin:0;color:var(--dim);font-size:11px}
+.rec-section>.rec-order-details{margin:7px 0 0}
+.legend-row>.rec-order-details,.league-row>.rec-order-details{margin:0}
 .league-members{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
 .league-member{padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:10px}
 .league-champion{border-color:#806a38;color:#e9c77f}
-.league-summary-members,.league-summary-member,.league-member-roster{display:flex;align-items:center;gap:2px}
-.league-summary-members,.league-member-roster{flex-wrap:wrap}
-.league-row>summary .league-champion{color:#e9c77f}
+.league-member-roster{display:flex;align-items:center;flex-wrap:wrap;gap:2px}
 .league-view button:disabled,.league-view select:disabled{opacity:.55;cursor:default}
 .legend-boss,.legend-gem{flex:none;object-fit:contain;image-rendering:pixelated}
 .legend-boss{width:26px;height:26px}
@@ -754,10 +747,7 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .legend-boss-label{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;font-size:11px}
 .legend-boss-label>span,.legend-closed{color:var(--dim)}
 .legend-closed{padding:0 3px;border:1px solid var(--line);border-radius:4px;font-size:9px}
-.legend-row>summary .rec-prediction{margin:0 0 0 auto}
 .legend-body{padding:5px 0 2px 14px}
-.legend-teams{margin:0;border-top:1px solid var(--line)}
-.legend-team+.legend-team{margin-top:5px}
 .legend-team .rec-subhead{flex-wrap:wrap}
 .legend-team .rec-subhead span{color:#e9c77f}
 .legend-team .rec-fill{margin-left:0}

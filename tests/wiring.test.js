@@ -393,20 +393,24 @@ test("wiring：传说扫描走独立控制器与 native run id", () => {
   for (const code of [tick, tabClick]) assert.doesNotMatch(code, /refreshLegend|legendController\.scan\(/);
 });
 
-test("wiring：传说标签渲染控制器快照，刷新和切换标签后保留展开状态", () => {
+test("wiring：队伍标签各自恢复滚动位置与详情状态", () => {
   const save = { trainer: { id: "keep" } };
   const order = [];
-  const boss = { dataset: { recDisclosure: "legend-zone-250" }, open: true };
-  const candidates = { dataset: { recDisclosure: "legend-teams-250" }, open: true };
+  let html = "legend:idle";
+  let details = { dataset: { recDisclosure: "legend" }, open: true };
   const slot = {
-    innerHTML: "legend:idle",
+    get innerHTML() { return html; },
+    set innerHTML(value) {
+      html = value;
+      details = { dataset: { recDisclosure: html.split(":")[0] }, open: false };
+      this.scrollTop = 0;
+    },
     scrollTop: 25,
     querySelector: () => ({ dataset: { recTab: slot.innerHTML.split(":")[0] } }),
-    querySelectorAll: selector => !slot.innerHTML.startsWith("legend:") ? []
-      : [boss, candidates].filter(details => details.open || !selector.includes("[open]")),
+    querySelectorAll: () => [details],
   };
   const context = vm.createContext({
-    recommendTab: "legend", lastRecommendHtml: "", legendTiers: {}, legendExpanded: new Set(), dexRegions: {},
+    recommendTab: "legend", lastRecommendHtml: "", legendTiers: {}, recommendPositions: new Map(), dexRegions: {},
     shadow: { querySelector: () => slot },
     legendController: {
       updateSave: value => { assert.equal(value, save); order.push("save"); },
@@ -414,27 +418,68 @@ test("wiring：传说标签渲染控制器快照，刷新和切换标签后保�
     },
     recommendModel: () => ({ tab: "candy", status: "idle" }),
     components: { recommendPanel: model => `${model.tab}:${model.status}` },
-    stopRecommendSpinner: () => {},
+    stopRecommendSpinner() {}, updateLegendActivity() {},
   });
-  const start = content.indexOf("function renderRecommend(save)");
+  const start = content.indexOf("function renderRecommend(save,");
   const end = content.indexOf("function openGameTab(", start);
   vm.runInContext(content.slice(start, end), context);
   context.renderRecommend(save);
   assert.deepEqual(order, ["save", "snapshot"]);
   assert.equal(slot.innerHTML, "legend:ready");
   assert.equal(slot.scrollTop, 25);
-  assert.equal(boss.open, true);
-  assert.equal(candidates.open, true);
+  assert.equal(details.open, true);
 
   context.recommendTab = "candy";
   context.renderRecommend(save);
   assert.equal(slot.innerHTML, "candy:idle");
-  boss.open = candidates.open = false;
+  details.open = true;
+  slot.scrollTop = 42;
   context.recommendTab = "legend";
   context.renderRecommend(save);
   assert.equal(slot.innerHTML, "legend:ready");
-  assert.equal(boss.open, true);
-  assert.equal(candidates.open, true);
+  assert.equal(details.open, true);
+  assert.equal(slot.scrollTop, 25);
+  context.recommendTab = "candy";
+  context.renderRecommend(save);
+  assert.equal(details.open, true);
+  assert.equal(slot.scrollTop, 42);
+});
+
+test("wiring：从任务查看缺少的宝可梦后回到原任务与视口位置", () => {
+  const screens = [];
+  let focus = null;
+  const link = { dataset: { questDex: "25" }, closest: () => original };
+  const oldView = { scrollTop: 75, getBoundingClientRect: () => ({ top: 10 }) };
+  const original = { dataset: { id: "second-quest" }, closest: () => oldView, getBoundingClientRect: () => ({ top: 54 }) };
+  const shortcut = { closest: () => null, focus: () => { focus = "second-quest"; } };
+  const card = { hidden: true, dataset: { status: "done" }, closest: () => null,
+    getBoundingClientRect: () => ({ top: 170 }), querySelector: () => shortcut };
+  const newView = { scrollTop: 0, getBoundingClientRect: () => ({ top: 20 }),
+    querySelector: selector => selector === '.quest-card[data-id="second-quest"]' ? card : null };
+  const context = vm.createContext({
+    screen: "quest", questReturn: null,
+    questStatus: "ready", filterQuest: () => { card.hidden = context.questStatus !== "done"; },
+    CSS: { escape: value => value },
+    shadow: { querySelector: selector => selector.startsWith("[data-dex-action=") ? null
+      : selector === ".quest-view" ? newView : {} },
+    showScreen(next) {
+      screens.push(next);
+      if (context.screen === "dex") context.questReturn = null;
+      context.screen = next;
+    },
+    updateDexStatus() {}, filterDex() {}, showDexToast() {},
+  });
+  vm.runInContext(content.slice(content.indexOf("function openDexFor("), content.indexOf("// ---- 游走挂机")), context);
+  context.openDexFor("kanto", 25, "皮卡丘", link);
+  context.backFromAssistant();
+  assert.deepEqual(screens, ["dex", "quest"]);
+  assert.equal(newView.scrollTop, 106);
+  assert.equal(focus, "second-quest");
+  assert.equal(context.questStatus, "done");
+  context.screen = "dex";
+  context.backFromAssistant();
+  assert.equal(screens.at(-1), "menu");
+  assert.match(content, /if \(screen === "dex" && next !== "dex"\) questReturn = null/);
 });
 
 test("wiring：传说填入使用面板内确认并保留跳过确认的提交路径", () => {
@@ -452,8 +497,71 @@ test("wiring：传说填入使用面板内确认并保留跳过确认的提交�
 test("wiring：传说结果使用 chrome.storage.local 持久化并按存档签名恢复", () => {
   assert.match(content, /legendCacheV1/);
   assert.match(content, /cache: legendStorage/);
-  assert.match(content, /signature: save => .*legendModel\.signature\(save\)/);
+  assert.match(content, /signature: .*legendModel\.signature\(save\).*legendModel\.rotationKey\(rows\)/);
   assert.match(content, /legendStorage\.set\(\{ legendCacheV1: data \}\)/);
+});
+
+test("wiring：旧推荐缓存的空字段不会被当成已评估当前队", async () => {
+  const recommendation = { current: null, teams: [] };
+  const evaluated = { current: null, teams: [], warnings: [] };
+  const stored = { entries: [{ result: recommendation }, { result: evaluated }] };
+  let cache;
+  const context = vm.createContext({
+    chrome: { storage: { local: { get: async () => ({ legendCacheV1: stored }) } } },
+    self: { PokecatchLegendController: { create: options => { cache = options.cache; } } },
+    legendModel: {}, computeLegendScan() {}, computeLegendZone() {}, renderLegendIfOpen() {},
+  });
+  vm.runInContext(content.slice(content.indexOf("  const legendStorage"), content.indexOf("  const EGG_ART")), context);
+  const restored = await cache.load();
+  assert.equal(Object.hasOwn(restored.entries[0].result, "current"), false);
+  assert.equal(restored.entries[1].result.current, null);
+  assert.equal(recommendation.current, null);
+});
+test("wiring：关闭助手或切走传说标签不取消传说扫描，显式取消仍中止", () => {
+  const start = content.indexOf("function showScreen(");
+  const end = content.indexOf("\n  function ", start + 1);
+  const showScreen = content.slice(start, end);
+  assert.match(showScreen, /recommendController\.cancel\(\)/);
+  assert.match(showScreen, /leagueController\.cancel\(\)/);
+  assert.doesNotMatch(showScreen, /legendController\.cancel\(\)/);
+  const tabClick = content.slice(content.indexOf('const recTab = target.closest("[data-rec-tab]")'),
+    content.indexOf("const underCompare"));
+  assert.doesNotMatch(tabClick, /legendController\.cancel\(\)/);
+  assert.match(content, /target\.closest\("\[data-legend-cancel\]"\)[\s\S]{0,120}legendController\.cancel\(\)/);
+});
+
+test("wiring：传说在其他页面显示后台进度，完成后可直达结果", async () => {
+  const badge = { hidden: true, textContent: "" };
+  let finish;
+  let open = false;
+  let current = { status: "idle" };
+  const context = vm.createContext({
+    legendNotice: "", legendPending: null,
+    shadow: { querySelectorAll: () => [badge] },
+    legendPanelOpen: () => open,
+    renderRecommend() {}, readSave: () => ({}),
+    legendController: {
+      updateSave() {},
+      scan() {
+        current = { status: "computing", progress: { done: 3, total: 8 } };
+        return new Promise(resolve => { finish = resolve; });
+      },
+      snapshot: () => current,
+    },
+  });
+  const activity = content.slice(content.indexOf("function updateLegendActivity("), content.indexOf("function leaguePanelOpen("));
+  const runner = content.slice(content.indexOf("async function runLegend("), content.indexOf("async function requestLeague("));
+  vm.runInContext(activity + runner, context);
+  const pending = context.refreshLegend();
+  assert.deepEqual(badge, { hidden: false, textContent: "3/8" });
+  current = { status: "ready" };
+  finish(current);
+  await pending;
+  assert.deepEqual(badge, { hidden: false, textContent: "已完成" });
+  open = true;
+  context.renderLegendIfOpen();
+  assert.deepEqual(badge, { hidden: true, textContent: "" });
+  assert.match(content, /if \(legendController\.snapshot\(\)\.status === "computing" \|\| legendNotice\)[\s\S]{0,100}recommendTab = "legend"/);
 });
 
 test("wiring：切入计算中的传说标签停止旋转，重复渲染也不启动计时器", () => {
@@ -461,15 +569,16 @@ test("wiring：切入计算中的传说标签停止旋转，重复渲染也不�
   let starts = 0;
   let spinning = false;
   const context = vm.createContext({
-    recommendTab: "candy", lastRecommendHtml: "", legendTiers: {}, legendExpanded: new Set(), dexRegions: {},
+    recommendTab: "candy", lastRecommendHtml: "", legendTiers: {}, recommendPositions: new Map(), dexRegions: {},
     shadow: { querySelector: () => slot },
     components: { recommendPanel: model => `${model.tab}:${model.status}` },
     recommendModel: () => ({ tab: "candy", status: "computing" }),
     legendController: { updateSave: () => {}, snapshot: () => ({ status: "computing" }) },
     startRecommendSpinner: () => { starts++; spinning = true; },
     stopRecommendSpinner: () => { spinning = false; },
+    updateLegendActivity() {},
   });
-  const start = content.indexOf("function renderRecommend(save)");
+  const start = content.indexOf("function renderRecommend(save,");
   const end = content.indexOf("function openGameTab(", start);
   vm.runInContext(content.slice(start, end), context);
   context.renderRecommend({});
@@ -584,10 +693,10 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
   assert.equal(request.acceptCompressedResults, true);
   assert.deepEqual(Array.from(request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length]), [[250, 2, 0], [249, 1, 0], [382, 1, 0]]);
   assert.ok(request.zones.every(zone => zone.generate === "client" && zone.candidates === 1));
-  assert.equal(results[250].current, null);
+  assert.equal(Object.hasOwn(results[250], "current"), false);
   assert.equal(results[250].teams[0].wins, 9);
-  assert.equal(results[382].current, null);
-  assert.equal(progress.find(({ rows }) => rows?.[250])?.rows[250].current, null);
+  assert.equal(Object.hasOwn(results[382], "current"), false);
+  assert.equal(Object.hasOwn(progress.find(({ rows }) => rows?.[250]).rows[250], "current"), false);
   assert.deepEqual(progress.flatMap(({ event }) => event.done == null ? [] : [event.done]), [0, 1, 2, 3]);
   await assert.rejects(context.computeLegendZone(save, 250, 3, settings, () => {}, { ...options, action: "evaluate" }), /当前不可用/);
 
@@ -735,6 +844,73 @@ test("wiring：传说扫描按地区筛选目标", async () => {
   await context.computeLegendScan({}, { seeds: 10, candidates: 1, region: "johto" }, () => {},
     { asOf: 1, signal: new AbortController().signal });
   assert.deepEqual(Array.from(requests[0].request.zones, ({ zone }) => zone), [250]);
+});
+
+test("wiring：只评估过当前队的传说区域仍会扫描并保留当前队", async () => {
+  const targets = () => [{ zone: 250, boss: 250, nextTier: 1 }];
+  const team = [{ uid: "starter" }];
+  const requests = [];
+  const context = legendScanContext({
+    legendModel: { targets, currentTeam: () => ({ team, source: "adventure", warnings: [] }) },
+    sendBgMessage: async ({ request }) => {
+      const [zone] = request.zones;
+      requests.push(zone.generate ?? "evaluate");
+      return { ok: true, result: { results: { 250: [{ team, wins: zone.generate ? 9 : 7, seeds: 10 }] } } };
+    },
+  });
+  const controller = require("../legend-controller.js").create({
+    targets, signature: () => "same-save", computeZone: context.computeLegendZone, computeScan: context.computeLegendScan,
+  });
+  controller.updateSave({});
+  await controller.evaluate(250, 1);
+  const scan = await controller.scan();
+  assert.equal(scan.results[250].current.wins, 7);
+  assert.equal(scan.results[250].teams[0].wins, 9);
+  await controller.scan();
+  assert.deepEqual(requests, ["evaluate", "client"]);
+});
+
+test("wiring：模拟器准备阶段不会被统计成一个已完成区域", async () => {
+  const context = legendScanContext({
+    legendModel: { targets: () => [{ zone: 250, boss: 250, nextTier: 1 }] },
+    sendBgMessage: async () => {
+      context.onLegendProgress({ stage: "prepare" });
+      context.onLegendProgress({ stage: "legend", zone: 250, teamIndex: 0, teamTotal: 1, result: { wins: 9 } });
+      return { ok: true, result: { results: { 250: [{ wins: 9 }] } } };
+    },
+  });
+  const events = [];
+  await context.computeLegendScan({}, { seeds: 10, candidates: 1 }, event => events.push(event),
+    { asOf: 1, signal: new AbortController().signal });
+  assert.deepEqual(events.map(({ stage, done }) => [stage, done]), [["legend", 0], ["prepare", undefined], ["legend", 1]]);
+});
+
+test("wiring：已取消的传说请求晚结束不会清除新请求的进度", async () => {
+  const requests = [];
+  const updates = [];
+  const context = vm.createContext({
+    legendRunId: null, onLegendProgress: null,
+    simulationClientOf: () => ({
+      request(options) {
+        options.onRun(`run-${requests.length + 1}`);
+        return new Promise(resolve => requests.push({ ...options, resolve }));
+      },
+    }),
+  });
+  const start = content.indexOf("async function requestLegend(");
+  vm.runInContext(content.slice(start, content.indexOf("async function computeLegendZone(", start)), context);
+  const previous = new AbortController();
+  const latest = new AbortController();
+  const first = context.requestLegend({}, [], 10, { signal: previous.signal, build: "1234567890" });
+  previous.abort();
+  const second = context.requestLegend({}, [], 10, { signal: latest.signal, build: "1234567890" }, update => updates.push(update));
+  requests[0].resolve({ ok: true, result: { results: {} } });
+  await first;
+  assert.equal(context.legendRunId, "run-2");
+  context.onLegendProgress({ stage: "prepare" });
+  requests[1].resolve({ ok: true, result: { results: {} } });
+  await second;
+  assert.deepEqual(updates, [{ stage: "prepare" }]);
 });
 
 function leagueScanContext(overrides = {}) {
@@ -1003,9 +1179,9 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
     worstHp: 0.5, avgHp: 0.75, mostCommonFurthest: 6, runs }] };
   const overrides = {
     computeLeagueScan: async (_save, settings, _publish, { cached }) => {
-      if (cached.unova) return cached;
+      if (Array.isArray(cached.unova?.teams)) return cached;
       calls++;
-      return { unova: { ...result, teams: result.teams.map(team => ({
+      return { unova: { ...cached.unova, ...result, teams: result.teams.map(team => ({
         ...team, seeds: settings.seeds, clears: settings.seeds,
         runs: Array.from({ length: settings.seeds }, () => runs[0]),
       })) } };
@@ -1098,7 +1274,9 @@ test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫�
   assert.equal(scans, 0);
   assert.deepEqual(actions, []);
   fixture.context.recommendTab = "league";
-  vm.runInContext(content.slice(content.indexOf("function renderRecommend(save)"), content.indexOf("function openGameTab(")), fixture.context);
+  fixture.context.recommendPositions = new Map();
+  fixture.context.updateLegendActivity = () => {};
+  vm.runInContext(content.slice(content.indexOf("function renderRecommend(save,"), content.indexOf("function openGameTab(")), fixture.context);
   const liveSave = { team: ["starter"] };
   fixture.context.leagueModel.currentTeam = (save, region) => {
     assert.equal(region, "unova");

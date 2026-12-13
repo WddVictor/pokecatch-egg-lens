@@ -214,8 +214,7 @@
       return list(save.mons).filter((mon) => usable(mon) && zoneAllowed(save, zone, mon));
     }
 
-    function legendFillBlock(save, zone, tier, order) {
-      const target = save && targets(save).find((row) => row.zone === Number(zone));
+    function legendFillBlock(save, zone, tier, order, target = save && targets(save).find(row => row.zone === Number(zone))) {
       if (!target) return "该传说区域尚未通关或不可用";
       if (target.complete || tier !== target.nextTier) return "只能填入当前下一阶";
       if (!Array.isArray(order) || order.length === 0) return "没有可填入的队伍";
@@ -394,6 +393,11 @@
       return saveSignature.signature(save, [zone, tier, order, seeds]);
     }
 
+    function rotationKey(rows = []) {
+      const bosses = rows.filter(({ zone }) => zones.get(zone)?.forms).map(({ zone, boss }) => [zone, boss]);
+      return bosses.length ? `:${JSON.stringify(bosses)}` : "";
+    }
+
     function simulationSignature(save, asOf) {
       const { trainer, roam, travel } = save;
       const expired = Object.entries(roam?.at || {})
@@ -402,7 +406,7 @@
       return JSON.stringify([Math.floor(asOf / weatherSlotMs), expired, trainer, roam, travel, signature(save)], saveSignature.sortKeys);
     }
 
-    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, simulationSignature, legendFillBlock };
+    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, rotationKey, simulationSignature, legendFillBlock };
   }
 
   let defaultModel;

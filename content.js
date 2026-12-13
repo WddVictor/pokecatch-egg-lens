@@ -154,7 +154,7 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
-    signature: save => `${gameBuild()}:${legendModel.signature(save)}`,
+    signature: (save, _asOf, rows) => `${gameBuild()}:${legendModel.signature(save)}${legendModel.rotationKey(rows)}`,
     computeScan: computeLegendScan,
     computeZone: computeLegendZone,
     storage: legendStorage ? {
@@ -162,7 +162,16 @@
       update: (field, value) => sendBgMessage({ type: "legend:setting", field, value }),
     } : undefined,
     cache: legendStorage ? {
-      load: async () => (await legendStorage.get("legendCacheV1"))?.legendCacheV1,
+      load: async () => {
+        const stored = (await legendStorage.get("legendCacheV1"))?.legendCacheV1;
+        if (!Array.isArray(stored?.entries)) return stored;
+        return { ...stored, entries: stored.entries.map(entry => {
+          if (entry.result?.current !== null || !Array.isArray(entry.result.teams)
+            || Object.hasOwn(entry.result, "warnings")) return entry;
+          const { current, ...result } = entry.result;
+          return { ...entry, result };
+        }) };
+      },
       save: data => legendStorage.set({ legendCacheV1: data }),
     } : undefined,
     onChange: renderLegendIfOpen,
@@ -278,8 +287,10 @@
   let undergroundProgress = null;
   let legendRunId = null;
   let onLegendProgress = null;
+  let legendPending = null;
+  let legendNotice = "";
   const legendTiers = {};
-  let legendExpanded = new Set();
+  const recommendPositions = new Map();
   let lastRecommendHtml = "";
   let recommendReading = false;
   let recommendSpinnerTimer = 0;
@@ -302,6 +313,7 @@
   let lastQuestHtml = "";
   let lastQuestMinute = "";
   let questStatus = "all";
+  let questReturn = null;
   const openedQuests = new Set();
   let lastHuntKey = "";
   let huntExpandedKey = null;
@@ -940,7 +952,15 @@
     if (empty && cards.length) empty.hidden = questStatus === "all" || visible > 0;
   }
 
-  function openDexFor(region, id, name) {
+  function openDexFor(region, id, name, link) {
+    const quest = link?.closest(".quest-card");
+    const view = quest?.closest(".quest-view");
+    if (quest && view) {
+      questReturn = {
+        questId: quest.dataset.id, monId: link.dataset.questDex, scrollTop: view.scrollTop,
+        offset: quest.getBoundingClientRect().top - view.getBoundingClientRect().top,
+      };
+    }
     const regionSelect = shadow.querySelector(".dex-filter-region");
     regionSelect.value = region || "";
     dexView = "action";
@@ -954,6 +974,27 @@
       || shadow.querySelector(`[data-dex-action="family:${id}"]`);
     if (card) card.scrollIntoView({ block: "center" });
     else showDexToast("图鉴里没有找到这只");
+  }
+
+  function backFromAssistant() {
+    const origin = screen === "dex" ? questReturn : null;
+    showScreen(origin ? "quest" : "menu");
+    if (!origin) return;
+    const view = shadow.querySelector(".quest-view");
+    if (!view) return;
+    const quest = view.querySelector(`.quest-card[data-id="${CSS.escape(origin.questId)}"]`);
+    if (quest?.hidden && quest.dataset.status) {
+      questStatus = quest.dataset.status;
+      filterQuest();
+    }
+    if (!quest || quest.closest("[hidden]")) {
+      view.scrollTop = origin.scrollTop;
+      return;
+    }
+    view.scrollTop += quest.getBoundingClientRect().top - view.getBoundingClientRect().top - origin.offset;
+    const shortcut = quest.querySelector(`[data-quest-dex="${CSS.escape(origin.monId)}"]`);
+    const focus = shortcut?.closest("[hidden]") ? null : shortcut;
+    (focus || quest.querySelector("[data-quest-toggle]"))?.focus({ preventScroll: true });
   }
 
   // ---- 游走挂机 ---------------------------------------------------------
@@ -2978,8 +3019,25 @@
     return screen === "recommend" && recommendTab === "legend";
   }
 
+  function updateLegendActivity() {
+    if (!shadow) return;
+    const { status, progress } = legendController.snapshot();
+    if (legendPanelOpen()) legendNotice = "";
+    const total = progress?.total || progress?.teamTotal;
+    const done = progress?.total ? progress.done : progress?.teamCompleted;
+    const label = status === "computing"
+      ? (progress?.stage === "prepare" ? "准备中" : total > 0 && Number.isInteger(done) && done <= total ? `${done}/${total}` : "计算中")
+      : legendNotice;
+    for (const badge of shadow.querySelectorAll("[data-legend-activity]")) {
+      const text = label ? `${badge.dataset?.prefix || ""}${label}` : "";
+      if (badge.textContent !== text) badge.textContent = text;
+      badge.hidden = !text;
+    }
+  }
+
   function renderLegendIfOpen() {
     if (legendPanelOpen()) renderRecommend(readSave());
+    updateLegendActivity();
   }
 
   function leaguePanelOpen() {
@@ -3004,12 +3062,13 @@
       acceptCompressedResults: true,
     };
     let runId = null;
-    onLegendProgress = progress => {
+    const forward = progress => {
       if (!signal.aborted) onProgress?.(progress);
     };
+    onLegendProgress = forward;
     const clear = () => {
       if (legendRunId === runId) legendRunId = null;
-      onLegendProgress = null;
+      if (onLegendProgress === forward) onLegendProgress = null;
     };
     signal.addEventListener("abort", clear, { once: true });
     try {
@@ -3017,7 +3076,7 @@
         request,
         signal,
         onRun: id => { runId = id; legendRunId = id; },
-        onProgress: progress => onLegendProgress?.(progress),
+        onProgress: forward,
       });
       if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
       const results = response.result?.results;
@@ -3054,7 +3113,6 @@
         finished: new Set(),
         resultOf: rows => ({
           tier,
-          current: null,
           teams: rows.filter(Boolean).sort(bestFirst).slice(0, settings.candidates),
         }),
       };
@@ -3108,18 +3166,22 @@
     for (const { zone, nextTier } of targets) {
       signal.throwIfAborted();
       const hit = cached[zone];
-      if (hit && (hit.tier ?? nextTier) === nextTier) {
-        reusable[zone] = hit;
+      const matching = (hit?.tier ?? nextTier) === nextTier ? hit : undefined;
+      if (Array.isArray(matching?.teams)) {
+        reusable[zone] = matching;
         continue;
       }
-      plans.push(planLegendZone(save, zone, nextTier, settings, "scan", asOf));
+      const plan = planLegendZone(save, zone, nextTier, settings, "scan", asOf);
+      const { resultOf } = plan;
+      plans.push({ ...plan, resultOf: rows => ({ ...matching, ...resultOf(rows) }) });
       if (plans.length % 4 === 0) await delay(0);
     }
     publish({ stage: "legend", done: Object.keys(reusable).length, total: targets.length });
     signal.throwIfAborted();
     const completed = new Set(Object.keys(reusable));
     const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild() }, (progress, partial) => {
-      if (progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
+      if (progress.zone != null && Number.isInteger(progress.teamCompleted)
+        && progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
         completed.add(progress.zone);
         progress.done = completed.size;
       }
@@ -3129,25 +3191,30 @@
     for (const { request: { zone } } of plans) {
       if (completed.has(zone)) continue;
       completed.add(zone);
-      publish({ done: completed.size }, { [zone]: results[zone] });
+      publish({ stage: "legend", done: completed.size }, { [zone]: results[zone] });
     }
     return { ...reusable, ...results };
   }
 
-  async function refreshLegend() {
+  async function runLegend(start) {
     legendController.updateSave(readSave());
-    const pending = legendController.scan();
+    legendNotice = "";
+    const pending = start();
+    legendPending = pending;
     renderLegendIfOpen();
-    await pending;
+    const { status } = await pending;
+    if (legendPending !== pending) return;
+    legendPending = null;
+    if (!legendPanelOpen()) legendNotice = status === "ready" ? "已完成" : status === "error" ? "计算失败" : "";
     renderLegendIfOpen();
   }
 
+  async function refreshLegend() {
+    await runLegend(() => legendController.scan());
+  }
+
   async function refreshLegendTier(zone, tier, evaluate) {
-    legendController.updateSave(readSave());
-    const pending = evaluate ? legendController.evaluate(zone, tier) : legendController.recommend(zone, tier);
-    renderLegendIfOpen();
-    await pending;
-    renderLegendIfOpen();
+    await runLegend(() => evaluate ? legendController.evaluate(zone, tier) : legendController.recommend(zone, tier));
   }
 
   async function requestLeague(save, regions, seeds, { asOf, signal, build }, onProgress) {
@@ -3416,9 +3483,9 @@
       setup: undergroundSetupState, progress: undergroundProgress };
   }
 
-  function renderRecommend(save) {
+  function renderRecommend(save, resume = false) {
     const slot = shadow?.querySelector(".recommend-slot");
-    if (!slot) return;
+    if (!slot || slot.hidden) return;
     let model;
     if (recommendTab === "under") {
       const squads = self.PokecatchUndergroundProgress.read(save);
@@ -3431,6 +3498,10 @@
       const region = snapshot.settings?.region || "all";
       model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
         targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
+        fillState: (target, tier, order) => {
+          const block = legendModel.legendFillBlock(save, target.zone, tier, order, target);
+          return { block, same: sameTeamOrder(readNativeFillTeam(`zone:${target.zone}`, save), order) };
+        },
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else if (recommendTab === "league") {
       leagueController.updateSave(save);
@@ -3438,7 +3509,13 @@
       const region = snapshot.settings?.region || "all";
       const targets = region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region);
       const currentTeams = Object.fromEntries(targets.map(({ region }) => [region, leagueModel.currentTeam(save, region)]));
+      const activeRegion = targets.find(row => !row.complete && row.region === save?.adv?.league?.reg)?.region;
       model = { ...snapshot, tab: "league", regionNames: dexRegions, targets, currentTeams,
+        activeRegion, activeMessage: activeRegion ? leagueModel.leagueFillBlock(save, activeRegion) : "",
+        fillState: (target, tier, order) => {
+          const block = leagueModel.leagueFillBlock(save, target.region, tier, order, target);
+          return { block, same: sameTeamOrder(readNativeFillTeam(`league:${target.region}`, save), order) };
+        },
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else {
       model = recommendModel(save);
@@ -3447,9 +3524,11 @@
     if (recommendTab !== "legend" && recommendTab !== "league" && model.status === "computing") startRecommendSpinner();
     else stopRecommendSpinner();
     const league = recommendTab === "league";
-    const activeRegion = league ? model.targets.find(row => !row.complete && row.region === save?.adv?.league?.reg)?.region : undefined;
-    const renderedActiveRegion = league ? slot.querySelector("[data-league-active-region]")?.dataset.leagueActiveRegion : undefined;
-    if (html === lastRecommendHtml && activeRegion === renderedActiveRegion) return;
+    if (html === lastRecommendHtml) {
+      if (resume) restoreRecommendPosition(slot, recommendTab);
+      updateLegendActivity();
+      return;
+    }
     const previousTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab;
     const sameTab = previousTab === recommendTab;
     const focused = sameTab && (recommendTab === "legend" || league) ? shadow.activeElement : null;
@@ -3461,32 +3540,32 @@
         focusSelector = `[data-rec-disclosure="${CSS.escape(focused.parentElement.dataset.recDisclosure)}"] > summary`;
       }
     }
-    const expanded = new Set(sameTab || previousTab === "legend"
-      ? [...slot.querySelectorAll("details[open][data-rec-disclosure]")].map((details) => details.dataset.recDisclosure) : []);
-    if (previousTab === "legend") legendExpanded = expanded;
-    const top = slot.scrollTop;
+    if (!resume) rememberRecommendPosition(slot, previousTab);
     slot.innerHTML = html;
     lastRecommendHtml = html;
-    if (activeRegion) {
-      const region = CSS.escape(activeRegion);
-      const body = slot.querySelector(`[data-rec-disclosure="league-region-${region}"] .legend-body`);
-      if (body) {
-        const notice = document.createElement("p");
-        notice.className = "rec-state";
-        notice.dataset.leagueActiveRegion = activeRegion;
-        notice.textContent = leagueModel.leagueFillBlock(save, activeRegion);
-        body.prepend(notice);
-        for (const button of slot.querySelectorAll(`[data-league-fill="${region}"]`)) button.disabled = true;
-      }
-    }
-    if (sameTab || recommendTab === "legend") {
-      const open = recommendTab === "legend" ? legendExpanded : expanded;
-      for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
-        details.open = open.has(details.dataset.recDisclosure);
-      }
-    }
-    slot.scrollTop = sameTab ? top : 0;
+    updateLegendActivity();
+    restoreRecommendPosition(slot, recommendTab);
     if (focusSelector) slot.querySelector(focusSelector)?.focus({ preventScroll: true });
+  }
+
+  function rememberRecommendPosition(slot, tab) {
+    if (!slot || !tab) return;
+    const open = recommendPositions.get(tab)?.open ?? new Map();
+    for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
+      open.set(details.dataset.recDisclosure, details.open);
+    }
+    recommendPositions.set(tab, { open, scrollTop: slot.scrollTop });
+  }
+
+  function restoreRecommendPosition(slot, tab) {
+    const state = recommendPositions.get(tab);
+    if (state) {
+      for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
+        const key = details.dataset.recDisclosure;
+        if (state.open.has(key)) details.open = state.open.get(key);
+      }
+    }
+    slot.scrollTop = state?.scrollTop ?? 0;
   }
 
   function openGameTab(name) {
@@ -3643,7 +3722,7 @@
     return map;
   }
 
-  async function zoneTeamButton(zone) {
+  async function openZoneTeamDetails(zone) {
     const map = await openTeamFillMap();
     const findRow = () => map.querySelector(`.mp-row[data-zone="${zone}"]`)
       || map.querySelector(`.mp-row[data-ch="Z${zone}"]`);
@@ -3664,13 +3743,18 @@
       requireClosedTeamPicker();
       zoneTab.click();
     }
+    return map;
+  }
+
+  async function zoneTeamButton(zone) {
+    const map = await openZoneTeamDetails(zone);
     const entry = `[data-lz-team="${zone}"]`;
     const available = ":not(:disabled):not([hidden], [hidden] *)";
     return waitFor(() => map.querySelector(`${entry}[data-lz-tier]${available}`)
       || map.querySelector(`${entry}${available}`), 2000);
   }
 
-  async function leagueTeamButton(region) {
+  async function openLeagueTeamDetails(region) {
     const map = await openTeamFillMap();
     const tab = map.querySelector(`.rg.open[data-rg="${region}"]`);
     if (!tab || tab.disabled) throw new Error("该联盟所属地区的地图入口不可用");
@@ -3685,7 +3769,27 @@
       requireClosedTeamPicker();
       eliteTab.click();
     }
+    return map;
+  }
+
+  async function leagueTeamButton(region) {
+    const map = await openLeagueTeamDetails(region);
     return waitFor(() => map.querySelector(`[data-lg-team="${region}"]:not(:disabled):not([hidden], [hidden] *)`), 2000);
+  }
+
+  let openingRegisteredMap = false;
+
+  async function goToRegisteredMap(kind) {
+    if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
+    openingRegisteredMap = true;
+    try {
+      if (kind.startsWith("zone:")) await openZoneTeamDetails(Number(kind.slice(5)));
+      else if (kind.startsWith("league:")) await openLeagueTeamDetails(kind.slice(7));
+    } catch (error) {
+      showRecommendToast(error?.message || "无法前往地图", "error");
+    } finally {
+      openingRegisteredMap = false;
+    }
   }
 
   async function openTeamPicker(kind, beforeRegisteredOpen) {
@@ -3814,9 +3918,6 @@
       return mon ? recommender.keyOf(mon) : uid;
     } : keyOf;
     const currentBeforeOpen = [...readNativeFillTeam(kind, save)];
-    if (zone && sameTeamOrder(currentBeforeOpen, target)) {
-      return { ok: true, unchanged: true, count: target.length };
-    }
     let owner;
     let started = false;
     let registrationChangedOnOpen = false;
@@ -3900,7 +4001,7 @@
   }
 
   async function fillUndergroundSlot(bay) {
-    if (undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
+    if (openingRegisteredMap || undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
     const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
     if (!slot) return;
     const validate = () => {
@@ -3926,7 +4027,7 @@
   }
 
   async function fillRecommendedTeam(kind) {
-    if (undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
+    if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
     const snapshot = recommendController.snapshot();
     const result = snapshot.result?.[kind];
     const context = readRecommendContext(readSave())[kind];
@@ -3980,27 +4081,57 @@
     };
   }
 
-  function showLegendFillConfirm(zone, tier, teamKey) {
-    const details = legendFillDetails(zone, tier, teamKey);
+  function registeredFillSpec(kind) {
+    if (kind.startsWith("zone:")) {
+      const zone = Number(kind.slice(5));
+      return {
+        label: "区域",
+        details: (tier, teamKey) => legendFillDetails(zone, tier, teamKey),
+        block: (save, tier, order) => legendModel.legendFillBlock(save, zone, tier, order),
+        eligible: save => legendModel.eligible(save, zone),
+        render: renderLegendIfOpen,
+      };
+    }
+    const region = kind.slice(7);
+    return {
+      label: "联盟",
+      details: (tier, teamKey) => leagueFillDetails(region, tier, teamKey),
+      block: (save, tier, order) => leagueModel.leagueFillBlock(save, region, tier, order),
+      eligible: save => leagueModel.eligible(save, region),
+      render: renderLeagueIfOpen,
+    };
+  }
+
+  function showRegisteredFill(kind, tier, teamKey) {
+    if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
+    const spec = registeredFillSpec(kind);
+    const details = spec.details(tier, teamKey);
     if (!details) {
       showRecommendToast("推荐队伍不可用", "error");
       return;
     }
-    const reason = legendModel.legendFillBlock(readSave(), zone, tier, details.order);
+    const save = readSave();
+    const reason = spec.block(save, tier, details.order);
     if (reason) {
       showRecommendToast(reason, "error");
-      renderLegendIfOpen();
+      spec.render();
       return;
     }
-    showRegisteredFillConfirm("区域", details, () => void fillLegendTeam(zone, tier, teamKey, { skipConfirm: true }));
+    if (sameTeamOrder(readNativeFillTeam(kind, save), details.order)) {
+      void goToRegisteredMap(kind);
+      return;
+    }
+    showRegisteredFillConfirm(spec.label, details, () => void fillRegisteredTeam(kind, tier, teamKey, {
+      skipConfirm: true, details,
+    }));
   }
 
-  async function fillLegendTeam(zone, tier, teamKey, { skipConfirm = false } = {}) {
-    return fillRegisteredTeam({
-      kind: `zone:${zone}`, label: "区域", details: legendFillDetails(zone, tier, teamKey), skipConfirm,
-      block: (save, order) => legendModel.legendFillBlock(save, zone, tier, order),
-      eligible: save => legendModel.eligible(save, zone), render: renderLegendIfOpen,
-    });
+  function showLegendFillConfirm(zone, tier, teamKey) {
+    return showRegisteredFill(`zone:${zone}`, tier, teamKey);
+  }
+
+  function showLeagueFillConfirm(region, tier, teamKey) {
+    return showRegisteredFill(`league:${region}`, tier, teamKey);
   }
 
   function leagueFillDetails(region, tier, teamKey) {
@@ -4016,29 +4147,12 @@
     return { entry, order, label, title: `${dexRegions[region] || region} · 精英 ${rank}` };
   }
 
-  function showLeagueFillConfirm(region, tier, teamKey) {
-    const details = leagueFillDetails(region, tier, teamKey);
-    if (!details) {
-      showRecommendToast("推荐队伍不可用", "error");
-      return;
-    }
-    const reason = leagueModel.leagueFillBlock(readSave(), region, tier, details.order);
-    if (reason) {
-      showRecommendToast(reason, "error");
-      renderLeagueIfOpen();
-      return;
-    }
-    showRegisteredFillConfirm("联盟", details, () => void fillLeagueTeam(region, tier, teamKey, {
-      skipConfirm: true, details,
-    }));
+  function fillLegendTeam(zone, tier, teamKey, options = {}) {
+    return fillRegisteredTeam(`zone:${zone}`, tier, teamKey, options);
   }
 
-  async function fillLeagueTeam(region, tier, teamKey, { skipConfirm = false, details = leagueFillDetails(region, tier, teamKey) } = {}) {
-    return fillRegisteredTeam({
-      kind: `league:${region}`, label: "联盟", details, skipConfirm,
-      block: (save, order) => leagueModel.leagueFillBlock(save, region, tier, order),
-      eligible: save => leagueModel.eligible(save, region), render: renderLeagueIfOpen,
-    });
+  function fillLeagueTeam(region, tier, teamKey, options = {}) {
+    return fillRegisteredTeam(`league:${region}`, tier, teamKey, options);
   }
 
   function registeredFillPrompt(label) {
@@ -4058,26 +4172,29 @@
       + `确定填入${details.label}（${details.order.length} 只）吗？`;
     registeredFillPending = submit;
     dialog.hidden = false;
-    dialog.querySelector("[data-legend-fill-confirm]")?.focus();
+    dialog.querySelector("[data-legend-fill-cancel]")?.focus();
   }
 
-  async function fillRegisteredTeam({ kind, label, details, skipConfirm, block, eligible, render }) {
-    if (undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
+  async function fillRegisteredTeam(kind, tier, teamKey, options = {}) {
+    const spec = registeredFillSpec(kind);
+    const details = options.details ?? spec.details(tier, teamKey);
+    const { skipConfirm = false } = options;
+    if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
     const { entry, order } = details || {};
     if (!entry || !order?.length) {
       showRecommendToast("推荐队伍不可用", "error");
       return;
     }
     const validate = (save = readSave()) => {
-      const reason = block(save, order);
+      const reason = spec.block(save, tier, order);
       if (reason) throw new Error(reason);
     };
     try {
       validate();
-      if (!skipConfirm && !window.confirm(registeredFillPrompt(label))) return;
+      if (!skipConfirm && !window.confirm(registeredFillPrompt(spec.label))) return;
       fillStatus = { kind, status: "filling" };
-      showRecommendToast(`正在填入${label}队伍…`, "info", 0);
-      const byUid = new Map(eligible(readSave()).map(mon => [mon.uid, mon]));
+      showRecommendToast(`正在填入${spec.label}队伍…`, "info", 0);
+      const byUid = new Map(spec.eligible(readSave()).map(mon => [mon.uid, mon]));
       const outcome = await runTeamFill(kind, { ...entry, order }, validate, {
         capacity: 6,
         allowPartial: true,
@@ -4089,21 +4206,21 @@
         beforeOpen: (original) => {
           const latest = readSave();
           if (!sameTeamOrder(readNativeFillTeam(kind, latest), original)) {
-            throw new Error(`导航期间${label}登记队伍发生变化，请重试`);
+            throw new Error(`导航期间${spec.label}登记队伍发生变化，请重试`);
           }
           validate(latest);
         },
       });
       const text = outcome.warning || (outcome.unchanged
-        ? `${label}登记队伍已是推荐顺序` : `已填入${label}队伍 ${outcome.count} 只，未开始挑战`);
+        ? `${spec.label}登记队伍已是推荐顺序` : `已填入${spec.label}队伍 ${outcome.count} 只，未开始挑战`);
       fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
       showRecommendToast(text, outcome.warning ? "error" : "done");
     } catch (error) {
-      const text = error?.message || `${label}队伍填入失败`;
+      const text = error?.message || `${spec.label}队伍填入失败`;
       fillStatus = { kind, status: "error", text };
       showRecommendToast(text, "error");
     } finally {
-      render();
+      spec.render();
     }
   }
 
@@ -4343,9 +4460,11 @@
   }
 
   function showScreen(next) {
+    const resumeRecommendations = screen !== "recommend" && next === "recommend";
+    if (screen === "dex" && next !== "dex") questReturn = null;
     if (screen === "recommend" && next !== "recommend") {
+      rememberRecommendPosition(shadow.querySelector(".recommend-slot"), recommendTab);
       recommendController.cancel();
-      legendController.cancel();
       leagueController.cancel();
       stopRecommendSpinner();
       hideRecommendToast();
@@ -4391,8 +4510,9 @@
     shadow.querySelector(".stock").hidden = screen !== "eggs";
     const back = shadow.querySelector('[data-act="back"]');
     back.hidden = screen === "menu";
-    shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu";
-    render();
+    shadow.querySelector('[data-act="refresh"]').hidden = screen === "menu" || screen === "recommend";
+    if (resumeRecommendations) renderRecommend(readSave(), true);
+    else render();
     if (undergroundPanelOpen()) void refreshUndergroundSetup();
     if (screen === "hunt") renderHuntTarget();
     if (screen === "menu") {
@@ -4421,7 +4541,7 @@
     document.documentElement.appendChild(host);
     shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `<style>${STYLES}</style>
-      <button class="launch" type="button" aria-expanded="false" aria-controls="assistant-panel">助手</button>
+      <button class="launch" type="button" aria-expanded="false" aria-controls="assistant-panel">助手<span class="legend-activity" data-legend-activity data-prefix="传说 " hidden></span></button>
       <section class="panel" id="assistant-panel" aria-label="助手">
         <div class="bar">
           <button class="ghost" data-act="back" type="button" title="返回" aria-label="返回" hidden>‹</button>
@@ -4516,13 +4636,17 @@
         event.preventDefault();
         return;
       }
-      showScreen("menu");
+      if (legendController.snapshot().status === "computing" || legendNotice) {
+        recommendTab = "legend";
+        showScreen("recommend");
+      } else showScreen("menu");
     });
     setupPositionDragging();
     setupPanelResizing();
     const panelObserver = new ResizeObserver(() => {
-      if (!screen || positionDrag || panelResize) return;
+      if (positionDrag || panelResize) return;
       applyAssistantPosition();
+      if (!screen) return;
       const key = pinnedKey || activeKey;
       if (!key) return;
       const anchor = anchorForKey(key);
@@ -4530,6 +4654,7 @@
       else unpinAndHide();
     });
     panelObserver.observe(shadow.querySelector(".panel"));
+    panelObserver.observe(shadow.querySelector(".launch"));
     applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
@@ -4655,7 +4780,6 @@
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
         hideRegisteredFillConfirm();
-        if (legendPanelOpen() && recTab.dataset.recTab !== "legend") legendController.cancel();
         if (leaguePanelOpen() && recTab.dataset.recTab !== "league") leagueController.cancel();
         recommendTab = recTab.dataset.recTab;
         fillConfirm = null;
@@ -4733,8 +4857,14 @@
         return;
       }
       if (target.closest("[data-legend-cancel]") && legendPanelOpen()) {
+        legendPending = null;
         legendController.cancel();
         renderLegendIfOpen();
+        return;
+      }
+      const registeredMap = target.closest("[data-registered-map]");
+      if (registeredMap && (legendPanelOpen() || leaguePanelOpen())) {
+        void goToRegisteredMap(registeredMap.dataset.registeredMap);
         return;
       }
       const legendFill = target.closest("[data-legend-fill]");
@@ -4760,7 +4890,7 @@
       const legendAction = target.closest("[data-legend-evaluate], [data-legend-recommend]");
       if (legendAction && legendPanelOpen()) {
         const { legendEvaluate, legendRecommend } = legendAction.dataset;
-        const rank = legendAction.closest("details")?.querySelector("[data-legend-rank]");
+        const rank = legendAction.closest("[data-rec-target]")?.querySelector("[data-legend-rank]");
         if (rank) void refreshLegendTier(Number(legendEvaluate ?? legendRecommend), Number(rank.value), legendEvaluate !== undefined);
         return;
       }
@@ -4779,7 +4909,7 @@
         const leagueAction = target.closest("[data-league-evaluate], [data-league-recommend]");
         if (leagueAction) {
           const { leagueEvaluate, leagueRecommend } = leagueAction.dataset;
-          const tier = leagueAction.closest("details")?.querySelector("select[data-league-tier]");
+          const tier = leagueAction.closest("[data-rec-target]")?.querySelector("select[data-league-tier]");
           if (tier) void refreshLeagueRegion(leagueEvaluate ?? leagueRecommend, Number(tier.value), leagueEvaluate !== undefined);
           return;
         }
@@ -4788,7 +4918,7 @@
       if (action) {
         switch (action.dataset.act) {
           case "close": showScreen(null); break;
-          case "back": showScreen("menu"); break;
+          case "back": backFromAssistant(); break;
           case "show-eggs": showScreen("eggs"); break;
           case "show-dex": showScreen("dex"); break;
           case "show-roam": showScreen("roam"); break;
@@ -4826,7 +4956,7 @@
       }
       const questDex = target.closest("[data-quest-dex]");
       if (questDex) {
-        openDexFor(questDex.dataset.region, Number(questDex.dataset.questDex), questDex.dataset.name);
+        openDexFor(questDex.dataset.region, Number(questDex.dataset.questDex), questDex.dataset.name, questDex);
         return;
       }
       const dexViewTab = target.closest("[data-dex-view]");

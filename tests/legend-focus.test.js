@@ -52,16 +52,17 @@ test("keyboard Cancel and row summary keep focus across streamed legend frames",
   }
   const source = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
   const content = source("content.js");
-  const render = content.slice(content.indexOf("function renderRecommend(save)"), content.indexOf("function openGameTab("));
+  const render = content.slice(content.indexOf("function renderRecommend(save,"), content.indexOf("function openGameTab("));
   const cancel = content.slice(content.indexOf('if (target.closest("[data-legend-cancel]"'), content.indexOf("const legendFill = target.closest"));
   await evaluate(`${source("components.js")}\n${source("legend-controller.js")}
     document.head.innerHTML = '<meta http-equiv="Content-Security-Policy" content="img-src data:">';
     const shadow = document.body.attachShadow({mode: 'open'});
     shadow.innerHTML = '<div class="recommend-slot"></div>';
     const recommendTab = 'legend', dexRegions = {}, legendTiers = {}, save = {};
-    let legendExpanded = new Set(), lastRecommendHtml = '', publish, signal;
+    const recommendPositions = new Map();
+    let legendPending = null, lastRecommendHtml = '', publish, signal;
     const components = PokecatchEggComponents.create({formatClock: () => ''});
-    const stopRecommendSpinner = () => {}, legendPanelOpen = () => true, renderLegendIfOpen = () => renderRecommend(save);
+    const stopRecommendSpinner = () => {}, updateLegendActivity = () => {}, legendPanelOpen = () => true, renderLegendIfOpen = () => renderRecommend(save);
     const legendController = PokecatchLegendController.create({signature: () => '', onChange: renderLegendIfOpen,
       targets: () => [{zone:250, boss:250, name:'Ho-Oh', nextTier:1}],
       computeScan: (save, settings, progress, options) => { publish = progress; signal = options.signal; return new Promise(() => {}); }});

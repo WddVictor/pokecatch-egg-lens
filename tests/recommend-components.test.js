@@ -63,6 +63,13 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
   assert.equal((bloc.match(/class="rec-loot"/g) || []).length, 2);
   assert.match(bloc, /阶I/);
 
+  for (const [output, tab, uid] of [[candy, "candy", "c0"], [bloc, "bloc", "b0"]]) {
+    const [main, details] = output.split(`<details class="rec-order-details" data-rec-disclosure="${tab}-current">`);
+    assert.doesNotMatch(main, /<details|data-rec-current-refresh/);
+    assert.match(main, new RegExp(`data-uid="${uid}"`));
+    assert.match(details, /data-rec-current-refresh/);
+  }
+
   const fill = components.recommendPanel({
     tab: "candy",
     status: "ready",

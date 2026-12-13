@@ -147,17 +147,15 @@ test("league fill confirms replacement and uses the native map and elite picker 
   assert.equal(fixture.save.adv.league, undefined);
 });
 
-test("league fill navigates and opens the picker even when the registration already matches", async () => {
+test("league fill goes directly to the map when the registration already matches", async () => {
   const fixture = nativeFill({ original: ["b"], elite: true });
-  fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
-  fixture.click("[data-legend-fill-confirm]");
+  fixture.click("[data-registered-map]", { registeredMap: "league:kanto" });
   await setImmediate();
+  assert.equal(fixture.confirmDialog.hidden, true);
   assert.deepEqual(fixture.save.eventTeams[key], ["b"]);
-  assert.deepEqual(fixture.clicks, [
-    "adventure", "map", "kanto tab", "kanto league row", "league team", "close picker",
-  ]);
+  assert.deepEqual(fixture.clicks, ["adventure", "map", "kanto tab", "kanto league row"]);
   assert.deepEqual(fixture.edits, []);
-  assert.match(fixture.messages.at(-1), /已是推荐顺序/);
+  assert.deepEqual(fixture.messages, []);
 });
 
 test("league fill revalidates a challenge that starts during map navigation", async () => {
@@ -202,37 +200,26 @@ test("league fill reports native cleanup when a missing picker member stops pref
 
 test("league rendering keeps the selected tier and six Unova members and disables only the active region's fill", () => {
   const save = makeSave();
-  const fillButtons = {};
-  const notices = [];
+  const fillButtons = new Set();
   const slot = {
     set innerHTML(html) {
       this.html = html;
-      for (const [, region, attributes] of html.matchAll(/<button[^>]*data-league-fill="([^"]+)"([^>]*)>/g)) {
-        fillButtons[region] = { disabled: attributes.includes(" disabled") };
-      }
-      notices.length = 0;
+      fillButtons.clear();
+      for (const [, region] of html.matchAll(/<button[^>]*data-league-fill="([^"]+)"/g)) fillButtons.add(region);
     },
-    querySelector(selector) {
-      if (selector === '[data-rec-disclosure="league-region-kanto"] .legend-body') {
-        return { prepend: notice => notices.push(notice) };
-      }
-      if (selector === "[data-league-active-region]") return notices[0] ?? null;
-      return null;
-    },
-    querySelectorAll(selector) {
-      const region = /^\[data-league-fill="([^"]+)"\]$/.exec(selector)?.[1];
-      return region && fillButtons[region] ? [fillButtons[region]] : [];
-    },
+    querySelector: () => null,
   };
   const team = { team: [save.mons[1]], order: ["b"], clears: 9, seeds: 10, mostCommonFurthest: 5 };
   const resultsByTier = { kanto: { 1: { teams: [team] } }, johto: { 1: { teams: [team] } }, unova: { 1: { teams: [team] } } };
   const calls = [];
   const context = vm.createContext({
     screen: "recommend", recommendTab: "league", components, leagueModel, dexRegions: {},
-    legendExpanded: new Set(), lastRecommendHtml: "",
-    self: { PokecatchBattleData: data }, CSS: { escape: value => value },
-    shadow: { querySelector: () => slot }, document: { createElement: () => ({ dataset: {} }) },
-    stopRecommendSpinner() {},
+    recommendPositions: new Map(), lastRecommendHtml: "",
+    self: { PokecatchBattleData: data },
+    shadow: { querySelector: () => slot },
+    stopRecommendSpinner() {}, updateLegendActivity() {},
+    readNativeFillTeam: (kind, save) => save.eventTeams?.[kind] ?? [],
+    sameTeamOrder: (actual, expected) => actual.length === expected.length && actual.every((uid, index) => uid === expected[index]),
     leagueController: {
       updateSave: value => calls.push(value),
       snapshot: () => ({ targets: leagueModel.targets(save), results: {}, resultsByTier, tiers: { unova: 1 } }),
@@ -242,20 +229,23 @@ test("league rendering keeps the selected tier and six Unova members and disable
   const end = content.indexOf("  function openGameTab(", start);
   vm.runInContext(content.slice(start, end), context);
   context.renderRecommend(save);
-  assert.equal(fillButtons.kanto.disabled, false);
-  const unova = slot.html.slice(slot.html.indexOf('data-rec-disclosure="league-region-unova"'));
+  assert.equal(fillButtons.has("kanto"), true);
+  const [unovaMain, unova] = [...slot.html.matchAll(/<section class="league-row"[^>]*>([\s\S]*?)<\/section>/g)]
+    .map(([, row]) => row).find(row => row.includes('data-league-tier="unova"'))
+    .split('data-rec-disclosure="league-region-unova"');
   assert.equal([...unova.matchAll(/class="league-member[ "]/g)].length, 6);
-  assert.match(unova, /value="1" selected/);
-  assert.match(unova, /最常倒在第 5 位/);
+  assert.match(unovaMain, /value="1" selected/);
+  assert.match(unovaMain, /最常倒在第 5 位/);
   save.adv.league = { reg: "kanto", team: ["a"] };
   context.renderRecommend(save);
-  assert.equal(fillButtons.kanto.disabled, true);
-  assert.equal(fillButtons.johto.disabled, false);
-  assert.match(notices[0]?.textContent, /挑战进行中/);
+  assert.equal(fillButtons.has("kanto"), false);
+  assert.equal(fillButtons.has("johto"), true);
+  assert.match(slot.html, /data-registered-map="league:kanto"/);
+  assert.match(slot.html, /class="rec-target-message"[^>]*>[^<]*挑战进行中/);
   delete save.adv.league;
   context.renderRecommend(save);
-  assert.equal(fillButtons.kanto.disabled, false);
-  assert.deepEqual(notices, []);
+  assert.equal(fillButtons.has("kanto"), true);
+  assert.doesNotMatch(slot.html, /挑战进行中/);
   assert.equal(calls.length, 3);
 });
 
@@ -301,7 +291,7 @@ test("league controls update settings and only simulate on explicit per-region a
     ["data-league-cancel", {}],
   ]) {
     context.click({ closest: selector => selector.includes(`[${attribute}]`) ? {
-      dataset, closest: () => ({ querySelector: () => ({ value: "2" }) }),
+      dataset, closest: selector => selector === "[data-rec-target]" ? { querySelector: () => ({ value: "2" }) } : null,
     } : null });
   }
   assert.deepEqual(calls.slice(3), [["unova", 2, true], ["unova", 2, false], ["cancel"]]);
