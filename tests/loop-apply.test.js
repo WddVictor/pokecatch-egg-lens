@@ -21,6 +21,7 @@ function harness(loops, input) {
   const save = { adv: { unlocked: 5, loops: [...loops] } };
   const controlClicks = [];
   const regionClicks = [];
+  const copied = [];
   let mapActive = false;
 
   const controlFor = (key) => ({
@@ -51,6 +52,7 @@ function harness(loops, input) {
     previewCount: { textContent: "" },
     errors: { innerHTML: "", hidden: true },
     apply: { disabled: false },
+    copy: { textContent: "复制", disabled: false },
   };
   const shadow = {
     querySelector(selector) {
@@ -62,6 +64,7 @@ function harness(loops, input) {
         ".loop-preview-count": elements.previewCount,
         ".loop-errors": elements.errors,
         ".loop-apply": elements.apply,
+        ".loop-copy": elements.copy,
       }[selector] || null;
     },
   };
@@ -88,8 +91,12 @@ function harness(loops, input) {
     loopInput: input,
     loopBusy: false,
     loopError: "",
+    loopCopyTimer: 0,
     readSave: () => save,
     waitFor: async (fn) => fn(),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
     document,
     shadow,
     components: {
@@ -103,7 +110,7 @@ function harness(loops, input) {
   const end = content.indexOf("function startRoam", start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(content.slice(start, end), context);
-  return { context, save, elements, controlClicks, regionClicks };
+  return { context, save, elements, controlClicks, regionClicks, copied };
 }
 
 test("loopApply：清空当前循环并设置目标，不会把同键目标误判为失败", async () => {
@@ -149,4 +156,11 @@ test("loopApply：当前循环有未知键时阻止清空并显示错误", async
   assert.equal(JSON.stringify(h.save), before);
   assert.deepEqual(h.controlClicks, []);
   assert.match(h.context.loopError, /无法识别/);
+});
+
+test("loopApply：复制当前循环时输出可再次粘贴的列表", async () => {
+  const h = harness([3, "L:unova"], "");
+  await h.context.copyCurrentLoops();
+  assert.deepEqual(h.copied, ["3|虫虫徽章\n4|四天王：婉龙"]);
+  assert.equal(h.elements.copy.textContent, "已复制");
 });

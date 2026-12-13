@@ -337,6 +337,7 @@
   let loopInput = "";
   let loopBusy = false;
   let loopError = "";
+  let loopCopyTimer = 0;
   let roamTargetId = 0;
   try {
     roamTargetId = Number(localStorage.getItem(ROAM_TARGET_KEY)) || 0;
@@ -2230,6 +2231,8 @@
     if (currentEl) currentEl.innerHTML = components.loopCurrent(current, loopBusy);
     const count = shadow.querySelector(".loop-current-count");
     if (count) count.textContent = `${current.length} 个`;
+    const copy = shadow.querySelector(".loop-copy");
+    if (copy) copy.disabled = loopBusy || !loopModel.copyText(save);
     const input = shadow.querySelector(".loop-input");
     if (input && input.value !== loopInput) input.value = loopInput;
     renderLoopPreview(save);
@@ -2250,6 +2253,51 @@
     }
     const apply = shadow.querySelector(".loop-apply");
     if (apply) apply.disabled = loopBusy || parsed.errors.length > 0 || parsed.rows.length === 0;
+  }
+
+  async function writeClipboardText(text) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (error) {
+      // 继续尝试兼容复制路径。
+    }
+    if (typeof document.createElement !== "function" || typeof document.execCommand !== "function") {
+      return false;
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch (error) {
+      copied = false;
+    }
+    area.remove();
+    return copied;
+  }
+
+  async function copyCurrentLoops() {
+    if (loopBusy || !shadow) return;
+    const text = loopModel.copyText(readSave());
+    const button = shadow.querySelector(".loop-copy");
+    if (!text || !button) return;
+    const copied = await writeClipboardText(text);
+    button.textContent = copied ? "已复制" : "复制失败";
+    if (loopCopyTimer) clearTimeout(loopCopyTimer);
+    loopCopyTimer = setTimeout(() => {
+      const current = shadow?.querySelector(".loop-copy");
+      if (current) current.textContent = "复制";
+      loopCopyTimer = 0;
+    }, 1200);
   }
 
   function loopKeyPresent(save, key) {
@@ -4976,7 +5024,7 @@
         </div>
         <div class="loop-view" hidden>
           <section class="loop-section loop-current-section">
-            <div class="loop-head"><h2>当前循环</h2><span class="loop-count loop-current-count">0 个</span></div>
+            <div class="loop-head"><h2>当前循环</h2><span class="loop-head-actions"><span class="loop-count loop-current-count">0 个</span><button class="loop-copy" type="button" disabled>复制</button></span></div>
             <div class="loop-current"></div>
           </section>
           <section class="loop-section">
@@ -5341,6 +5389,10 @@
       }
       if (target.closest(".loop-apply")) {
         void applyLoops();
+        return;
+      }
+      if (target.closest(".loop-copy")) {
+        void copyCurrentLoops();
         return;
       }
       const questFilter = target.closest("[data-quest-filter]");

@@ -86,6 +86,16 @@ test("loopChapters：当前循环显示普通章节、联盟和未知键", () =>
   assert.equal(rows[1].detail, "合众 · 整段联盟");
 });
 
+test("loopChapters：当前循环复制为可再次粘贴的全局索引列表", () => {
+  const loops = model();
+  assert.equal(
+    loops.copyText({ adv: { loops: [3, "L:unova", "bogus"] } }),
+    "3|虫虫徽章\n4|四天王：婉龙",
+  );
+  assert.equal(loops.copyText({ adv: { loops: [] } }), "");
+  assert.equal(loops.copyText({ adv: { loops: ["bogus"] } }), "");
+});
+
 test("loopChapters：应用计划清空全部当前项并设置目标", () => {
   const loops = model();
   const current = loops.current({ adv: { loops: [3, "L:unova"] } });

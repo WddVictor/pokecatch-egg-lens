@@ -73,11 +73,16 @@ test("wiring：循环面板接入模型、地图定位和原生循环开关", ()
   assert.match(content, /openLeagueOnMap/);
   assert.match(content, /\.pg-loop/);
   assert.match(content, /aria-checked/);
+  assert.match(content, /class="loop-copy"/);
+  assert.match(content, /copyCurrentLoops/);
+  assert.match(content, /loopModel\.copyText/);
+  assert.match(content, /navigator\.clipboard/);
+  assert.match(content, /execCommand\("copy"\)/);
   assert.match(content, /function renderLoop/);
   assert.match(content, /loopInput/);
-  assert.doesNotMatch(content, /navigator\.clipboard/);
   assert.match(styles, /\.loop-view/);
   assert.match(styles, /\.loop-row/);
+  assert.match(styles, /\.loop-copy/);
 });
 
 test("wiring：节点历史在巡猎模型后加载并接入所有有效出口", () => {

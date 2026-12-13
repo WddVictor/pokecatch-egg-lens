@@ -110,7 +110,7 @@
       const chapter = chapterAt(first);
       if (!chapter) return null;
       return {
-        ...leagueRow(raw, regionKey, first, []),
+        ...leagueRow(raw, regionKey, first, [first]),
         detail: chapter.regionName + " · 整段联盟",
       };
     }
@@ -129,6 +129,16 @@
         if (a.sortIndex !== b.sortIndex) return a.sortIndex - b.sortIndex;
         return String(a.key).localeCompare(String(b.key));
       });
+    }
+
+    function copyText(save) {
+      const lines = [];
+      for (const row of current(save)) {
+        const index = row.indices?.[0];
+        const chapter = chapterAt(index);
+        if (chapter) lines.push(`${index}|${chapter.name}`);
+      }
+      return lines.join("\n");
     }
 
     function parse(text, save) {
@@ -201,6 +211,7 @@
       loopKeyOf: (index) => chapterAt(index)?.loopKey ?? null,
       describeKey,
       current,
+      copyText,
       parse,
       plan,
     };

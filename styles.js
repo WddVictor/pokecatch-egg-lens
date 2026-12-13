@@ -711,9 +711,15 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .loop-section{display:grid;gap:7px;min-width:0}
 .loop-current-section{padding-bottom:11px;border-bottom:1px solid var(--line)}
 .loop-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.loop-head-actions{display:flex;align-items:center;gap:7px}
 .loop-head h2,.loop-preview-head h3{margin:0;color:#cfd2db;font-size:12px;font-weight:600;letter-spacing:.02em}
 .loop-preview-head h3{color:#b9bfcc;font-size:10.5px}
 .loop-count{color:var(--muted);font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.loop-copy{min-height:23px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;
+  background:#1a1e27;color:var(--muted);font:inherit;font-size:10px;cursor:pointer}
+.loop-copy:hover:not(:disabled){border-color:#454051;color:var(--text)}
+.loop-copy:disabled{opacity:.42;cursor:default}
+.loop-copy:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .loop-list{display:grid;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:#171a21}
 .loop-row{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;align-items:center;gap:8px;
   min-width:0;padding:7px 9px;border-top:1px solid var(--line);background:#171a21;color:var(--text);
