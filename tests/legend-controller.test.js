@@ -542,3 +542,52 @@ test("legend-controller：扫描期间 hp/xp/adv/stats 变化不会立刻标记�
   assert.equal(result.stale, false);
   assert.deepEqual(result.results[250], { tier: 1, current: null, teams: [] });
 });
+
+test("legend-controller：扫描期间重复捕获计数或其他玩法队伍改变不使结果过期", async () => {
+  const model = require("../legend-model.js").create({ data: require("../battle-data.js") });
+  const save = {
+    mons: [{ id: 250, uid: "legend", level: 100 }], team: ["legend"],
+    dex: { 250: { caught: 1 } }, eventTeams: {},
+  };
+  const controller = makeController({
+    signature: (next) => model.signature(next),
+    targets: model.targets,
+    computeScan: async (snapshot) => {
+      const changed = structuredClone(snapshot);
+      changed.dex[250].caught++;
+      changed.eventTeams["under:0"] = ["legend"];
+      changed.eventTeams["zone:250"] = [];
+      controller.updateSave(changed);
+      return { 250: { tier: 1, teams: [{ order: ["legend"], seeds: 10 }] } };
+    },
+  });
+  controller.updateSave(save);
+  const finished = await controller.scan();
+  assert.equal(finished.stale, false);
+  assert.equal(finished.staleTeamsByTier[250], undefined);
+  assert.equal(controller.updateSave({
+    ...save, dex: { 250: { caught: 2, shiny: 1 } },
+  }).stale, true);
+});
+
+test("legend-controller：单地区扫描的过期提示只看该地区的推荐", async () => {
+  const controller = makeController({
+    targets: () => [
+      { zone: 250, nextTier: 2, region: "johto" },
+      { zone: 249, nextTier: 1, region: "johto" },
+      { zone: 144, nextTier: 1, region: "kanto" },
+    ],
+    computeZone: async (_save, _zone, _tier, { seeds }, _publish, { action }) =>
+      action === "evaluate" ? { current: { order: ["current"], seeds } } : { teams: [{ order: ["old"], seeds }] },
+    computeScan: async (_save, { seeds }) => ({ 250: { tier: 2, teams: [{ order: ["fresh"], seeds }] } }),
+  });
+  controller.updateSave(firstSave);
+  await controller.recommend(144, 1);
+  await controller.evaluate(249, 1);
+  controller.setRegion("johto");
+  controller.setSeeds(20);
+  const finished = await controller.scan();
+  assert.equal(finished.stale, false);
+  assert.equal(finished.staleTeamsByTier[144][1], true);
+  assert.equal(controller.setRegion("all").stale, true);
+});

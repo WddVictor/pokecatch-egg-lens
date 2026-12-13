@@ -23,7 +23,9 @@ test("legend panel：推荐队与填入直接可见，当前队评估按需展�
   assert.match(html, /value="10" selected>模拟 10 次/);
   assert.match(html, /value="1" selected>推荐 1 队/);
   assert.match(html, /value="all" selected>全部地区/);
-  const [main, details] = html.split('<details class="rec-order-details" data-rec-disclosure="legend-zone-250">');
+  const split = html.indexOf('data-rec-disclosure="legend-zone-250"');
+  const main = html.slice(0, split);
+  const details = html.slice(split);
   assert.match(main, /data-legend-recommend="250"/);
   assert.match(main, /data-legend-fill="250"/);
   assert.match(main, /data-uid="ho-oh"/);

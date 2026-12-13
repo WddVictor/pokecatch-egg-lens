@@ -17,6 +17,8 @@ test("版本：manifest 与 README 一致且遵循 x.y.z", () => {
     readme.includes(`\`${manifest.version}\``),
     `README 应写明当前版本 ${manifest.version}`,
   );
+  assert.match(readme, /后台任务中心/);
+  assert.match(readme, /刷新或关闭游戏页面会结束运行中的任务/);
 });
 
 test("wiring：助手拖柄接入位置模型且保留按钮点击", () => {
@@ -430,6 +432,7 @@ test("wiring：队伍标签各自恢复滚动位置与详情状态", () => {
   };
   const context = vm.createContext({
     recommendTab: "legend", lastRecommendHtml: "", legendTiers: {}, recommendPositions: new Map(), dexRegions: {},
+    teamJobCenter: require("../team-job-center.js").create(),
     shadow: { querySelector: () => slot },
     legendController: {
       updateSave: value => { assert.equal(value, save); order.push("save"); },
@@ -437,7 +440,7 @@ test("wiring：队伍标签各自恢复滚动位置与详情状态", () => {
     },
     recommendModel: () => ({ tab: "candy", status: "idle" }),
     components: { recommendPanel: model => `${model.tab}:${model.status}` },
-    stopRecommendSpinner() {}, updateLegendActivity() {},
+    stopRecommendSpinner() {}, updateTeamActivity() {},
   });
   const start = content.indexOf("function renderRecommend(save,");
   const end = content.indexOf("function openGameTab(", start);
@@ -502,13 +505,13 @@ test("wiring：从任务查看缺少的宝可梦后回到原任务与视口位�
 });
 
 test("wiring：传说填入使用面板内确认并保留跳过确认的提交路径", () => {
-  assert.match(content, /id="legend-fill-dialog"[^>]*role="dialog"[^>]*aria-modal="true"/);
-  assert.match(content, /data-legend-fill-confirm/);
+  assert.match(content, /id="team-fill-dialog"[^>]*data-team-fill-dialog[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(content, /data-team-fill-confirm/);
   assert.match(content, /function showLegendFillConfirm\(/);
   assert.match(content, /skipConfirm: true/);
-  assert.match(styles, /\.legend-fill-dialog\{/);
+  assert.match(styles, /\.team-fill-dialog\{/);
   const branch = content.slice(content.indexOf('const legendFill = target.closest("[data-legend-fill]")'),
-    content.indexOf('if (target.closest("[data-legend-fill-cancel]"))'));
+    content.indexOf('const legendAction = target.closest'));
   assert.match(branch, /showLegendFillConfirm\(/);
   assert.doesNotMatch(branch, /fillLegendTeam\(/);
 });
@@ -536,51 +539,337 @@ test("wiring：旧推荐缓存的空字段不会被当成已评估当前队", as
   assert.equal(restored.entries[1].result.current, null);
   assert.equal(recommendation.current, null);
 });
-test("wiring：关闭助手或切走传说标签不取消传说扫描，显式取消仍中止", () => {
+test("wiring：关闭助手或切走四天王标签时，正在运行的扫描仍能完成", async () => {
+  for (const action of ["close", "switch"]) {
+    let finish;
+    const { context, controller } = leagueControllerContext({}, {
+      computeLeagueScan: (_save, _settings, _publish, { signal }) => new Promise((resolve, reject) => {
+        finish = resolve;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    });
+    const element = {
+      classList: { toggle() {} }, setAttribute() {}, focus() {},
+    };
+    Object.assign(context, {
+      screen: "recommend", recommendTab: "league",
+      leaguePanelOpen: () => context.screen === "recommend" && context.recommendTab === "league",
+      undergroundPanelOpen: () => false, legendPanelOpen: () => false,
+      shadow: { querySelector: () => element },
+      recommendController: { cancel() {} }, rememberRecommendPosition() {},
+      stopRecommendSpinner() {}, hideRecommendToast() {}, closeTeamFillDialog() {}, unpinAndHide() {},
+      applyAssistantPosition() {}, renderRecommend() {}, readSave: () => ({}),
+      updateTeamActivity() {},
+    });
+    const start = content.indexOf("function showScreen(");
+    const end = content.indexOf("\n  function ", start + 1);
+    vm.runInContext(content.slice(start, end), context);
+    const switchStart = content.indexOf('const recTab = target.closest("[data-rec-tab]")');
+    const switchEnd = content.indexOf("const underCompare", switchStart);
+    vm.runInContext(`function clickOtherTab(target) { ${content.slice(switchStart, switchEnd)} }`, context);
+    controller.updateSave({ adv: { unlocked: 1000, badges: ["Forêt"] } });
+    const pending = controller.scan();
+    await new Promise(setImmediate);
+    assert.equal(typeof finish, "function");
+    if (action === "close") context.showScreen(null);
+    else context.clickOtherTab({ closest: () => ({ dataset: { recTab: "candy" } }) });
+    const inFlight = controller.snapshot();
+    finish({ kanto: { tier: 1, teams: [{ order: ["recommended"], seeds: 10 }] } });
+    const completed = await pending;
+    assert.equal(inFlight.status, "computing", action);
+    assert.equal(completed.results.kanto.teams[0].order[0], "recommended", action);
+  }
+});
+
+test("wiring：任务中心让传说与四天王任务在关闭面板后继续", async () => {
+  const center = require("../team-job-center.js").create();
+  let finish;
+  const context = vm.createContext({
+    screen: "recommend", recommendTab: "legend", teamJobCenter: center,
+    renderTeamIfOpen() {}, readSave: () => ({}),
+  });
+  const start = content.indexOf("async function runTeamJob(");
+  const end = content.indexOf("async function refreshLegend(", start);
+  vm.runInContext(content.slice(start, end), context);
+  const pending = context.runTeamJob("legend", {
+    label: "传说", scope: "全部地区", focus: { kind: "legend", zone: 250 },
+    progress: () => ({ done: 3, total: 8 }),
+  }, () => new Promise(resolve => { finish = resolve; }));
+  assert.equal(center.forTab("legend").status, "running");
+  context.screen = null;
+  context.recommendTab = "league";
+  assert.equal(center.forTab("legend").status, "running");
+  finish("ok");
+  await pending;
+  assert.equal(center.forTab("legend").status, "succeeded");
+  assert.deepEqual(center.forTab("legend").progress, { done: 3, total: 8 });
+});
+
+test("wiring：控制器返回错误快照时任务标记失败", async () => {
+  const center = require("../team-job-center.js").create();
+  const context = vm.createContext({
+    screen: null, recommendTab: "legend", teamJobCenter: center,
+    renderTeamIfOpen() {},
+  });
+  vm.runInContext(content.slice(content.indexOf("async function runTeamJob("), content.indexOf("function applyTeamFocus(")), context);
+  await context.runTeamJob("legend", { label: "传说" }, async () => ({
+    status: "error", error: "模拟器未安装",
+  }));
+  const job = center.forTab("legend");
+  assert.equal(job.status, "failed");
+  assert.equal(job.error, "模拟器未安装");
+});
+
+test("wiring：任务查看回到对应地区并展开结果", async () => {
+  const center = require("../team-job-center.js").create();
+  const details = { open: false, dataset: { recDisclosure: "legend-zone-250" }, scrollIntoView() { this.scrolled = true; } };
+  const slot = { querySelectorAll: () => [details] };
+  const context = vm.createContext({
+    screen: null, recommendTab: "candy", recommendFocus: null, teamJobCenter: center,
+    shadow: { querySelector: selector => selector === ".recommend-slot" ? slot : null },
+    showScreen: next => { context.screen = next; context.renderRecommend(); },
+    renderRecommend: () => {}, readSave: () => ({}),
+  });
+  const start = content.indexOf("function applyTeamFocus(");
+  const end = content.indexOf("async function refreshLegend(", start);
+  vm.runInContext(content.slice(start, end), context);
+  const job = center.start({ tab: "legend", label: "传说", focus: { kind: "legend", zone: 250 } });
+  center.succeed(job.id);
+  await context.focusTeamJob(job.id);
+  assert.equal(context.recommendTab, "legend");
+  assert.equal(context.recommendFocus.zone, 250);
+  assert.equal(details.open, true);
+  assert.equal(details.scrolled, true);
+  assert.equal(center.get(job.id).seen, true);
+});
+
+test("wiring：显式取消传说扫描与离开传说标签是独立操作", () => {
   const start = content.indexOf("function showScreen(");
   const end = content.indexOf("\n  function ", start + 1);
   const showScreen = content.slice(start, end);
-  assert.match(showScreen, /recommendController\.cancel\(\)/);
-  assert.match(showScreen, /leagueController\.cancel\(\)/);
+  assert.doesNotMatch(showScreen, /recommendController\.cancel\(\)/);
   assert.doesNotMatch(showScreen, /legendController\.cancel\(\)/);
   const tabClick = content.slice(content.indexOf('const recTab = target.closest("[data-rec-tab]")'),
     content.indexOf("const underCompare"));
   assert.doesNotMatch(tabClick, /legendController\.cancel\(\)/);
-  assert.match(content, /target\.closest\("\[data-legend-cancel\]"\)[\s\S]{0,120}legendController\.cancel\(\)/);
+  assert.match(content, /\[data-team-cancel\], \[data-legend-cancel\], \[data-league-cancel\]/);
+  assert.match(content, /teamJobCenter\.cancel\(job\.id\)/);
 });
 
-test("wiring：传说在其他页面显示后台进度，完成后可直达结果", async () => {
-  const badge = { hidden: true, textContent: "" };
-  let finish;
-  let open = false;
-  let current = { status: "idle" };
+test("wiring：糖果与方块计算关闭面板后继续", async () => {
+  for (const tab of ["candy", "bloc"]) {
+    const center = require("../team-job-center.js").create();
+    let finish;
+    let cancelled = 0;
+    const context = vm.createContext({
+      screen: "recommend", recommendTab: tab, recommendReading: false,
+      teamJobCenter: center, renderTeamIfOpen() {}, renderRecommend() {},
+      readSave: () => ({}),
+      readRecommendContext: () => ({
+        candy: { canRecommend: true, blockedReason: null },
+        bloc: { canRecommend: true, blockedReason: null },
+      }),
+      recommendController: {
+        updateContext() {},
+        refresh() { return new Promise(resolve => { finish = resolve; }); },
+        snapshot: () => ({ progress: { stage: "sample", completed: 2, total: 5 } }),
+        cancel() { cancelled++; },
+      },
+      openRaidHomeForRecommend: async () => true,
+      computeCurrent() {}, legendPanelOpen: () => false, leaguePanelOpen: () => false,
+    });
+    vm.runInContext(content.slice(content.indexOf("async function runTeamJob("), content.indexOf("function applyTeamFocus(")), context);
+    vm.runInContext(content.slice(content.indexOf("async function refreshRecommend("), content.indexOf("function render(save")), context);
+    const pending = context.refreshRecommend();
+    await new Promise(setImmediate);
+    context.screen = null;
+    assert.equal(center.forTab(tab).status, "running");
+    finish();
+    await pending;
+    assert.equal(center.forTab(tab).status, "succeeded");
+    assert.equal(cancelled, 0);
+  }
+});
+
+test("wiring：五种填入共用同一确认对话框", () => {
+  const title = { textContent: "" };
+  const text = { textContent: "" };
+  const confirm = { focus() { this.focused = true; } };
+  const dialog = {
+    hidden: true,
+    querySelector: selector => ({
+      "#team-fill-title": title,
+      "#team-fill-text": text,
+      "[data-team-fill-confirm]": confirm,
+    })[selector],
+  };
   const context = vm.createContext({
-    legendNotice: "", legendPending: null,
-    shadow: { querySelectorAll: () => [badge] },
-    legendPanelOpen: () => open,
-    renderRecommend() {}, readSave: () => ({}),
-    legendController: {
+    shadow: { querySelector: selector => selector === "#team-fill-dialog" ? dialog : null },
+    teamFillPending: null, window: { confirm: () => false },
+  });
+  const start = content.indexOf("function openTeamFillDialog(");
+  const end = content.indexOf("function legendFillDetails(", start);
+  vm.runInContext(content.slice(start, end), context);
+  for (const label of ["糖果工厂", "方块首领", "地下通道", "传说", "四天王"]) {
+    let confirmed = 0;
+    context.openTeamFillDialog({
+      title: `填入${label}队伍`, label, target: "目标",
+      text: `将填入${label}，不开始挑战。`, confirm: () => { confirmed++; },
+    });
+    assert.equal(dialog.hidden, false);
+    assert.equal(title.textContent, `填入${label}队伍`);
+    assert.match(text.textContent, /不开始挑战/);
+    context.confirmTeamFillDialog();
+    assert.equal(confirmed, 1);
+    assert.equal(dialog.hidden, true);
+  }
+});
+
+test("wiring：地下单槽计算后离开游戏地下通道仍能查看同一槽位的结果", () => {
+  const team = ["first", "second", "third"];
+  const starts = { options: [{ value: "1" }, { value: "50" }], value: "50" };
+  const bay = {
+    querySelector: () => starts,
+    querySelectorAll: () => team.map(uid => ({ dataset: { uid } })),
+  };
+  let gameScreenOpen = true;
+  const context = vm.createContext({
+    document: { querySelector: selector => {
+      if (!gameScreenOpen) return null;
+      if (selector.includes("data-ug-from")) return starts;
+      return bay;
+    } },
+    localStorage: { getItem: () => '{"0":50}' },
+    self: { PokecatchUndergroundRequest: require("../underground-request.js") },
+    undergroundBay: null, undergroundStart: null, undergroundTheme: "flooded",
+    undergroundReport: null, undergroundRunning: false, undergroundPlanStatus: "idle", undergroundProgress: null,
+  });
+  for (const [first, last] of [
+    ["function undergroundPredictionModel(", "function undergroundPanelOpen("],
+    ["function undergroundSlotStart(", "async function predictRemainingUnderground("],
+    ["function readNativeFillTeam(", "function sameTeamOrder("],
+  ]) vm.runInContext(content.slice(content.indexOf(first), content.indexOf(last)), context);
+  const save = { under: { best: 50, next: ["flooded"] }, eventTeams: { "under:0": team } };
+  const started = context.undergroundPredictionModel(save, []);
+  assert.equal(started.start, 50);
+  context.undergroundReport = { key: started.key, result: { recommended: { median: 80 } } };
+  gameScreenOpen = false;
+  const restored = context.undergroundPredictionModel(save, []);
+  assert.equal(restored.start, 50);
+  assert.equal(restored.result?.recommended.median, 80);
+});
+
+test("wiring：传说、四天王和地下通道在面板关闭时报告进度，完成后可直达结果", async () => {
+  for (const [tab, title] of [["legend", "传说"], ["league", "四天王"], ["under", "地下通道"]]) {
+    const launcher = { dataset: { teamActivity: "" }, hidden: true, textContent: "" };
+    const badge = { dataset: { teamActivity: tab }, hidden: true, textContent: "" };
+    let finish;
+    let publish;
+    let progress;
+    const controller = {
       updateSave() {},
       scan() {
-        current = { status: "computing", progress: { done: 3, total: 8 } };
+        progress = { done: 3, total: 8 };
         return new Promise(resolve => { finish = resolve; });
       },
-      snapshot: () => current,
-    },
-  });
-  const activity = content.slice(content.indexOf("function updateLegendActivity("), content.indexOf("function leaguePanelOpen("));
-  const runner = content.slice(content.indexOf("async function runLegend("), content.indexOf("async function requestLeague("));
-  vm.runInContext(activity + runner, context);
-  const pending = context.refreshLegend();
-  assert.deepEqual(badge, { hidden: false, textContent: "3/8" });
-  current = { status: "ready" };
-  finish(current);
+      snapshot: () => ({ progress }),
+    };
+    const context = vm.createContext({
+      screen: "recommend", recommendTab: tab,
+      teamJobCenter: require("../team-job-center.js").create(),
+      teamActivityNames: { candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王" },
+      shadow: { querySelectorAll: () => [launcher, badge] },
+      renderRecommend: () => context.updateTeamActivity(),
+      readSave: () => ({ under: { next: ["flooded"] } }),
+      legendController: controller, leagueController: controller,
+      gameBuild: () => "1234567890",
+      undergroundRunning: false, undergroundPlanStatus: "idle", undergroundPlanMessage: "",
+      undergroundPlans: null, undergroundProgress: null, undergroundSetupState: null,
+      self: { PokecatchUndergroundRequest: require("../underground-request.js") },
+      undergroundPredictionModel: () => ({ bays: [{ bay: 0, occupied: false }] }),
+      undergroundSlotStart: () => 1,
+      showScreen: next => { context.screen = next; },
+      AbortController, AbortSignal,
+      dexRegions: {},
+      simulationClientOf: () => ({ request: ({ onProgress }) => {
+        publish = onProgress;
+        return new Promise(resolve => { finish = resolve; });
+      } }),
+    });
+    for (const [first, last] of [
+      ["function teamJobText(", "function gameBuild("],
+      ["function teamScopeLabel(", "async function requestLeague("],
+      ["async function refreshLeague(", "async function refreshUndergroundSetup("],
+      ["function applyUndergroundResponse(", "async function predictUnderground("],
+      ["async function predictRemainingUnderground(", "async function openUndergroundSetup("],
+    ]) vm.runInContext(content.slice(content.indexOf(first), content.indexOf(last)), context);
+    const pending = { legend: context.refreshLegend, league: context.refreshLeague,
+      under: context.predictRemainingUnderground }[tab]();
+    context.screen = null;
+    if (tab === "under") publish({ stage: "sample", completed: 3, total: 8 });
+    else context.renderTeamIfOpen(tab);
+    assert.equal(launcher.textContent, `${title} 3/8`);
+    assert.equal(badge.textContent, "3/8");
+    assert.equal(badge.hidden, false);
+    assert.equal(context.resumeTeamTab(), tab);
+    finish(tab === "under" ? { ok: true, result: { mode: "remaining", plan: { slots: [] } } } : { status: "ready" });
+    await pending;
+    assert.equal(launcher.textContent, `${title} 已完成`);
+    assert.equal(context.resumeTeamTab(), tab);
+    context.screen = "recommend";
+    context.renderTeamIfOpen(tab);
+    assert.equal(launcher.hidden, true);
+    assert.equal(badge.hidden, true);
+    assert.equal(context.resumeTeamTab(), undefined);
+    if (tab === "under") assert.equal(context.undergroundPlans.mode, "remaining");
+  }
+});
+
+test("wiring：地下单槽任务关闭面板后继续并在返回时定位槽位", async () => {
+  const fixture = undergroundJobContext();
+  const { context, center } = fixture;
+  const pending = context.predictUnderground();
+  await new Promise(setImmediate);
+  const job = center.forTab("under");
+  assert.equal(job.status, "running");
+  context.screen = null;
+  fixture.finish({ ok: true, result: { theme: "flooded", recommended: { median: 90 } } });
   await pending;
-  assert.deepEqual(badge, { hidden: false, textContent: "已完成" });
-  open = true;
-  context.renderLegendIfOpen();
-  assert.deepEqual(badge, { hidden: true, textContent: "" });
-  assert.match(content, /if \(legendController\.snapshot\(\)\.status === "computing" \|\| legendNotice\)[\s\S]{0,100}recommendTab = "legend"/);
+  assert.equal(context.undergroundReport.result.recommended.median, 90);
+  assert.equal(center.get(job.id).status, "succeeded");
+
+  await context.focusTeamJob(job.id);
+  assert.equal(context.recommendTab, "under");
+  assert.equal(context.undergroundBay, 2);
+  assert.equal(fixture.compare.open, true);
+  assert.equal(fixture.row.scrolled, true);
+});
+
+test("wiring：取消地下任务后忽略晚到结果", async () => {
+  const fixture = undergroundJobContext();
+  const { context, center } = fixture;
+  const pending = context.predictUnderground();
+  await new Promise(setImmediate);
+  const job = center.forTab("under");
+  center.cancel(job.id);
+  assert.equal(fixture.abortSignal().aborted, true);
+  fixture.finish({ ok: true, result: { theme: "flooded", recommended: { median: 90 } } });
+  await pending.catch(() => {});
+  assert.equal(context.undergroundReport, null);
+  assert.equal(center.get(job.id).status, "cancelled");
+});
+
+test("wiring：地下通道失败响应会把任务标记为失败", async () => {
+  const fixture = undergroundJobContext();
+  const { context, center } = fixture;
+  const pending = context.predictUnderground();
+  await new Promise(setImmediate);
+  const job = center.forTab("under");
+  fixture.finish({ ok: false, error: "模拟器返回失败" });
+  await pending;
+  assert.equal(center.get(job.id).status, "failed");
+  assert.equal(center.get(job.id).error, "模拟器返回失败");
+  assert.match(context.undergroundReport.error, /模拟器返回失败/);
 });
 
 test("wiring：切入计算中的传说标签停止旋转，重复渲染也不启动计时器", () => {
@@ -589,13 +878,14 @@ test("wiring：切入计算中的传说标签停止旋转，重复渲染也不�
   let spinning = false;
   const context = vm.createContext({
     recommendTab: "candy", lastRecommendHtml: "", legendTiers: {}, recommendPositions: new Map(), dexRegions: {},
+    teamJobCenter: require("../team-job-center.js").create(),
     shadow: { querySelector: () => slot },
     components: { recommendPanel: model => `${model.tab}:${model.status}` },
     recommendModel: () => ({ tab: "candy", status: "computing" }),
     legendController: { updateSave: () => {}, snapshot: () => ({ status: "computing" }) },
     startRecommendSpinner: () => { starts++; spinning = true; },
     stopRecommendSpinner: () => { spinning = false; },
-    updateLegendActivity() {},
+    updateTeamActivity() {},
   });
   const start = content.indexOf("function renderRecommend(save,");
   const end = content.indexOf("function openGameTab(", start);
@@ -942,6 +1232,11 @@ function leagueScanContext(overrides = {}) {
   });
   const context = vm.createContext({
     document: { scripts: [] },
+    screen: null, recommendTab: "candy", shadow: null, renderRecommend() {}, readSave: () => ({}),
+    teamJobCenter: require("../team-job-center.js").create(),
+    teamActivityNames: { candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王" },
+    recommendFocus: null, dexRegions: {},
+    leaguePanelOpen: () => context.screen === "recommend" && context.recommendTab === "league",
     self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
     simulationClientOf: () => client,
     leagueModel: {
@@ -958,6 +1253,11 @@ function leagueScanContext(overrides = {}) {
     setTimeout, atob, Blob, DecompressionStream, Response,
     ...overrides,
   });
+  for (const [first, last] of [
+    ["function teamJobText(", "function leaguePanelOpen("],
+    ["async function runTeamJob(", "async function refreshLegend("],
+    ["async function refreshLeague(", "async function refreshUndergroundSetup("],
+  ]) vm.runInContext(content.slice(content.indexOf(first), content.indexOf(last)), context);
   const start = content.indexOf("async function requestLeague(");
   assert.ok(start >= 0, "league request path must exist");
   vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
@@ -967,6 +1267,56 @@ function leagueScanContext(overrides = {}) {
 }
 
 const leagueOptions = () => ({ asOf: 1, signal: new AbortController().signal });
+
+function undergroundJobContext() {
+  const center = require("../team-job-center.js").create();
+  let finish;
+  let abortSignal;
+  const compare = { open: false, dataset: { recDisclosure: "under-compare" }, scrollIntoView() { this.scrolled = true; } };
+  const row = { dataset: { underSlot: "2" }, scrollIntoView() { this.scrolled = true; } };
+  const slot = {
+    querySelector: selector => selector === ".under-remaining" ? row : null,
+    querySelectorAll: selector => selector.includes("details") ? [compare]
+      : selector.includes("data-under-slot") ? [row] : [],
+  };
+  const context = vm.createContext({
+    screen: "recommend", recommendTab: "under",
+    teamJobCenter: center,
+    teamActivityNames: { candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王" },
+    recommendFocus: null, undergroundBay: null,
+    undergroundRunning: false, undergroundPlanStatus: "idle", undergroundPlanMessage: "",
+    undergroundReport: null, undergroundProgress: null, undergroundSetupState: null,
+    shadow: {
+      querySelector: selector => selector === ".recommend-slot" ? slot : null,
+      querySelectorAll: () => [],
+    },
+    readSave: () => ({}), renderRecommend() {}, renderTeamIfOpen() {},
+    showScreen: next => { context.screen = next; },
+    AbortController, AbortSignal,
+    gameBuild: () => "1234567890",
+    undergroundPredictionModel: () => ({ bay: 2, key: "under-key", theme: "flooded", start: 50 }),
+    simulationClientOf: () => ({
+      request({ onProgress, signal }) {
+        abortSignal = signal;
+        onProgress?.({ stage: "sample", completed: 3, total: 10 });
+        return new Promise(resolve => { finish = resolve; });
+      },
+    }),
+    self: {
+      PokecatchUndergroundRequest: { snapshot: save => save, themes: { flooded: "淹没洞窟" } },
+      PokecatchUndergroundProgress: { read: () => [] },
+      PokecatchBattleData: { pokemon: {} },
+    },
+  });
+  for (const [first, last] of [
+    ["function teamJobText(", "function gameBuild("],
+    ["function applyUndergroundResponse(", "function undergroundSlotStart("],
+  ]) vm.runInContext(content.slice(content.indexOf(first), content.indexOf(last)), context);
+  return {
+    context, center, compare, row, abortSignal: () => abortSignal,
+    finish: value => finish(value),
+  };
+}
 const leagueSettings = { seeds: 10, candidates: 1, region: "all" };
 
 test("wiring：联盟扫描使用 client 生成队伍且不混入当前队", async () => {
@@ -1276,13 +1626,12 @@ test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫�
       querySelector: () => null, querySelectorAll: () => [], innerHTML: "", scrollTop: 0,
     }) },
     leagueController: {
-      updateSave: () => {}, scan: async () => { scans++; },
-      evaluate: async (region, tier) => actions.push(["evaluate", region, tier]),
-      recommend: async (region, tier) => actions.push(["recommend", region, tier]),
+      updateSave: () => {}, scan: async () => { scans++; return { status: "ready" }; },
+      evaluate: async (region, tier) => { actions.push(["evaluate", region, tier]); return { status: "ready" }; },
+      recommend: async (region, tier) => { actions.push(["recommend", region, tier]); return { status: "ready" }; },
       snapshot: () => ({ status: "computing", settings: { region: "unova" }, targets: [{ region: "kanto" }, { region: "unova" }] }),
     },
-    readSave: () => ({}),
-    leaguePanelOpen: () => fixture.context.screen === "recommend" && fixture.context.recommendTab === "league",
+    readSave: () => ({ team: [] }),
     renderLeagueIfOpen: () => {},
     components: { recommendPanel: model => { models.push(model); return "league"; } },
     stopRecommendSpinner: () => {},
@@ -1294,7 +1643,7 @@ test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫�
   assert.deepEqual(actions, []);
   fixture.context.recommendTab = "league";
   fixture.context.recommendPositions = new Map();
-  fixture.context.updateLegendActivity = () => {};
+  fixture.context.updateTeamActivity = () => {};
   vm.runInContext(content.slice(content.indexOf("function renderRecommend(save,"), content.indexOf("function openGameTab(")), fixture.context);
   const liveSave = { team: ["starter"] };
   fixture.context.leagueModel.currentTeam = (save, region) => {

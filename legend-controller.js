@@ -167,6 +167,8 @@
     function snapshot() {
       const key = contextKey();
       let stale = scanKey !== null && scanKey !== key;
+      const scanTiers = new Map(targetRows.filter(row => !row.complete &&
+        (settings.region === "all" || row.region === settings.region)).map(row => [String(row.zone), row.nextTier]));
       const resultsByTier = {};
       const staleTeamsByTier = {};
       const assign = (zone, tier, result) => {
@@ -174,12 +176,10 @@
       };
       for (const entry of tierCache.values()) {
         assign(entry.zone, entry.tier, entry.result);
-        const hasTeams = Array.isArray(entry.result.teams);
-        const rows = hasTeams ? { teams: entry.result.teams } : { current: entry.result.current };
-        const outdated = entry.key !== key || !withSeedCount(rows, settings.seeds);
-        stale ||= !isHistorical(entry) && outdated;
-        if (hasTeams && outdated) {
+        if (Array.isArray(entry.result.teams) &&
+          (entry.key !== key || !withSeedCount({ teams: entry.result.teams }, settings.seeds))) {
           (staleTeamsByTier[entry.zone] ??= {})[entry.tier] = true;
+          stale ||= scanTiers.get(String(entry.zone)) === entry.tier;
         }
       }
       for (const [zone, result] of Object.entries(active?.partial ?? {})) {

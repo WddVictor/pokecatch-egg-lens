@@ -64,7 +64,9 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
   assert.match(bloc, /阶I/);
 
   for (const [output, tab, uid] of [[candy, "candy", "c0"], [bloc, "bloc", "b0"]]) {
-    const [main, details] = output.split(`<details class="rec-order-details" data-rec-disclosure="${tab}-current">`);
+    const split = output.indexOf("<details");
+    const main = output.slice(0, split);
+    const details = output.slice(split);
     assert.doesNotMatch(main, /<details|data-rec-current-refresh/);
     assert.match(main, new RegExp(`data-uid="${uid}"`));
     assert.match(details, /data-rec-current-refresh/);
@@ -76,12 +78,10 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
     context: { candy: { actionable: true }, bloc: { actionable: true } },
     result,
     current: null,
-    fillConfirm: "candy",
     at: 1000,
   });
   assert.match(fill, /data-rec-fill="candy"/);
-  assert.match(fill, /data-rec-fill-confirm="candy"/);
-  assert.match(fill, /只填队，不开始挑战/);
+  assert.doesNotMatch(fill, /data-rec-fill-confirm|rec-fill-confirm/);
 
   const finished = components.recommendPanel({
     tab: "candy",
@@ -89,12 +89,29 @@ test("recommendPanel：两个 tab、单页双结果和紧凑队伍", () => {
     context: { candy: { type: "fire", blockedReason: "played", actionable: false } },
     result,
     current: { candy: { ...result.candy, score: 161 } },
-    fillConfirm: "candy",
   });
   assert.match(finished, /今日已完成/);
   assert.match(finished, /相对强度 161/);
   assert.match(finished, /相对强度 362/);
   assert.doesNotMatch(finished, /data-rec-fill(?:-confirm)?=/);
+});
+
+test("糖果与方块共用任务条、状态行和后台取消", () => {
+  for (const tab of ["candy", "bloc"]) {
+    const html = components.recommendPanel({
+      tab,
+      status: "computing",
+      jobs: [{
+        id: `${tab}-job`, tab, label: "计算推荐", scope: "今日糖果",
+        status: "running", progress: { stage: "sample", completed: 3, total: 10 },
+      }],
+    });
+    assert.match(html, /class="team-view"/);
+    assert.match(html, /data-team-jobs/);
+    assert.match(html, new RegExp(`data-team-job-view="${tab}-job"`));
+    assert.match(html, new RegExp(`data-team-cancel="${tab}"`));
+    assert.match(html, /3\/10/);
+  }
 });
 
 test("地下通道标签显示已出发队伍和层数", () => {
@@ -109,6 +126,34 @@ test("地下通道标签显示已出发队伍和层数", () => {
   assert.match(html, /<summary>水箭龟、皮卡丘等 4 只<\/summary>/);
   assert.match(html, /水箭龟、皮卡丘、喷火龙、快龙/);
   assert.doesNotMatch(html, /data-rec-refresh|data-rec-fill|data-rec-section="candy"/);
+});
+
+test("地下通道共用任务条、状态行和槽位定位属性", () => {
+  const html = components.recommendPanel({
+    tab: "under",
+    jobs: [{
+      id: "under-job", tab: "under", label: "地下单槽", scope: "槽位 3",
+      status: "running", progress: { stage: "sample", completed: 3, total: 10 },
+    }],
+    squads: [],
+    prediction: {
+      bays: [{ bay: 2, occupied: false, theme: "淹没洞窟" }], starts: [1, 50],
+      bay: 2, start: 50, theme: "flooded", themes: null, status: "idle",
+    },
+    remaining: { empty: 1, status: "idle", result: {
+      available: [2], unavailable: [], remaining: 1, samples: 10,
+      plan: { slots: [{
+        bay: 2, theme: "淹没洞窟", start: 50, median: 80, p10: 60, p90: 90,
+        team: [{ uid: "a", id: 6 }, { uid: "b", id: 9 }, { uid: "c", id: 3 }],
+      }] },
+    }, message: "", setup: null },
+    nameOf: id => `#${id}`,
+  });
+  assert.match(html, /class="team-view"/);
+  assert.match(html, /data-team-jobs/);
+  assert.match(html, /data-team-job-view="under-job"/);
+  assert.match(html, /data-under-cancel/);
+  assert.match(html, /data-under-slot="2"/);
 });
 
 test("地下通道在已出发队伍旁展示模拟推荐和比较数据", () => {
@@ -167,7 +212,8 @@ test("地下通道名单按深度显示主指标，折叠明细并逐槽填入",
   const html = components.recommendPanel({ tab: "under", squads: [],
     nameOf: id => ({ 7: "<杰尼龟>", 6: "喷火龙", 72481: "超级班基拉斯" })[id],
     remaining: { empty: 2, setup: "missing", result } });
-  assert.match(html, /data-under-remaining[^>]*>计算剩余 2 槽/);
+  assert.equal((html.match(/data-under-remaining/g) || []).length, 1);
+  assert.match(html, /data-team-primary data-under-remaining[^>]*>计算推荐/);
   assert.match(html, /data-under-setup[^>]*>安装本地模拟器/);
   assert.doesNotMatch(html, /data-under-mode|总收益|碎片|金币/);
   assert.match(html, /<details[^>]*data-rec-disclosure="under-slot-1"[^>]*><summary[^>]*>.*槽位 2.*熔岩洞窟.*25 层起.*<strong>110 层<\/strong>.*<\/summary>.*99–120 层.*闪光超级班基拉斯 Lv\.100 R2.*<\/details>/);

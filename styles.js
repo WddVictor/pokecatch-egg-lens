@@ -20,7 +20,7 @@
 .launch{touch-action:none;user-select:none;cursor:grab}
 .launch[data-dragging="true"],.bar[data-dragging="true"]{cursor:grabbing}
 .launch.open{display:none}
-.legend-activity{margin-left:5px;color:#f5ddb0;font-size:10px;white-space:nowrap}
+.team-activity{margin-left:5px;color:#f5ddb0;font-size:10px;white-space:nowrap}
 
 .panel{position:fixed;right:18px;bottom:86px;z-index:2147483647;
   width:min(470px,calc(100vw - 36px));max-height:min(78vh,calc(100vh - 110px));
@@ -634,7 +634,21 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .quest-entry .quest-locations{grid-column:auto;margin:4px 0 0;padding:0;border:0}
 .quest-empty{margin:12px 0;color:var(--muted);font-size:12px}
 .quest-empty[hidden]{display:none}
-.recommend-view{display:flex;flex-direction:column;gap:8px;min-height:120px}
+.recommend-view,.team-view{display:flex;flex-direction:column;gap:8px;min-height:120px;min-width:0}
+.team-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.team-status{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;color:var(--dim);font-size:10px}
+.team-status-text{min-width:0}
+.team-cancel{padding:2px 7px;border:1px solid var(--line);border-radius:5px;background:#181c25;color:#e8ecf4;font:inherit;font-size:9.5px;cursor:pointer}
+.team-jobs{display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid #343a49;border-radius:7px;background:#141821}
+.team-jobs[hidden]{display:none}
+.team-jobs>b{color:#f5ddb0;font-size:10px;font-weight:600}
+.team-job{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;color:#cfd5e2;font-size:10px}
+.team-job>span{flex:1 1 120px;min-width:0;overflow-wrap:anywhere}
+.team-job em{color:#f5ddb0;font-style:normal;font-variant-numeric:tabular-nums}
+.team-job button{padding:2px 6px;border:1px solid var(--line);border-radius:5px;background:#181c25;color:#e8ecf4;font:inherit;font-size:9.5px;cursor:pointer}
+.team-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-left:auto}
+.team-disclosure{min-width:0;margin-bottom:5px;color:#b1b8c9;font-size:11px}
+.team-disclosure>summary{padding:3px 0;cursor:pointer}
 .rec-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rec-tabs{display:flex;gap:4px;flex:1;min-width:0;flex-wrap:wrap}
 .rec-tab{flex:1 0 auto;min-width:0;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:#181c25;color:var(--dim);font:inherit;font-size:11px;cursor:pointer}
@@ -785,6 +799,8 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-target-message{margin:0;color:var(--dim);font-size:11px}
 .rec-section>.rec-order-details{margin:7px 0 0}
 .legend-row>.rec-order-details,.league-row>.rec-order-details{margin:0}
+.rec-section>.team-disclosure{margin:7px 0 0}
+.legend-row>.team-disclosure,.league-row>.team-disclosure{margin:0}
 .league-members{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
 .league-member{padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--dim);font-size:10px}
 .league-champion{border-color:#806a38;color:#e9c77f}
@@ -802,16 +818,24 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .legend-team .rec-fill{margin-left:0}
 .legend-progress{color:var(--dim);font-size:11px}
 .legend-progress progress{width:100%;height:6px;accent-color:#e9b85f}
-.legend-fill-dialog{position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:18px;background:rgba(4,5,8,.7)}
-.legend-fill-dialog[hidden]{display:none}
-.legend-fill-card{width:min(330px,100%);padding:14px;border:1px solid #5a4a22;border-radius:10px;
+.legend-fill-dialog,.team-fill-dialog{position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:18px;background:rgba(4,5,8,.7)}
+.legend-fill-dialog[hidden],.team-fill-dialog[hidden]{display:none}
+.legend-fill-card,.team-fill-card{width:min(330px,100%);padding:14px;border:1px solid #5a4a22;border-radius:10px;
   background:#1a1711;box-shadow:0 18px 48px rgba(0,0,0,.65)}
-.legend-fill-card strong{display:block;margin-bottom:6px;color:#f3d79a;font-size:12px;font-weight:600}
-.legend-fill-card p{margin:0;color:#cfc4aa;font-size:11px;line-height:1.55}
-.legend-fill-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:13px}
-.legend-fill-actions button{padding:4px 10px;border:1px solid var(--line);border-radius:5px;
+.legend-fill-card strong,.team-fill-card strong{display:block;margin-bottom:6px;color:#f3d79a;font-size:12px;font-weight:600}
+.legend-fill-card p,.team-fill-card p{margin:0;color:#cfc4aa;font-size:11px;line-height:1.55}
+.legend-fill-actions,.team-fill-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:13px}
+.legend-fill-actions button,.team-fill-actions button{padding:4px 10px;border:1px solid var(--line);border-radius:5px;
   background:#181c25;color:#e8ecf4;font:inherit;font-size:10px;cursor:pointer}
 .legend-fill-actions button[data-legend-fill-confirm]{border-color:#e9b85f;color:#f5ddb0}
+.team-fill-actions button[data-team-fill-confirm]{border-color:#e9b85f;color:#f5ddb0}
 @media (max-width:430px){.rec-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:430px){
+  .team-head{align-items:stretch;flex-direction:column}
+  .team-primary{align-self:flex-end;max-width:100%}
+  .team-job>span{flex-basis:100%}
+  .team-actions{width:100%;margin-left:0;justify-content:flex-end}
+  .team-status{align-items:flex-start}
+}
 `;
 });

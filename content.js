@@ -292,8 +292,13 @@
   let undergroundProgress = null;
   let legendRunId = null;
   let onLegendProgress = null;
-  let legendPending = null;
-  let legendNotice = "";
+  const teamJobCenter = self.PokecatchTeamJobCenter.create({
+    onChange: () => updateTeamActivity(),
+  });
+  const teamActivityNames = {
+    candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王",
+  };
+  let recommendFocus = null;
   const legendTiers = {};
   const recommendPositions = new Map();
   let lastRecommendHtml = "";
@@ -302,9 +307,8 @@
   let currentRecommend = null;
   let currentRecommendKey = "";
   let currentRecommendStatus = "idle";
-  let fillConfirm = null;
   let fillStatus = null;
-  let registeredFillPending = null;
+  let teamFillPending = null;
   let recommendToastTimer = 0;
   let lastSaveText = "";
   let lastSave = null;
@@ -3077,8 +3081,9 @@
       current: currentRecommend,
       currentStatus: currentRecommendStatus,
       currentStale: !!currentRecommend && currentRecommendKey !== recommendSignature(context),
-      fillConfirm,
       fillStatus,
+      jobs: teamJobCenter.snapshot().jobs,
+      job: teamJobCenter.forTab(recommendTab),
     };
   }
 
@@ -3139,9 +3144,10 @@
     const starts = expedition ? [expedition.from ?? 1] : gameStart?.options.length ? Array.from(gameStart.options, option => Number(option.value))
       .filter(value => Number.isInteger(value) && value > 0)
       : [1, ...[25, 50, 75, 100, 150].filter(floor => floor <= (save?.under?.best || 0))];
-    const start = [undergroundStart, Number(gameStart?.value)].find(floor => starts.includes(floor)) ?? starts[0] ?? 1;
-    const teamUids = Array.from(gameBay?.querySelectorAll(".ug-team .ally[data-uid]") || [], node => node.dataset.uid);
-    const currentTeam = teamUids.length === 3 && new Set(teamUids).size === 3 ? teamUids : undefined;
+    const start = [undergroundStart, gameStart ? Number(gameStart.value) : undergroundSlotStart(save, bay)]
+      .find(floor => starts.includes(floor)) ?? starts[0] ?? 1;
+    const teamUids = !expedition && bay != null ? readNativeFillTeam(`under:${bay}`, save) : [];
+    const currentTeam = Array.isArray(teamUids) && teamUids.length === 3 && new Set(teamUids).size === 3 ? teamUids : undefined;
     const generatedTheme = expedition?.theme ?? save?.under?.next?.[bay];
     const hasGameTheme = Object.hasOwn(themes, generatedTheme);
     const theme = hasGameTheme ? generatedTheme : undergroundTheme;
@@ -3160,33 +3166,123 @@
     return screen === "recommend" && recommendTab === "legend";
   }
 
-  function updateLegendActivity() {
-    if (!shadow) return;
-    const { status, progress } = legendController.snapshot();
-    if (legendPanelOpen()) legendNotice = "";
+  function teamJobText(job) {
+    if (!job) return "";
+    if (job.status === "succeeded") return "已完成";
+    if (job.status === "failed") return "失败";
+    if (job.status === "cancelled") return "已取消";
+    const progress = job.progress;
+    if (progress?.stage === "prepare") return "准备中";
     const total = progress?.total || progress?.teamTotal;
-    const done = progress?.total ? progress.done : progress?.teamCompleted;
-    const label = status === "computing"
-      ? (progress?.stage === "prepare" ? "准备中" : total > 0 && Number.isInteger(done) && done <= total ? `${done}/${total}` : "计算中")
-      : legendNotice;
-    for (const badge of shadow.querySelectorAll("[data-legend-activity]")) {
-      const text = label ? `${badge.dataset?.prefix || ""}${label}` : "";
+    const done = progress?.total ? (progress.done ?? progress.completed) : progress?.teamCompleted;
+    return total > 0 && Number.isInteger(done) && done >= 0 && done <= total ? `${done}/${total}` : "计算中";
+  }
+
+  function resumeTeamTab() {
+    return teamJobCenter.snapshot().summary?.job?.tab ?? undefined;
+  }
+
+  function updateTeamActivity() {
+    if (!shadow) return;
+    const snapshot = teamJobCenter.snapshot();
+    const labels = Object.fromEntries(snapshot.jobs.flatMap(job => {
+      if (!teamActivityNames[job.tab] || (job.status !== "running" && job.seen !== false)) return [];
+      return [[job.tab, teamJobText(job)]];
+    }));
+    const summary = snapshot.summary;
+    const summaryText = summary
+      ? `${teamActivityNames[summary.job.tab] || summary.job.tab}${summary.activeCount > 1 ? ` · ${summary.activeCount} 个任务` : ""} ${teamJobText(summary.job)}`
+      : "";
+    for (const badge of shadow.querySelectorAll("[data-team-activity]")) {
+      const tab = badge.dataset.teamActivity;
+      const text = tab ? labels[tab] || "" : summaryText;
       if (badge.textContent !== text) badge.textContent = text;
       badge.hidden = !text;
     }
   }
 
-  function renderLegendIfOpen() {
-    if (legendPanelOpen()) renderRecommend(readSave());
-    updateLegendActivity();
+  function renderTeamIfOpen(tab) {
+    if (screen === "recommend" && recommendTab === tab) {
+      const job = teamJobCenter.forTab(tab);
+      if (job && job.status !== "running" && job.seen === false) teamJobCenter.markSeen(job.id);
+      renderRecommend(readSave());
+    } else updateTeamActivity();
   }
+
+  function renderLegendIfOpen() { renderTeamIfOpen("legend"); }
 
   function leaguePanelOpen() {
     return screen === "recommend" && recommendTab === "league";
   }
 
-  function renderLeagueIfOpen() {
-    if (leaguePanelOpen()) renderRecommend(readSave());
+  function renderLeagueIfOpen() { renderTeamIfOpen("league"); }
+
+  async function runTeamJob(tab, {
+    label, scope = "", focus = null, progress = () => null, cancel = () => {},
+    resultStatus = result => result?.status === "error" ? (result.error || "计算失败") : null,
+  }, work) {
+    const job = teamJobCenter.start({ tab, label, scope, focus, progress, cancel });
+    renderTeamIfOpen(tab);
+    try {
+      const result = await work();
+      if (teamJobCenter.get(job.id)?.status === "running") {
+        const failure = resultStatus?.(result);
+        if (failure) teamJobCenter.fail(job.id, failure);
+        else teamJobCenter.succeed(job.id);
+        if (screen === "recommend" && recommendTab === tab) teamJobCenter.markSeen(job.id);
+      }
+      return result;
+    } catch (error) {
+      const current = teamJobCenter.get(job.id);
+      if (current?.status === "running") {
+        if (error?.name === "AbortError") teamJobCenter.cancel(job.id);
+        else teamJobCenter.fail(job.id, error);
+      }
+      throw error;
+    } finally {
+      renderTeamIfOpen(tab);
+    }
+  }
+
+  function applyTeamFocus(focus) {
+    if (!focus || !shadow) return;
+    if (focus.kind === "under") {
+      const slot = shadow.querySelector(".recommend-slot");
+      if (!slot) return;
+      if (focus.bay == null) {
+        slot.querySelector(".under-remaining")?.scrollIntoView?.({ block: "nearest" });
+        return;
+      }
+      const details = [...slot.querySelectorAll("details[data-rec-disclosure]")]
+        .find(node => node.dataset.recDisclosure === "under-compare");
+      if (details) details.open = true;
+      const target = [...slot.querySelectorAll("[data-under-slot]")]
+        .find(node => Number(node.dataset.underSlot) === focus.bay);
+      (target || details)?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    if (focus.kind === "legend" && focus.zone == null) return;
+    if (focus.kind === "league" && focus.region == null) return;
+    const key = focus.kind === "legend" ? `legend-zone-${focus.zone}`
+      : focus.kind === "league" ? `league-region-${focus.region}` : null;
+    if (!key) return;
+    const slot = shadow.querySelector(".recommend-slot");
+    const target = [...(slot?.querySelectorAll("details[data-rec-disclosure]") || [])]
+      .find(details => details.dataset.recDisclosure === key);
+    if (!target) return;
+    target.open = true;
+    target.scrollIntoView?.({ block: "nearest" });
+  }
+
+  async function focusTeamJob(id) {
+    const job = teamJobCenter.get(id);
+    if (!job) return;
+    teamJobCenter.markSeen(id);
+    recommendTab = job.tab;
+    recommendFocus = job.focus;
+    if (job.focus?.kind === "under" && job.focus.bay != null) undergroundBay = job.focus.bay;
+    showScreen("recommend");
+    applyTeamFocus(job.focus);
   }
 
   function gameBuild() {
@@ -3337,25 +3433,37 @@
     return { ...reusable, ...results };
   }
 
-  async function runLegend(start) {
-    legendController.updateSave(readSave());
-    legendNotice = "";
-    const pending = start();
-    legendPending = pending;
-    renderLegendIfOpen();
-    const { status } = await pending;
-    if (legendPending !== pending) return;
-    legendPending = null;
-    if (!legendPanelOpen()) legendNotice = status === "ready" ? "已完成" : status === "error" ? "计算失败" : "";
-    renderLegendIfOpen();
+  function teamScopeLabel(settings) {
+    const region = settings?.region;
+    return !region || region === "all" ? "全部地区" : dexRegions[region] || region;
+  }
+
+  async function runRankedTeamCalculation(tab, controller, start, { label, scope, focus = null }) {
+    controller.updateSave(readSave());
+    await runTeamJob(tab, {
+      label,
+      scope,
+      focus,
+      progress: () => controller.snapshot().progress,
+      cancel: () => controller.cancel(),
+    }, start);
   }
 
   async function refreshLegend() {
-    await runLegend(() => legendController.scan());
+    const settings = legendController.snapshot().settings;
+    await runRankedTeamCalculation("legend", legendController, () => legendController.scan(), {
+      label: "传说",
+      scope: teamScopeLabel(settings),
+    });
   }
 
   async function refreshLegendTier(zone, tier, evaluate) {
-    await runLegend(() => evaluate ? legendController.evaluate(zone, tier) : legendController.recommend(zone, tier));
+    await runRankedTeamCalculation("legend", legendController,
+      () => evaluate ? legendController.evaluate(zone, tier) : legendController.recommend(zone, tier), {
+        label: evaluate ? "传说当前队" : "传说推荐",
+        scope: `区域 ${zone}`,
+        focus: { kind: "legend", zone },
+      });
   }
 
   async function requestLeague(save, regions, seeds, { asOf, signal, build }, onProgress) {
@@ -3476,20 +3584,21 @@
 
   async function refreshLeague() {
     if (!leaguePanelOpen()) return;
-    leagueController.updateSave(readSave());
-    const pending = leagueController.scan({ force: true });
-    renderLeagueIfOpen();
-    await pending;
-    renderLeagueIfOpen();
+    const settings = leagueController.snapshot().settings;
+    await runRankedTeamCalculation("league", leagueController, () => leagueController.scan({ force: true }), {
+      label: "四天王",
+      scope: teamScopeLabel(settings),
+    });
   }
 
   async function refreshLeagueRegion(region, tier, evaluate) {
     if (!leaguePanelOpen()) return;
-    leagueController.updateSave(readSave());
-    const pending = evaluate ? leagueController.evaluate(region, tier) : leagueController.recommend(region, tier);
-    renderLeagueIfOpen();
-    await pending;
-    renderLeagueIfOpen();
+    await runRankedTeamCalculation("league", leagueController,
+      () => evaluate ? leagueController.evaluate(region, tier) : leagueController.recommend(region, tier), {
+        label: evaluate ? "四天王当前队" : "四天王推荐",
+        scope: dexRegions[region] || region,
+        focus: { kind: "league", region },
+      });
   }
 
   async function refreshUndergroundSetup() {
@@ -3509,19 +3618,14 @@
     if (undergroundPanelOpen()) renderRecommend(readSave());
   }
 
-  function beginUndergroundRun() {
-    undergroundProgress = null;
-  }
-
-  function endUndergroundRun(response) {
-    undergroundProgress = null;
+  function applyUndergroundResponse(response) {
     if (response.code === "setup-required") undergroundSetupState = "missing";
     else if (response.code === "bundle-required") undergroundSetupState = "prepare";
     else if (response.ok) undergroundSetupState = "ready";
   }
 
   async function predictUnderground() {
-    if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
     const client = simulationClientOf();
     if (!client) return;
     const save = readSave();
@@ -3536,25 +3640,45 @@
     }
     undergroundReport = null;
     undergroundRunning = true;
-    beginUndergroundRun();
+    undergroundProgress = null;
+    const abort = new AbortController();
     renderRecommend(save);
-    const response = await client.request({
-      request: {
-        save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
-        currentTeam: selection.currentTeam, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      },
-      onProgress: progress => {
-        undergroundProgress = progress;
-        if (undergroundPanelOpen()) renderRecommend(readSave());
-      },
-    });
-    undergroundRunning = false;
-    endUndergroundRun(response);
-    const result = response.ok ? response.result : null;
-    undergroundReport = { key: selection.key, result: result && {
-      ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
-    }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
-    if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
+    try {
+      const response = await runTeamJob("under", {
+        label: "地下单槽",
+        scope: `槽位 ${selection.bay + 1}`,
+        focus: { kind: "under", bay: selection.bay },
+        progress: () => undergroundProgress,
+        cancel: () => abort.abort(),
+        resultStatus: response => response?.ok && response?.result ? null
+          : response?.error || "地下通道计算失败",
+      }, () => client.request({
+        request: {
+          save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
+          currentTeam: selection.currentTeam, build, asOf: Date.now(),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+        signal: abort.signal,
+        onProgress: progress => {
+          undergroundProgress = progress;
+          renderTeamIfOpen("under");
+        },
+      }));
+      abort.signal.throwIfAborted();
+      applyUndergroundResponse(response);
+      const result = response.ok ? response.result : null;
+      undergroundReport = { key: selection.key, result: result && {
+        ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
+      }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        undergroundReport = { key: selection.key, error: error?.message || "地下通道计算失败" };
+      }
+    } finally {
+      undergroundRunning = false;
+      undergroundProgress = null;
+      renderTeamIfOpen("under");
+    }
   }
 
   function undergroundSlotStart(save, bay) {
@@ -3568,7 +3692,7 @@
   }
 
   async function predictRemainingUnderground() {
-    if (undergroundRunning || undergroundPlanStatus === "computing" || undergroundPlanStatus === "filling") return;
+    if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
     const client = simulationClientOf();
     if (!client) return;
     const save = readSave();
@@ -3585,22 +3709,40 @@
     undergroundPlans = null;
     undergroundPlanMessage = "";
     undergroundPlanStatus = "computing";
-    beginUndergroundRun();
+    undergroundProgress = null;
+    const abort = new AbortController();
     renderRecommend(save);
-    const response = await client.request({
-      request: {
-        mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      },
-      onProgress: progress => {
-        undergroundProgress = progress;
-        if (undergroundPanelOpen()) renderRecommend(readSave());
-      },
-    });
-    undergroundPlanStatus = "idle";
-    endUndergroundRun(response);
-    if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, cache: response.cache };
-    else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
-    if (screen === "recommend" && recommendTab === "under") renderRecommend(readSave());
+    try {
+      const response = await runTeamJob("under", {
+        label: "地下剩余",
+        scope: `${Object.keys(starts).length} 个槽位`,
+        focus: { kind: "under", bay: null },
+        progress: () => undergroundProgress,
+        cancel: () => abort.abort(),
+        resultStatus: response => response?.ok && response?.result?.mode === "remaining" ? null
+          : response?.error || "地下通道结果不可用",
+      }, () => client.request({
+        request: {
+          mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+        signal: abort.signal,
+        onProgress: progress => {
+          undergroundProgress = progress;
+          renderTeamIfOpen("under");
+        },
+      }));
+      abort.signal.throwIfAborted();
+      applyUndergroundResponse(response);
+      if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, cache: response.cache };
+      else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
+    } catch (error) {
+      if (error?.name !== "AbortError") undergroundPlanMessage = error?.message || "地下通道计算失败";
+    } finally {
+      undergroundPlanStatus = "idle";
+      undergroundProgress = null;
+      renderTeamIfOpen("under");
+    }
   }
 
   async function openUndergroundSetup() {
@@ -3632,12 +3774,14 @@
       const squads = self.PokecatchUndergroundProgress.read(save);
       const nameOf = id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id);
       const prediction = undergroundPredictionModel(save, squads);
-      model = { tab: "under", squads, nameOf, prediction, remaining: undergroundRemainingModel(save, prediction) };
+      model = { tab: "under", squads, nameOf, prediction, remaining: undergroundRemainingModel(save, prediction),
+        jobs: teamJobCenter.snapshot().jobs };
     } else if (recommendTab === "legend") {
       legendController.updateSave(save);
       const snapshot = legendController.snapshot();
       const region = snapshot.settings?.region || "all";
       model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
+        jobs: teamJobCenter.snapshot().jobs,
         targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
         fillState: (target, tier, order) => {
           const block = legendModel.legendFillBlock(save, target.zone, tier, order, target);
@@ -3651,7 +3795,7 @@
       const targets = region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region);
       const currentTeams = Object.fromEntries(targets.map(({ region }) => [region, leagueModel.currentTeam(save, region)]));
       const activeRegion = targets.find(row => !row.complete && row.region === save?.adv?.league?.reg)?.region;
-      model = { ...snapshot, tab: "league", regionNames: dexRegions, targets, currentTeams,
+      model = { ...snapshot, tab: "league", regionNames: dexRegions, jobs: teamJobCenter.snapshot().jobs, targets, currentTeams,
         activeRegion, activeMessage: activeRegion ? leagueModel.leagueFillBlock(save, activeRegion) : "",
         fillState: (target, tier, order) => {
           const block = leagueModel.leagueFillBlock(save, target.region, tier, order, target);
@@ -3667,7 +3811,7 @@
     const league = recommendTab === "league";
     if (html === lastRecommendHtml) {
       if (resume) restoreRecommendPosition(slot, recommendTab);
-      updateLegendActivity();
+      updateTeamActivity();
       return;
     }
     const previousTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab;
@@ -3684,7 +3828,7 @@
     if (!resume) rememberRecommendPosition(slot, previousTab);
     slot.innerHTML = html;
     lastRecommendHtml = html;
-    updateLegendActivity();
+    updateTeamActivity();
     restoreRecommendPosition(slot, recommendTab);
     if (focusSelector) slot.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
@@ -3732,17 +3876,28 @@
     return ready;
   }
 
-  function refreshCurrent(force = true) {
-    const save = readSave();
-    const context = readRecommendContext(save);
-    const key = recommendSignature(context);
-    if (!force && key === currentRecommendKey && currentRecommend) return;
+  function computeCurrent(save, context, key = recommendSignature(context)) {
     currentRecommendStatus = "computing";
     renderRecommend(save);
     currentRecommend = recommender.current(save, context);
     currentRecommendKey = key;
     currentRecommendStatus = "ready";
     renderRecommend(save);
+  }
+
+  async function refreshCurrent(force = true) {
+    const tab = recommendTab === "bloc" ? "bloc" : "candy";
+    if (teamJobCenter.forTab(tab)?.status === "running") return;
+    const save = readSave();
+    const context = readRecommendContext(save);
+    const key = recommendSignature(context);
+    if (!force && key === currentRecommendKey && currentRecommend) return;
+    await runTeamJob(tab, {
+      label: "当前队伍",
+      scope: tab === "bloc" ? "今日首领" : "今日糖果",
+    }, async () => {
+      computeCurrent(save, context, key);
+    });
   }
 
   let fillPointerId = 1;
@@ -4167,6 +4322,18 @@
     }
   }
 
+  function showUndergroundFillConfirm(bay) {
+    const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
+    if (!slot) return;
+    openTeamFillDialog({
+      title: `填入槽位 ${bay + 1}`,
+      label: "地下通道",
+      target: `槽位 ${bay + 1}`,
+      text: `将填入槽位 ${bay + 1} 的推荐队伍，不开始派遣。确定填入 ${slot.team.length} 只吗？`,
+      confirm: () => void fillUndergroundSlot(bay),
+    });
+  }
+
   async function fillRecommendedTeam(kind) {
     if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
     const snapshot = recommendController.snapshot();
@@ -4174,13 +4341,11 @@
     const context = readRecommendContext(readSave())[kind];
     const capacity = kind === "candy" ? 6 : 10;
     if (!result?.ok || result.team.length !== capacity || !context.actionable) {
-      fillConfirm = null;
       fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
       showRecommendToast(fillStatus.text, "error");
       renderRecommend(readSave());
       return;
     }
-    fillConfirm = null;
     fillStatus = { kind, status: "filling", text: "正在填入游戏原生队伍…" };
     showRecommendToast(fillStatus.text, "info", 0);
     renderRecommend(readSave());
@@ -4190,7 +4355,7 @@
         || (outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`);
       fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
       showRecommendToast(text, outcome.warning ? "error" : "done");
-      refreshCurrent(true);
+      void refreshCurrent(true);
     } catch (error) {
       fillStatus = { kind, status: "error", text: error?.message || "填入失败" };
       showRecommendToast(fillStatus.text, "error");
@@ -4198,10 +4363,51 @@
     }
   }
 
-  function hideRegisteredFillConfirm() {
-    const dialog = shadow?.querySelector("#legend-fill-dialog");
+  function showRecommendedFillConfirm(kind) {
+    const snapshot = recommendController.snapshot();
+    const result = snapshot.result?.[kind];
+    const context = readRecommendContext(readSave())[kind];
+    const capacity = kind === "candy" ? 6 : 10;
+    if (!result?.ok || result.team.length !== capacity || !context.actionable) {
+      fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
+      showRecommendToast(fillStatus.text, "error");
+      renderRecommend(readSave());
+      return;
+    }
+    const label = kind === "candy" ? "糖果工厂" : "方块首领";
+    const target = kind === "candy" ? "糖果队伍" : "首领队伍";
+    openTeamFillDialog({
+      title: `填入${label}队伍`,
+      label,
+      target,
+      text: `将覆盖游戏内当前${target}，只填队，不开始挑战。确定填入 ${result.team.length} 只吗？`,
+      confirm: () => void fillRecommendedTeam(kind),
+    });
+  }
+
+  function openTeamFillDialog({ title = "填入队伍", label, target, text, confirm }) {
+    teamFillPending = { title, label, target, text, confirm };
+    const dialog = shadow?.querySelector("#team-fill-dialog");
+    if (!dialog) {
+      if (window.confirm(text)) confirm?.();
+      return;
+    }
+    dialog.querySelector("#team-fill-title").textContent = title;
+    dialog.querySelector("#team-fill-text").textContent = text;
+    dialog.hidden = false;
+    dialog.querySelector("[data-team-fill-confirm]")?.focus({ preventScroll: true });
+  }
+
+  function closeTeamFillDialog() {
+    const dialog = shadow?.querySelector("#team-fill-dialog");
     if (dialog) dialog.hidden = true;
-    registeredFillPending = null;
+    teamFillPending = null;
+  }
+
+  function confirmTeamFillDialog() {
+    const pending = teamFillPending;
+    closeTeamFillDialog();
+    pending?.confirm?.();
   }
 
   function legendFillDetails(zone, tier, teamKey) {
@@ -4301,19 +4507,16 @@
   }
 
   function showRegisteredFillConfirm(label, details, submit) {
-    const dialog = shadow?.querySelector("#legend-fill-dialog");
-    if (!dialog) {
-      if (window.confirm(registeredFillPrompt(label))) submit();
-      return;
-    }
-    dialog.querySelector("#legend-fill-title").textContent = `填入${label}队伍`;
     const registration = label === "联盟" ? "联盟登记队伍" : "登记队伍";
-    dialog.querySelector("#legend-fill-text").textContent =
-      `将清空「${details.title}」当前${registration}，再按推荐顺序填入，不开始挑战。`
+    const text = `将清空「${details.title}」当前${registration}，再按推荐顺序填入，不开始挑战。`
       + `确定填入${details.label}（${details.order.length} 只）吗？`;
-    registeredFillPending = submit;
-    dialog.hidden = false;
-    dialog.querySelector("[data-legend-fill-cancel]")?.focus();
+    openTeamFillDialog({
+      title: `填入${label}队伍`,
+      label,
+      target: details.title,
+      text,
+      confirm: submit,
+    });
   }
 
   async function fillRegisteredTeam(kind, tier, teamKey, options = {}) {
@@ -4366,29 +4569,39 @@
   }
 
   async function refreshRecommend() {
-    let save = readSave();
-    let context = readRecommendContext(save);
-    recommendController.updateContext(context);
-    const busy = context.candy.blockedReason === "run-active";
-    const needNavigation = !busy &&
-      (context.candy.blockedReason === "no-day" || context.bloc.blockedReason === "no-day");
-    if (needNavigation) {
-      recommendReading = true;
-      renderRecommend(save);
-      await openRaidHomeForRecommend();
-      recommendReading = false;
-      save = readSave();
-      context = readRecommendContext(save);
+    const tab = recommendTab === "bloc" ? "bloc" : "candy";
+    if (teamJobCenter.forTab(tab)?.status === "running") return;
+    await runTeamJob(tab, {
+      label: "计算推荐",
+      scope: tab === "bloc" ? "今日首领" : "今日糖果",
+      progress: () => recommendController.snapshot().progress,
+      cancel: () => recommendController.cancel(),
+    }, async () => {
+      let save = readSave();
+      let context = readRecommendContext(save);
       recommendController.updateContext(context);
+      const busy = context.candy.blockedReason === "run-active";
+      const needNavigation = !busy &&
+        (context.candy.blockedReason === "no-day" || context.bloc.blockedReason === "no-day");
+      if (needNavigation) {
+        recommendReading = true;
+        renderRecommend(save);
+        await openRaidHomeForRecommend();
+        recommendReading = false;
+        save = readSave();
+        context = readRecommendContext(save);
+        recommendController.updateContext(context);
+        renderRecommend(save);
+      }
+      if (teamJobCenter.forTab(tab)?.status !== "running") return;
+      if (!context.candy.canRecommend && !context.bloc.canRecommend) return;
+      const pending = recommendController.refresh();
       renderRecommend(save);
-    }
-    if (!context.candy.canRecommend && !context.bloc.canRecommend) return;
-    const pending = recommendController.refresh();
-    renderRecommend(save);
-    pending.then(() => {
+      await pending;
+      if (teamJobCenter.forTab(tab)?.status !== "running") return;
       if (screen === "recommend" && recommendTab !== "under" && !legendPanelOpen() && !leaguePanelOpen()) {
-        refreshCurrent(true);
-        renderRecommend(readSave());
+        const currentSave = readSave();
+        computeCurrent(currentSave, readRecommendContext(currentSave));
       }
     });
   }
@@ -4606,11 +4819,9 @@
     if (screen === "dex" && next !== "dex") questReturn = null;
     if (screen === "recommend" && next !== "recommend") {
       rememberRecommendPosition(shadow.querySelector(".recommend-slot"), recommendTab);
-      recommendController.cancel();
-      leagueController.cancel();
       stopRecommendSpinner();
       hideRecommendToast();
-      hideRegisteredFillConfirm();
+      closeTeamFillDialog();
     }
     unpinAndHide();
     screen = next;
@@ -4689,7 +4900,7 @@
     document.documentElement.appendChild(host);
     shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `<style>${STYLES}</style>
-      <button class="launch" type="button" aria-expanded="false" aria-controls="assistant-panel">助手<span class="legend-activity" data-legend-activity data-prefix="传说 " hidden></span></button>
+      <button class="launch" type="button" aria-expanded="false" aria-controls="assistant-panel">助手<span class="team-activity" data-team-activity hidden></span></button>
       <section class="panel" id="assistant-panel" aria-label="助手">
         <div class="bar">
           <button class="ghost" data-act="back" type="button" title="返回" aria-label="返回" hidden>‹</button>
@@ -4779,13 +4990,13 @@
         </div>
         <div class="recommend-slot" hidden></div>
         <div class="rec-toast" id="recommend-toast" hidden></div>
-        <div class="legend-fill-dialog" id="legend-fill-dialog" role="dialog" aria-modal="true" aria-labelledby="legend-fill-title" hidden>
-          <div class="legend-fill-card">
-            <strong id="legend-fill-title">填入区域队伍</strong>
-            <p id="legend-fill-text">将清空当前区域登记队伍，再按推荐顺序填入，不开始挑战。确定填入吗？</p>
-            <div class="legend-fill-actions">
-              <button type="button" data-legend-fill-cancel>取消</button>
-              <button type="button" data-legend-fill-confirm>确认填入</button>
+        <div class="team-fill-dialog" id="team-fill-dialog" data-team-fill-dialog role="dialog" aria-modal="true" aria-labelledby="team-fill-title" hidden>
+          <div class="team-fill-card">
+            <strong id="team-fill-title">填入队伍</strong>
+            <p id="team-fill-text">将填入推荐队伍，不开始挑战。确定填入吗？</p>
+            <div class="team-fill-actions">
+              <button type="button" data-team-fill-cancel>取消</button>
+              <button type="button" data-team-fill-confirm>确认填入</button>
             </div>
           </div>
         </div>
@@ -4802,10 +5013,9 @@
         event.preventDefault();
         return;
       }
-      if (legendController.snapshot().status === "computing" || legendNotice) {
-        recommendTab = "legend";
-        showScreen("recommend");
-      } else showScreen("menu");
+      const summary = teamJobCenter.snapshot().summary;
+      if (summary?.job) void focusTeamJob(summary.job.id);
+      else showScreen("menu");
     });
     setupPositionDragging();
     setupPanelResizing();
@@ -4950,12 +5160,42 @@
         }
         return;
       }
+      const teamJobView = target.closest("[data-team-job-view]");
+      if (teamJobView) {
+        void focusTeamJob(teamJobView.dataset.teamJobView);
+        return;
+      }
+      const teamJobCancel = target.closest("[data-team-job-cancel]");
+      if (teamJobCancel) {
+        const job = teamJobCenter.get(teamJobCancel.dataset.teamJobCancel);
+        if (job) {
+          teamJobCenter.cancel(job.id);
+          renderTeamIfOpen(job.tab);
+        }
+        return;
+      }
+      const teamJobDismiss = target.closest("[data-team-job-dismiss]");
+      if (teamJobDismiss) {
+        teamJobCenter.remove(teamJobDismiss.dataset.teamJobDismiss);
+        renderTeamIfOpen(recommendTab);
+        return;
+      }
+      const teamCancel = target.closest("[data-team-cancel], [data-legend-cancel], [data-league-cancel], [data-under-cancel]");
+      if (teamCancel) {
+        const tab = teamCancel.dataset.teamCancel
+          || (teamCancel.hasAttribute("data-legend-cancel") ? "legend"
+            : teamCancel.hasAttribute("data-under-cancel") ? "under" : "league");
+        const job = teamJobCenter.forTab(tab);
+        if (job?.status === "running") {
+          teamJobCenter.cancel(job.id);
+          renderTeamIfOpen(tab);
+        }
+        return;
+      }
       const recTab = target.closest("[data-rec-tab]");
       if (recTab) {
-        hideRegisteredFillConfirm();
-        if (leaguePanelOpen() && recTab.dataset.recTab !== "league") leagueController.cancel();
+        closeTeamFillDialog();
         recommendTab = recTab.dataset.recTab;
-        fillConfirm = null;
         renderRecommend(readSave());
         if (undergroundPanelOpen()) void refreshUndergroundSetup();
         shadow.querySelector(`[data-rec-tab="${recommendTab}"]`)?.focus({ preventScroll: true });
@@ -4991,7 +5231,19 @@
       }
       const underFill = target.closest("[data-under-fill]");
       if (underFill) {
-        void fillUndergroundSlot(Number(underFill.dataset.underFill));
+        showUndergroundFillConfirm(Number(underFill.dataset.underFill));
+        return;
+      }
+      if (target.closest("[data-team-fill-cancel]")) {
+        closeTeamFillDialog();
+        return;
+      }
+      if (target.closest("[data-team-fill-confirm]")) {
+        confirmTeamFillDialog();
+        return;
+      }
+      if (target.id === "team-fill-dialog") {
+        closeTeamFillDialog();
         return;
       }
       if (target.closest("[data-rec-toast-close]")) {
@@ -5001,25 +5253,13 @@
       const recFill = target.closest("[data-rec-fill]");
       if (recFill) {
         if (fillStatus?.status === "filling" || undergroundPlanStatus === "filling") return;
-        fillConfirm = recFill.dataset.recFill === "bloc" ? "bloc" : "candy";
         fillStatus = null;
-        renderRecommend(readSave());
-        return;
-      }
-      const recFillCancel = target.closest("[data-rec-fill-cancel]");
-      if (recFillCancel) {
-        fillConfirm = null;
-        renderRecommend(readSave());
-        return;
-      }
-      const recFillConfirm = target.closest("[data-rec-fill-confirm]");
-      if (recFillConfirm) {
-        fillRecommendedTeam(recFillConfirm.dataset.recFillConfirm);
+        showRecommendedFillConfirm(recFill.dataset.recFill === "bloc" ? "bloc" : "candy");
         return;
       }
       const recCurrent = target.closest("[data-rec-current-refresh]");
       if (recCurrent) {
-        refreshCurrent(true);
+        void refreshCurrent(true);
         return;
       }
       const recRefresh = target.closest("[data-rec-refresh]");
@@ -5027,12 +5267,6 @@
         if (legendPanelOpen()) void refreshLegend();
         else if (leaguePanelOpen()) void refreshLeague();
         else refreshRecommend();
-        return;
-      }
-      if (target.closest("[data-legend-cancel]") && legendPanelOpen()) {
-        legendPending = null;
-        legendController.cancel();
-        renderLegendIfOpen();
         return;
       }
       const registeredMap = target.closest("[data-registered-map]");
@@ -5046,20 +5280,6 @@
         showLegendFillConfirm(Number(zone), Number(legendTier), legendTeam);
         return;
       }
-      if (target.closest("[data-legend-fill-cancel]")) {
-        hideRegisteredFillConfirm();
-        return;
-      }
-      if (target.closest("[data-legend-fill-confirm]")) {
-        const pending = registeredFillPending;
-        hideRegisteredFillConfirm();
-        pending?.();
-        return;
-      }
-      if (target.id === "legend-fill-dialog") {
-        hideRegisteredFillConfirm();
-        return;
-      }
       const legendAction = target.closest("[data-legend-evaluate], [data-legend-recommend]");
       if (legendAction && legendPanelOpen()) {
         const { legendEvaluate, legendRecommend } = legendAction.dataset;
@@ -5068,11 +5288,6 @@
         return;
       }
       if (leaguePanelOpen()) {
-        if (target.closest("[data-league-cancel]")) {
-          leagueController.cancel();
-          renderLeagueIfOpen();
-          return;
-        }
         const leagueFill = target.closest("[data-league-fill]");
         if (leagueFill) {
           const { leagueFill: region, leagueTier, leagueTeam } = leagueFill.dataset;
@@ -5247,8 +5462,8 @@
     }
 
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && shadow?.querySelector("#legend-fill-dialog:not([hidden])")) {
-        hideRegisteredFillConfirm();
+      if (event.key === "Escape" && shadow?.querySelector("#team-fill-dialog:not([hidden])")) {
+        closeTeamFillDialog();
         return;
       }
       if (event.key === "Escape" && (pinnedKey || activeKey)) unpinAndHide();

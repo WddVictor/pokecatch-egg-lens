@@ -101,12 +101,12 @@ function nativeFill({
   const text = {};
   const title = {};
   const confirmDialog = { hidden: true, querySelector: selector => ({
-    "#legend-fill-text": text, "#legend-fill-title": title, "[data-legend-fill-confirm]": { focus() {} },
+    "#team-fill-text": text, "#team-fill-title": title, "[data-team-fill-confirm]": { focus() {} },
   })[selector] };
   const context = vm.createContext({
     self: { PokecatchBattleData: data, PokecatchTeamFill: require("../team-fill.js") },
     document, readSave: () => save, leagueModel, dexRegions: { kanto: "关都" },
-    shadow: { querySelector: () => confirmDialog }, registeredFillPending: null,
+    shadow: { querySelector: () => confirmDialog }, teamFillPending: null,
     leagueController: { snapshot: () => ({ results: {}, resultsByTier: { kanto: { 1: result } }, targets: leagueModel.targets(save) }) },
     undergroundPlanStatus: "idle", fillStatus: null, leaguePanelOpen: () => true, legendPanelOpen: () => false,
     renderLeagueIfOpen() {}, showRecommendToast: message => messages.push(message),
@@ -118,7 +118,7 @@ function nativeFill({
   const start = content.indexOf("  function pickerTeam(");
   const end = content.indexOf("  async function refreshRecommend(", start);
   vm.runInContext(content.slice(start, end), context);
-  const clickStart = content.indexOf('if (target.closest("[data-legend-cancel]")');
+  const clickStart = content.indexOf('const underFill = target.closest("[data-under-fill]")');
   const clickEnd = content.indexOf('const action = target.closest("[data-act]")', clickStart);
   vm.runInContext(`function click(target) { ${content.slice(clickStart, clickEnd)} }`, context);
   return {
@@ -137,7 +137,7 @@ test("league fill confirms replacement and uses the native map and elite picker 
   assert.equal(fixture.title.textContent, "填入联盟队伍");
   assert.match(fixture.text.textContent, /清空.*关都.*联盟登记队伍.*不开始挑战/);
   assert.deepEqual(fixture.clicks, []);
-  fixture.click("[data-legend-fill-confirm]");
+  fixture.click("[data-team-fill-confirm]");
   await setImmediate();
   assert.equal(fixture.confirmDialog.hidden, true);
   assert.deepEqual(fixture.clicks, ["adventure", "map", "kanto tab", "kanto league row", "elite view", "league team", "close picker"]);
@@ -161,7 +161,7 @@ test("league fill goes directly to the map when the registration already matches
 test("league fill revalidates a challenge that starts during map navigation", async () => {
   const fixture = nativeFill({ activateOnNavigation: true });
   fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
-  fixture.click("[data-legend-fill-confirm]");
+  fixture.click("[data-team-fill-confirm]");
   await setImmediate();
   assert.match(fixture.messages.at(-1), /挑战进行中/);
   assert.ok(!fixture.clicks.includes("league team"));
@@ -172,7 +172,7 @@ test("league fill revalidates a challenge that starts during map navigation", as
 test("league fill reports a mismatched registration with league-specific recovery text", async () => {
   const fixture = nativeFill({ corrupt: true });
   fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
-  fixture.click("[data-legend-fill-confirm]");
+  fixture.click("[data-team-fill-confirm]");
   await setImmediate();
   assert.match(fixture.messages.at(-1), /顺序不一致.*联盟登记队伍/);
 });
@@ -181,7 +181,7 @@ test("league fill reports native cleanup when a missing picker member stops pref
   for (const dedupeOnOpen of [true, false]) {
     const fixture = nativeFill({ original: ["a", "a-duplicate"], dedupeOnOpen, hiddenUid: "b" });
     fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
-    fixture.click("[data-legend-fill-confirm]");
+    fixture.click("[data-team-fill-confirm]");
     await setImmediate();
     const message = fixture.messages.at(-1);
     assert.deepEqual(fixture.edits, []);
@@ -214,10 +214,11 @@ test("league rendering keeps the selected tier and six Unova members and disable
   const calls = [];
   const context = vm.createContext({
     screen: "recommend", recommendTab: "league", components, leagueModel, dexRegions: {},
+    teamJobCenter: require("../team-job-center.js").create(),
     recommendPositions: new Map(), lastRecommendHtml: "",
     self: { PokecatchBattleData: data },
     shadow: { querySelector: () => slot },
-    stopRecommendSpinner() {}, updateLegendActivity() {},
+    stopRecommendSpinner() {}, updateTeamActivity() {},
     readNativeFillTeam: (kind, save) => save.eventTeams?.[kind] ?? [],
     sameTeamOrder: (actual, expected) => actual.length === expected.length && actual.every((uid, index) => uid === expected[index]),
     leagueController: {
@@ -253,6 +254,7 @@ test("league controls update settings and only simulate on explicit per-region a
   const calls = [];
   const context = vm.createContext({
     leaguePanelOpen: () => true, legendPanelOpen: () => false, renderLeagueIfOpen() {},
+    teamJobCenter: require("../team-job-center.js").create(), renderTeamIfOpen() {},
     shadow: { querySelector: () => null },
     leagueStorage: null,
     self: {
@@ -273,10 +275,11 @@ test("league controls update settings and only simulate on explicit per-region a
   });
   const changeStart = content.indexOf("if (legendPanelOpen() && target.matches");
   const changeEnd = content.indexOf('if (target.matches("[data-under-bay]', changeStart);
-  const clickStart = content.indexOf('if (target.closest("[data-legend-cancel]")');
+  const clickStart = content.indexOf("const teamCancel = target.closest");
   const clickEnd = content.indexOf('const action = target.closest("[data-act]")', clickStart);
   vm.runInContext(`${content.slice(content.indexOf("  const leagueModel ="), content.indexOf("  const legendModel ="))}
     globalThis.snapshot = leagueController.snapshot;
+    globalThis.leagueController = leagueController;
     function change(target) { ${content.slice(changeStart, changeEnd)} }
     function click(target) { ${content.slice(clickStart, clickEnd)} }`, context);
   for (const [leagueSetting, value] of [["region", "unova"], ["seeds", "20"], ["candidates", "2"]]) {
@@ -285,14 +288,19 @@ test("league controls update settings and only simulate on explicit per-region a
   context.change({ dataset: { leagueTier: "unova" }, value: "2", matches: selector => selector.includes("select[data-league-tier]") });
   assert.deepEqual({ ...context.snapshot().tiers }, { unova: 2 });
   assert.deepEqual(calls, [["region", "unova"], ["seeds", "20"], ["candidates", 2]]);
+  const job = context.teamJobCenter.start({
+    tab: "league", label: "四天王", cancel: () => context.leagueController.cancel(),
+  });
   for (const [attribute, dataset] of [
     ["data-league-evaluate", { leagueEvaluate: "unova" }],
     ["data-league-recommend", { leagueRecommend: "unova" }],
     ["data-league-cancel", {}],
   ]) {
     context.click({ closest: selector => selector.includes(`[${attribute}]`) ? {
-      dataset, closest: selector => selector === "[data-rec-target]" ? { querySelector: () => ({ value: "2" }) } : null,
+      dataset, hasAttribute: name => attribute === "data-league-cancel" && name === "data-league-cancel",
+      closest: selector => selector === "[data-rec-target]" ? { querySelector: () => ({ value: "2" }) } : null,
     } : null });
   }
   assert.deepEqual(calls.slice(3), [["unova", 2, true], ["unova", 2, false], ["cancel"]]);
+  assert.equal(context.teamJobCenter.get(job.id).status, "cancelled");
 });

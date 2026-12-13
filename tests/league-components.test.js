@@ -29,7 +29,9 @@ test("league panel：推荐队与填入直接可见，对手完整阵容按需�
   assert.match(html, /冠军/);
   assert.match(html, /全通 9\/10/);
   assert.match(html, /最常倒在冠军/);
-  const [main, details] = html.split('<details class="rec-order-details" data-rec-disclosure="league-region-kanto">');
+  const split = html.indexOf('data-rec-disclosure="league-region-kanto"');
+  const main = html.slice(0, split);
+  const details = html.slice(split);
   assert.doesNotMatch(main, /Olga|Blue|data-league-evaluate|当前配队/);
   assert.deepEqual([...main.matchAll(/\/still\/(\d+)\.png/g)].map(([, id]) => Number(id)), [445]);
   assert.deepEqual([...details.matchAll(/\/still\/(\d+)\.png/g)].map(([, id]) => Number(id)),

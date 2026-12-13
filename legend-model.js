@@ -390,7 +390,12 @@
     }
 
     function signature(save = {}, zone, tier, order, seeds) {
-      return saveSignature.signature(save, [zone, tier, order, seeds]);
+      const eventTeams = Object.fromEntries(Object.entries(save.eventTeams || {})
+        .filter(([key, team]) => /^zone:\d+$/.test(key) && Array.isArray(team) && team.length));
+      const dex = Object.fromEntries(Object.entries(save.dex || {}).map(([id, entry]) => [id, {
+        caught: Boolean(entry?.caught), shiny: Boolean(entry?.shiny),
+      }]));
+      return saveSignature.signature({ ...save, eventTeams, dex }, [zone, tier, order, seeds]);
     }
 
     function rotationKey(rows = []) {
