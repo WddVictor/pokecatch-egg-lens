@@ -59,6 +59,25 @@ test("wiring：hunt.js 在 content.js 之前加载", () => {
   assert.ok(contentIndex > huntIndex, "hunt.js 应在 content.js 之前");
 });
 
+test("wiring：循环面板接入模型、地图定位和原生循环开关", () => {
+  const scripts = manifest.content_scripts[0].js;
+  assert.ok(scripts.indexOf("loop-chapters.js") >= 0);
+  assert.ok(scripts.indexOf("loop-chapters.js") < scripts.indexOf("content.js"));
+  assert.match(content, /PokecatchLoopChapters\.create/);
+  assert.match(content, /case "show-loop": showScreen\("loop"\)/);
+  assert.match(content, /class="loop-view"/);
+  assert.match(content, /data-loop-jump/);
+  assert.match(content, /async function applyLoops/);
+  assert.match(content, /openLeagueOnMap/);
+  assert.match(content, /\.pg-loop/);
+  assert.match(content, /aria-checked/);
+  assert.match(content, /function renderLoop/);
+  assert.match(content, /loopInput/);
+  assert.doesNotMatch(content, /navigator\.clipboard/);
+  assert.match(styles, /\.loop-view/);
+  assert.match(styles, /\.loop-row/);
+});
+
 test("wiring：节点历史在巡猎模型后加载并接入所有有效出口", () => {
   const scripts = manifest.content_scripts[0].js;
   assert.ok(scripts.indexOf("hunt-node-history.js") > scripts.indexOf("hunt.js"));

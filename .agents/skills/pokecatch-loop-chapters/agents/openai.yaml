@@ -1,0 +1,3 @@
+interface:
+  display_name: "PokeCatch Loop Chapters"
+  short_description: "Output copy-ready global chapter indices for the loop panel"

@@ -1445,6 +1445,43 @@
         + `<div data-rec-view>${sectionHtml(sections.find((section) => section.key === tab))}</div></div>`;
     }
 
+    function loopCurrent(rows, busy = false) {
+      return loopRows(rows, { busy });
+    }
+
+    function loopPreview(rows) {
+      return loopRows(rows, { preview: true });
+    }
+
+    function loopErrors(errors) {
+      if (!Array.isArray(errors) || !errors.length) return "";
+      return `<ul>${errors.map((error) => `<li>${esc(error)}</li>`).join("")}</ul>`;
+    }
+
+    function loopRows(rows, { preview = false, busy = false } = {}) {
+      if (!Array.isArray(rows) || !rows.length) {
+        return `<div class="loop-empty">${preview ? "还没有可应用的章节" : "当前没有循环章节"}</div>`;
+      }
+      return `<div class="loop-list${preview ? " loop-preview-list" : ""}">${rows.map((row) => {
+        const index = `<span class="loop-index${row.league ? " league" : ""}">${esc(row.badge)}</span>`;
+        const main = `<span class="loop-main"><b>${esc(row.name)}</b><small>${esc(row.detail)}</small></span>`;
+        if (!preview) {
+          const tag = `<span class="loop-tag${row.league ? " league-tag" : ""}">${row.league ? "联盟" : "章节"}</span>`;
+          if (!row.jump) {
+            return `<div class="loop-row">${index}${main}${tag}</div>`;
+          }
+          const jump = row.jump.kind === "league"
+            ? `data-loop-jump="league" data-region="${esc(row.regionKey)}" data-loop-key="${esc(row.key)}"`
+            : `data-loop-jump="chapter" data-region="${esc(row.regionKey)}" data-ch="${esc(row.jump.chapter)}"`;
+          return `<button class="loop-row loop-row-link" type="button" ${jump} data-label="${esc(row.name)}"`
+            + ` aria-label="在地图中定位${esc(row.name)}"${busy ? " disabled" : ""}>`
+            + `${index}${main}<span class="loop-row-end">${tag}<span class="loop-chev" aria-hidden="true">›</span></span></button>`;
+        }
+        return `<div class="loop-row loop-row-preview"><span class="loop-check" aria-hidden="true">✓</span>`
+          + `${index}${main}<span class="loop-ok">${row.league ? "合并" : ""}</span></div>`;
+      }).join("")}</div>`;
+    }
+
     return {
       actionBar,
       eggCell,
@@ -1459,6 +1496,9 @@
       recommendPanel,
       legendPanel,
       leaguePanel,
+      loopCurrent,
+      loopPreview,
+      loopErrors,
       undergroundProgressPanel,
       assetUrl,
     };

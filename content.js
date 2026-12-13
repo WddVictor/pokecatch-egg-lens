@@ -54,6 +54,11 @@
   });
   const nodeHistory = self.PokecatchHuntNodeHistory.create();
   const dexRegions = self.PokecatchDexAcquisition.REGION_NAMES;
+  const loopModel = self.PokecatchLoopChapters.create({
+    chapters: self.PokecatchDexSourceData.chapters,
+    wildChapters: self.PokecatchWildData.chapters,
+    regionNames: dexRegions,
+  });
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const battleModel = self.PokecatchBattleModel.create(self.PokecatchBattleData);
@@ -325,6 +330,9 @@
   let pinnedKey = null;
   let jumping = false;
   let dexToastTimer = null;
+  let loopInput = "";
+  let loopBusy = false;
+  let loopError = "";
   let roamTargetId = 0;
   try {
     roamTargetId = Number(localStorage.getItem(ROAM_TARGET_KEY)) || 0;
@@ -2127,23 +2135,7 @@
     }, 2000);
   }
 
-  async function openChapterOnMap(regionKey, chapter, label) {
-    const refusal = dexModel.jumpRefusal({
-      jumping,
-      roamRunning: roamBot.running,
-      roamRestarting: roamBot.restarting,
-      chapter,
-    });
-    if (refusal === "jumping") return false;
-    if (refusal === "roam") {
-      showDexToast("先停止游走挂机再跳转");
-      return false;
-    }
-    if (refusal === "chapter") {
-      showDexToast("这一章没有地图位置");
-      return false;
-    }
-
+  async function openMapRow(regionKey, selector, label) {
     jumping = true;
     try {
       const tab = document.querySelector('#tabs [data-screen="map"]');
@@ -2162,15 +2154,15 @@
         return false;
       }
       region.click();
-      const row = await waitFor(() => document.querySelector(`.mp-row[data-ch="${chapter}"]`), 1500);
+      const row = await waitFor(() => document.querySelector(selector), 1500);
       if (!row) {
-        showDexToast("地图上没有找到这一章");
+        showDexToast("地图上没有找到这一条");
         return false;
       }
       row.scrollIntoView({ block: "center" });
       row.click();
       await delay(120);
-      const fresh = document.querySelector(`.mp-row[data-ch="${chapter}"]`);
+      const fresh = document.querySelector(selector);
       if (fresh) {
         fresh.scrollIntoView({ block: "center" });
         fresh.style.outline = "2px solid #e9b85f";
@@ -2192,6 +2184,155 @@
       return true;
     } finally {
       jumping = false;
+    }
+  }
+
+  async function openChapterOnMap(regionKey, chapter, label) {
+    const refusal = dexModel.jumpRefusal({
+      jumping,
+      roamRunning: roamBot.running,
+      roamRestarting: roamBot.restarting,
+      chapter,
+    });
+    if (refusal === "jumping") return false;
+    if (refusal === "roam") {
+      showDexToast("先停止游走挂机再跳转");
+      return false;
+    }
+    if (refusal === "chapter") {
+      showDexToast("这一章没有地图位置");
+      return false;
+    }
+    return openMapRow(regionKey, `.mp-row[data-ch="${chapter}"]`, label);
+  }
+
+  async function openLeagueOnMap(regionKey, loopKey, label) {
+    if (jumping) return false;
+    if (roamBot.running || roamBot.restarting) {
+      showDexToast("先停止游走挂机再跳转");
+      return false;
+    }
+    if (!regionKey || !loopKey) {
+      showDexToast("联盟循环缺少地图位置");
+      return false;
+    }
+    return openMapRow(regionKey, '.mp-row[data-ch="L"]', label);
+  }
+
+  function renderLoop(save = readSave()) {
+    if (!shadow) return;
+    const current = loopModel.current(save);
+    const currentEl = shadow.querySelector(".loop-current");
+    if (currentEl) currentEl.innerHTML = components.loopCurrent(current, loopBusy);
+    const count = shadow.querySelector(".loop-current-count");
+    if (count) count.textContent = `${current.length} 个`;
+    const input = shadow.querySelector(".loop-input");
+    if (input && input.value !== loopInput) input.value = loopInput;
+    renderLoopPreview(save);
+  }
+
+  function renderLoopPreview(save = readSave()) {
+    if (!shadow) return;
+    const parsed = loopModel.parse(loopInput, save);
+    const preview = shadow.querySelector(".loop-preview");
+    if (preview) preview.innerHTML = components.loopPreview(parsed.rows);
+    const count = shadow.querySelector(".loop-preview-count");
+    if (count) count.textContent = `${parsed.rows.length} 条`;
+    const errors = shadow.querySelector(".loop-errors");
+    const messages = loopError ? [...parsed.errors, loopError] : parsed.errors;
+    if (errors) {
+      errors.innerHTML = components.loopErrors(messages);
+      errors.hidden = messages.length === 0;
+    }
+    const apply = shadow.querySelector(".loop-apply");
+    if (apply) apply.disabled = loopBusy || parsed.errors.length > 0 || parsed.rows.length === 0;
+  }
+
+  function loopKeyPresent(save, key) {
+    return (save?.adv?.loops || []).some((value) => String(value) === String(key));
+  }
+
+  async function openLoopMap() {
+    const tab = document.querySelector('#tabs [data-screen="map"]');
+    if (!tab || tab.classList.contains("locked")) throw new Error("没找到游戏地图");
+    if (!document.querySelector("#screen-map.active")) {
+      tab.click();
+      if (!await waitFor(() => document.querySelector("#screen-map.active"), 1500)) {
+        throw new Error("没找到游戏地图");
+      }
+    }
+  }
+
+  async function ensureLoopRegion(regionKey) {
+    const region = await waitFor(
+      () => document.querySelector(`.rg.open[data-rg="${regionKey}"]`),
+      1500,
+    );
+    if (!region) throw new Error(`地区 ${regionKey} 尚未解锁`);
+    region.click();
+  }
+
+  function loopSwitchSelector(row) {
+    if (row.kind === "league") {
+      return `.mp-row[data-ch="L"] .pg-loop[data-loop="${row.key}"]`;
+    }
+    return `.mp-row[data-ch="${row.jump.chapter}"] .pg-loop[data-loop="${row.jump.chapter}"]`;
+  }
+
+  async function setLoopEnabled(row, enabled) {
+    await ensureLoopRegion(row.regionKey);
+    const selector = loopSwitchSelector(row);
+    const control = await waitFor(() => document.querySelector(selector), 1800);
+    if (!control) throw new Error(`找不到「${row.name}」的循环开关`);
+    const current = readSave();
+    const on = control.getAttribute("aria-checked") === "true" || loopKeyPresent(current, row.key);
+    if (on === enabled) return;
+    control.click();
+    const changed = await waitFor(() => {
+      const next = readSave();
+      return loopKeyPresent(next, row.key) === enabled ? true : null;
+    }, 2200);
+    if (!changed) throw new Error(`「${row.name}」循环状态没有更新`);
+  }
+
+  async function applyLoops() {
+    if (loopBusy) return;
+    const save = readSave();
+    const parsed = loopModel.parse(loopInput, save);
+    if (parsed.errors.length || !parsed.rows.length) {
+      loopError = "";
+      renderLoopPreview(save);
+      return;
+    }
+    const current = loopModel.current(save);
+    const plan = loopModel.plan(current, parsed.rows);
+    if (plan.unknown.length) {
+      loopError = "当前循环里有无法识别的条目";
+      renderLoopPreview(save);
+      return;
+    }
+    loopBusy = true;
+    loopError = "";
+    renderLoop(save);
+    try {
+      await openLoopMap();
+      for (const row of plan.clear) await setLoopEnabled(row, false);
+      for (const row of plan.set) await setLoopEnabled(row, true);
+      const final = readSave();
+      const targetKeys = new Set(plan.set.map((row) => row.key));
+      for (const row of plan.clear) {
+        if (!targetKeys.has(row.key) && loopKeyPresent(final, row.key)) {
+          throw new Error(`旧循环「${row.name}」没有关闭`);
+        }
+      }
+      for (const row of plan.set) {
+        if (!loopKeyPresent(final, row.key)) throw new Error(`新循环「${row.name}」没有打开`);
+      }
+    } catch (error) {
+      loopError = error?.message || "应用循环失败";
+    } finally {
+      loopBusy = false;
+      renderLoop(readSave());
     }
   }
 
@@ -4259,6 +4400,7 @@
     else if (screen === "hunt") renderHunt(save);
     else if (screen === "quest") renderQuest(save);
     else if (screen === "recommend") renderRecommend(save);
+    else if (screen === "loop") renderLoop(save);
   }
 
   function viewportSize() {
@@ -4496,6 +4638,8 @@
               ? "任务"
               : screen === "recommend"
                 ? "队伍"
+                : screen === "loop"
+                  ? "循环"
                 : "助手";
     shadow.querySelector(".brand").textContent = title;
     panel.setAttribute("aria-label", title);
@@ -4505,6 +4649,8 @@
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
     shadow.querySelector(".recommend-slot").hidden = screen !== "recommend";
+    const loopView = shadow.querySelector(".loop-view");
+    if (loopView) loopView.hidden = screen !== "loop";
     const questView = shadow.querySelector(".quest-view");
     if (questView) questView.hidden = screen !== "quest";
     shadow.querySelector(".stock").hidden = screen !== "eggs";
@@ -4524,6 +4670,8 @@
       ? shadow.querySelector('[data-act="show-eggs"]')
       : screen === "roam"
         ? (roamStart || back)
+        : screen === "loop"
+          ? (shadow.querySelector(".loop-input") || back)
         : back;
     focus.focus({ preventScroll: true });
     applyPanelSize();
@@ -4577,6 +4725,10 @@
             ${assistantIcon('<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-16a3 3 0 0 1 0 6m2 3.5a4 4 0 0 1 3 4V20"/>')}
             <span>队伍</span>
           </button>
+          <button class="assistant-choice" data-act="show-loop" type="button">
+            ${assistantIcon('<path d="M19.5 9A8 8 0 0 0 5.2 7.2"/><path d="M4.5 15a8 8 0 0 0 14.3 1.8"/><path d="M19.8 4.2V9h-4.8"/><path d="M4.2 19.8V15h4.8"/>')}
+            <span>循环</span>
+          </button>
           <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false"
             aria-label="后台继续运行" aria-describedby="assistant-bg-status" title="后台继续运行 · 关闭">
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -4610,6 +4762,20 @@
             <div class="hunt-target-results" hidden></div>
           </div>
           <div class="hunt-results"></div>
+        </div>
+        <div class="loop-view" hidden>
+          <section class="loop-section loop-current-section">
+            <div class="loop-head"><h2>当前循环</h2><span class="loop-count loop-current-count">0 个</span></div>
+            <div class="loop-current"></div>
+          </section>
+          <section class="loop-section">
+            <div class="loop-head"><h2>章节列表</h2></div>
+            <textarea class="loop-input" rows="4" spellcheck="false" aria-label="章节列表" placeholder="83|巨人洞窟"></textarea>
+            <div class="loop-preview-head"><h3>预览</h3><span class="loop-count loop-preview-count">0 条</span></div>
+            <div class="loop-preview"></div>
+            <div class="loop-errors" role="alert" hidden></div>
+            <button class="loop-apply" type="button" disabled>清空旧循环并应用</button>
+          </section>
         </div>
         <div class="recommend-slot" hidden></div>
         <div class="rec-toast" id="recommend-toast" hidden></div>
@@ -4664,6 +4830,13 @@
       const huntQuery = target.closest(".hunt-target-query");
       if (huntQuery) {
         renderHuntTargetResults();
+        return;
+      }
+      const loopInputEl = target.closest(".loop-input");
+      if (loopInputEl) {
+        loopInput = loopInputEl.value;
+        loopError = "";
+        renderLoopPreview();
         return;
       }
       const protect = target.closest("[data-roam-protect]");
@@ -4925,6 +5098,7 @@
           case "show-hunt": showScreen("hunt"); break;
           case "show-quest": showScreen("quest"); break;
           case "show-recommend": showScreen("recommend"); break;
+          case "show-loop": showScreen("loop"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "hunt-clear": setHuntTarget(null); break;
@@ -4934,6 +5108,24 @@
             render();
             break;
         }
+        return;
+      }
+      const loopJump = target.closest("[data-loop-jump]");
+      if (loopJump) {
+        if (loopJump.disabled) return;
+        const region = loopJump.dataset.region;
+        const label = loopJump.dataset.label || "";
+        if (loopJump.dataset.loopJump === "league") {
+          openLeagueOnMap(region, loopJump.dataset.loopKey, label)
+            .catch(() => showDexToast("跳转失败"));
+        } else {
+          openChapterOnMap(region, Number(loopJump.dataset.ch), label)
+            .catch(() => showDexToast("跳转失败"));
+        }
+        return;
+      }
+      if (target.closest(".loop-apply")) {
+        void applyLoops();
         return;
       }
       const questFilter = target.closest("[data-quest-filter]");
@@ -5124,6 +5316,8 @@
       }
     } else if (screen === "recommend") {
       renderRecommend(changed ? parseSave(text) : lastSave);
+    } else if (screen === "loop" && changed) {
+      renderLoop(parseSave(text));
     }
   }
 
