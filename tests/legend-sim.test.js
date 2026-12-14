@@ -44,6 +44,48 @@ test("区域精英 6v1 按种子复现，并隔离每次战斗", options, async 
   assert.equal(JSON.stringify([request, engine.game.Game.S]), snapshot);
 });
 
+test("传说满级候选变化后重新选队，只补跑缺失的种子", options, async () => {
+  const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { createTeamCache } = await import("../underground-predictor/team-cache.mjs");
+  const source = fs.readFileSync(bundle, "utf8");
+  const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
+  request.zones = [{ zone: 250, tier: 1, teams: [], generate: "client" }];
+  request.save.mons.push({ id: 19, uid: "rat", rank: 0, level: 98 });
+  const cache = createTeamCache();
+  const compute = async (save, seeds, asOf = request.asOf, script = source, zones = request.zones) => {
+    const input = { ...request, save, seeds, asOf, zones };
+    const engine = loadEngine(script, input);
+    const row = (await simulateLegendBatch({ ...engine, teamCache: cache }, input)).results[250][0];
+    return JSON.parse(JSON.stringify(row));
+  };
+  const first = await compute(request.save, 2);
+  const changed = structuredClone(request.save);
+  changed.mons.at(-1).level = 99;
+  assert.deepEqual(await compute(changed, 2), first);
+  assert.deepEqual(cache.stats, { candidatesReused: 1, candidatesComputed: 1, battlesReused: 2, battlesSimulated: 2 });
+  changed.mons.at(-1).level = 100;
+  const more = await compute(changed, 3);
+  assert.deepEqual(more.order, first.order);
+  assert.deepEqual(more.runs.slice(0, 2), first.runs);
+  assert.equal(cache.stats.candidatesComputed, 2);
+  assert.equal(cache.stats.battlesSimulated, 3);
+
+  await compute(changed, 3, request.asOf, `${source}\n`);
+  assert.equal(cache.stats.candidatesComputed, 3);
+  assert.equal(cache.stats.battlesSimulated, 6);
+
+  const order = [...first.order].reverse();
+  const team = order.map(uid => changed.mons.find(mon => mon.uid === uid));
+  await compute(changed, 2, request.asOf, source, [{ ...request.zones[0], teams: [{ team, order }] }]);
+  assert.equal(cache.stats.battlesSimulated, 8);
+
+  changed.mons.find(mon => mon.uid === first.order[0]).rank -= 1;
+  const trained = first.order.map(uid => changed.mons.find(mon => mon.uid === uid));
+  await compute(changed, 2, request.asOf, source, [{ ...request.zones[0], teams: [{ team: trained, order: first.order }] }]);
+  assert.equal(cache.stats.battlesSimulated, 10);
+});
+
 test("linked region fallback enters Ho-Oh with the destination adventure team", options, async () => {
   const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
@@ -113,9 +155,10 @@ test("区域 250 在第 21 章读取存档雷公的暴风雨并应用天气伤�
   }
 });
 
-test("区域 250 的时间/天气/游走变化不会让缓存失效", options, async () => {
+test("区域 250 复用同一战斗环境，游走到期后重新模拟", options, async () => {
   const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { createTeamCache } = await import("../underground-predictor/team-cache.mjs");
   const { create } = require("../legend-controller.js");
   const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
   request.seeds = 10;
@@ -124,15 +167,18 @@ test("区域 250 的时间/天气/游走变化不会让缓存失效", options, a
     gifts: {}, kept: {}, nodes: [{ type: "wild", ch: 21 }], node: 0 };
   const time = clock => Date.parse(`2026-12-10T${clock}:00+08:00`);
   request.save.roam = { at: { 243: { ch: 21, until: time("23:15") } }, caught: [] };
+  request.save.buffs = { xp: { key: "pinap-berry", until: time("23:55") } };
   const source = fs.readFileSync(bundle, "utf8");
   let asOf = time("23:00");
   const calls = [];
+  const cache = createTeamCache();
   const computeAt = async (save, seeds, at) => {
     const input = { ...request, save, seeds, asOf: at };
-    const { results: [current] } = await simulateLegend(loadEngine(source, input), input);
+    const { results: [current] } = await simulateLegend({ ...loadEngine(source, input), teamCache: cache }, input);
     return current;
   };
   const before = await computeAt(request.save, 10, asOf);
+  assert.equal((await computeAt(request.save, 10, time("23:04"))).avgHp, before.avgHp);
   const after = await computeAt(request.save, 10, time("23:16"));
   assert.notEqual(before.avgHp, after.avgHp);
 
@@ -164,16 +210,15 @@ test("区域 250 的时间/天气/游走变化不会让缓存失效", options, a
   assert.equal(controller.updateSave(request.save).stale, false);
   assert.equal((await controller.evaluate(250, 1)).results[250].current.avgHp, before.avgHp);
   assert.equal(calls.length, 1);
-  asOf = time("23:15");
-  assert.equal(controller.updateSave(request.save).stale, false);
   asOf = time("23:16");
-  assert.equal(controller.updateSave(request.save).stale, false);
+  controller.updateSave(request.save);
   assert.equal(calls.length, 1);
-  assert.equal(controller.snapshot().results[250].current.avgHp, before.avgHp);
   const refreshed = await controller.evaluate(250, 1);
   assert.equal(refreshed.stale, false);
-  assert.equal(refreshed.results[250].current.avgHp, before.avgHp);
-  assert.deepEqual(calls, [time("23:00")]);
+  assert.equal(refreshed.results[250].current.avgHp, after.avgHp);
+  assert.deepEqual(calls, [time("23:00"), time("23:16")]);
+  assert.equal(cache.stats.battlesSimulated, 20);
+  assert.equal(cache.stats.battlesReused, 30);
 });
 
 for (const placement of ["missing", "expired"]) {

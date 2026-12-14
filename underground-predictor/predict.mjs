@@ -5,27 +5,32 @@ import { endianness } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { bundlePath, checkBundle, prepareBundle } from "./bundle-cache.mjs";
-import { openTrialStore } from "./trial-store.mjs";
+import { openTeamStores, openTrialStore } from "./trial-store.mjs";
 
 const MAX_INPUT = 8 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
 const SIMULATION_WORKERS = 6;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "../battle-data.js", "../save-wire.js", "../underground-request.js", "../underground-progress.js"]
+const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "team-cache.mjs", "../battle-data.js", "../save-wire.js", "../save-signature.js", "../underground-request.js", "../underground-progress.js"]
   .map(file => fileURLToPath(new URL(file, import.meta.url)));
 
 async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {
   if (process.platform !== "darwin") throw new Error("本地模拟器当前仅支持 macOS");
   if (!bundle) throw new Error("请用 --bundle 指定本地官方游戏脚本");
   const bundlePath = realpathSync(bundle);
-  const trials = trialDirectory ? openTrialStore(trialDirectory) : null;
-  const payload = trials ? JSON.stringify({ request: JSON.parse(input), trials: trials.entries }) : input;
+  const request = trialDirectory ? JSON.parse(input) : null;
+  const ranked = request?.mode === "legend" || request?.mode === "league";
+  const trials = trialDirectory && !ranked ? openTrialStore(trialDirectory) : null;
+  const teamStores = trialDirectory ? openTeamStores(trialDirectory, { ranked }) : null;
+  const payload = request ? JSON.stringify({ request, trials: trials?.entries,
+    teams: { candidates: teamStores.candidates.entries, battles: teamStores.battles?.entries },
+  }) : input;
   return await new Promise((resolve, reject) => {
     const env = { PATH: "/usr/bin:/bin", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, POKECATCH_HOST_PID: String(process.pid) };
     const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)",
       process.execPath, "--experimental-permission", "--allow-worker", ...[...READABLE, bundlePath].map(file => `--allow-fs-read=${file}`),
-      WORKER, bundlePath, String(SIMULATION_WORKERS), ...(trials ? ["--trial-cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
+      WORKER, bundlePath, String(SIMULATION_WORKERS), ...(teamStores ? ["--cache"] : [])], { env, stdio: ["pipe", "pipe", "pipe"] });
     const killWorker = () => child.kill("SIGKILL");
     const terminate = () => process.exit(1);
     process.once("exit", killWorker);
@@ -52,6 +57,7 @@ async function predict(input, bundle, onProgress, trialDirectory, cancelOnDiscon
         timer.refresh();
         onProgress?.(message);
       } else if (message.type === "trials") trials?.persist(message.runs);
+      else if (message.type === "candidates" || message.type === "battles") teamStores?.[message.type]?.persist(message.runs);
       else response = message;
     }
     child.stdout.setEncoding("utf8");
@@ -118,7 +124,7 @@ function writeNativeMessage(message) {
 }
 
 async function runNative(input, { bundle, cache }) {
-  const { action, build, progress, mode, cancelOnDisconnect } = JSON.parse(input.toString("utf8"));
+  const { action, build, progress, cancelOnDisconnect } = JSON.parse(input.toString("utf8"));
   const managed = Boolean(cache && !bundle);
   const game = bundle || (managed && build ? bundlePath(cache, build) : null);
   if (action === "status" || action === "prepare") {
@@ -132,7 +138,7 @@ async function runNative(input, { bundle, cache }) {
   if (managed && (!game || !await checkBundle(game, build))) {
     return { ok: false, code: "bundle-required", error: "请打开本地模拟器安装页，检测并准备当前游戏版本" };
   }
-  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed && mode !== "legend" && mode !== "league" ? cache : null,
+  return predict(input, game, progress === true ? writeNativeMessage : undefined, managed ? cache : null,
     cancelOnDisconnect === true);
 }
 

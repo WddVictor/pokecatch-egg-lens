@@ -1,4 +1,5 @@
 import progress from "../underground-progress.js";
+import { candidateRosterKey } from "./team-cache.mjs";
 
 const SCOUT_LIMIT = 48;
 const CANDIDATE_LIMIT = 24;
@@ -176,6 +177,27 @@ function candidateRoster(available) {
   return orderedTeam([...available.values()].filter(mon => mon.level === 100));
 }
 
+function teamSelectors({ game, teamCache, hash }, mode) {
+  function select(kind, roster, theme, limit, compute) {
+    if (!teamCache || !hash) return compute();
+    const orders = teamCache.select([hash, "under", mode, kind, theme.key, limit, candidateRosterKey(game, roster)],
+      () => compute().map(team => team.map(mon => mon.uid)));
+    const byUid = new Map(roster.map(mon => [mon.uid, mon]));
+    return orders.map(order => order.map(uid => byUid.get(uid)));
+  }
+  return {
+    client(roster, theme) {
+      return select("client", roster, theme, 1, () => {
+        const team = clientTeam(roster, theme, game);
+        return team ? [team] : [];
+      })[0];
+    },
+    scout(roster, theme, legal, limit = SCOUT_LIMIT) {
+      return select("scout", roster, theme, limit, () => selectTeams(roster, theme, game, legal, limit));
+    },
+  };
+}
+
 function teamKey(team) {
   return JSON.stringify(team.map(mon => mon.uid).sort());
 }
@@ -253,7 +275,8 @@ async function mapSequential(items, transform) {
   return results;
 }
 
-async function solveRemaining(request, { game, simulate, simulateBatch, hash, version }, report) {
+async function solveRemaining(request, engine, report) {
+  const { game, simulate, simulateBatch, hash, version } = engine;
   const { Game, Underground, CONFIG } = game;
   const floorLimit = CONFIG.UNDERGROUND.FLOORS;
   const record = Math.min(floorLimit, Math.max(0, Math.trunc(request.save.under.best || 0)));
@@ -280,6 +303,7 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
     }));
     const byUid = availableMons(request, game);
     const roster = candidateRoster(byUid);
+    const selectors = teamSelectors(engine, "remaining");
     const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
     const limit = Math.min(available.length, remaining);
     const fallback = new Map();
@@ -287,8 +311,8 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
     const reserved = new Set();
     for (const { bay, theme } of available) {
       const availableRoster = roster.filter(mon => !reserved.has(mon.uid));
-      const recommended = clientTeam(availableRoster, theme, game);
-      const [team] = recommended ? [recommended] : selectTeams(availableRoster, theme, game, legal, 1);
+      const recommended = selectors.client(availableRoster, theme);
+      const [team] = recommended ? [recommended] : selectors.scout(availableRoster, theme, legal, 1);
       clientByBay.set(bay, recommended);
       if (!team) continue;
       fallback.set(bay, team);
@@ -297,17 +321,17 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
     }
     const shortlists = [];
     for (const { bay, theme, start } of available) {
-      const recommended = clientByBay.has(bay) ? clientByBay.get(bay) : clientTeam(roster, theme, game);
+      const recommended = clientByBay.has(bay) ? clientByBay.get(bay) : selectors.client(roster, theme);
       const options = new Map();
       if (recommended) options.set(teamKey(recommended), recommended);
-      for (const team of selectTeams(roster, theme, game, legal, BATCH_SCOUT_LIMIT)) {
+      for (const team of selectors.scout(roster, theme, legal, BATCH_SCOUT_LIMIT)) {
         const key = teamKey(team);
         if (options.size >= BATCH_SCOUT_LIMIT && !options.has(key)) break;
         if (!options.has(key)) options.set(key, team);
       }
       const alternatives = new Map();
       for (let depth = 0, excluded = new Set(); depth < limit; depth++) {
-        const [team] = depth ? selectTeams(roster.filter(mon => !excluded.has(mon.uid)), theme, game, legal, 1) : options.values();
+        const [team] = depth ? selectors.scout(roster.filter(mon => !excluded.has(mon.uid)), theme, legal, 1) : options.values();
         if (!team) break;
         for (const mon of team) excluded.add(mon.uid);
         if (depth) alternatives.set(teamKey(team), team);
@@ -347,7 +371,7 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
         if (!best) continue;
         const avoid = new Set(best.team.map(mon => mon.uid));
         const alternative = byRanked.find(row => row.team.every(mon => !avoid.has(mon.uid)))?.team ??
-          selectTeams(roster.filter(mon => !avoid.has(mon.uid)), theme, game, legal, 1)[0];
+          selectors.scout(roster.filter(mon => !avoid.has(mon.uid)), theme, legal, 1)[0];
         if (alternative) finalists.set(teamKey(alternative), alternative);
       }
     }
@@ -407,9 +431,10 @@ export async function solve(request, engine, report = () => {}) {
   const roster = availableMons(request, game);
   const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
   const rosterMons = candidateRoster(roster);
-  const recommended = clientTeam(rosterMons, theme, game);
+  const selectors = teamSelectors(engine, "single");
+  const recommended = selectors.client(rosterMons, theme);
   const optionMap = new Map();
-  for (const team of [...(recommended ? [recommended] : []), ...selectTeams(rosterMons, theme, game, legal)]) {
+  for (const team of [...(recommended ? [recommended] : []), ...selectors.scout(rosterMons, theme, legal)]) {
     if (!team) continue;
     const key = teamKey(team);
     if (!optionMap.has(key)) optionMap.set(key, team);

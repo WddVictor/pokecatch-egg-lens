@@ -311,11 +311,14 @@ test("已登记模拟器跨进程复用逐局结果，变更起始层只重算�
   const cold = run(input, true);
   assert.equal(cold.cache?.reused, 0);
   assert.ok(cold.cache.simulated > 0);
+  assert.ok(cold.candidateCache.computed > 0);
   const cachedText = readFileSync(journal, "utf8");
   assert.doesNotMatch(cachedText, /mon-150|"mons"|"save"/);
   const warm = run(input, true);
   assert.deepEqual(warm.result, cold.result);
   assert.deepEqual(warm.cache, { reused: cold.cache.simulated, simulated: 0 });
+  assert.equal(warm.candidateCache.reused, cold.candidateCache.computed + cold.candidateCache.reused);
+  assert.equal(warm.candidateCache.computed, 0);
   assert.deepEqual(warm.steps.at(-1).cache, warm.cache);
   const changed = { ...input, starts: { 1: 25 } };
   const partial = run(changed, true);

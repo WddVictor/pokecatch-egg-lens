@@ -16,6 +16,12 @@
     return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
   }
 
+  function activeBuffs(value, asOf) {
+    return Object.fromEntries(Object.entries(value || {})
+      .filter(([, buff]) => buff?.key && buff.until > asOf)
+      .map(([family, { key, side }]) => [family, [key, side]]));
+  }
+
   function create({ data } = {}) {
     function mon(value) {
       if (!value) return value;
@@ -73,5 +79,5 @@
     return { mon, mons, dex, shinyIds, link, save, signature, sortKeys };
   }
 
-  return { create, sortKeys };
+  return { create, sortKeys, activeBuffs };
 });

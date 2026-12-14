@@ -9,6 +9,7 @@ import { simulateLeague, simulateLeagueBatch } from "./league-sim.mjs";
 import { createSimulationPool } from "./simulation-pool.mjs";
 import { normalizeRequest, solve } from "./solver.mjs";
 import { createTrialSimulation, trialContext } from "./trial-cache.mjs";
+import { createTeamCache } from "./team-cache.mjs";
 
 const MAX_LEGEND_FRAME = 1024 * 1024;
 const LEGEND_CHUNK_DATA_SIZE = 512 * 1024;
@@ -35,8 +36,8 @@ const report = progress => {
   }
 };
 
-function emitLegendResult(result, request) {
-  const json = JSON.stringify({ ok: true, result });
+function emitLegendResult(result, request, cache) {
+  const json = JSON.stringify({ ok: true, result, cache });
   if (Buffer.byteLength(json) <= MAX_LEGEND_FRAME) {
     write(json);
     return;
@@ -44,7 +45,7 @@ function emitLegendResult(result, request) {
   if (request.acceptCompressedResults !== true) throw new Error("传说结果超过消息上限，请使用支持压缩的客户端");
   const encoding = "gzip-base64";
   const data = gzipSync(JSON.stringify(result)).toString("base64");
-  const compressed = JSON.stringify({ ok: true, result: { encoding, data } });
+  const compressed = JSON.stringify({ ok: true, result: { encoding, data }, cache });
   if (Buffer.byteLength(compressed) <= MAX_LEGEND_FRAME) {
     write(compressed);
     return;
@@ -57,7 +58,7 @@ function emitLegendResult(result, request) {
     } });
     chunkCount += 1;
   }
-  emit({ ok: true, result: { encoding, chunkCount } });
+  emit({ ok: true, result: { encoding, chunkCount }, cache });
 }
 
 try {
@@ -65,39 +66,45 @@ try {
   const payload = JSON.parse(readFileSync(0, "utf8"));
   const [bundle, size, cacheMode] = process.argv.slice(2);
   const input = cacheMode ? payload.request : payload;
+  const cacheEntries = cacheMode ? payload.teams : undefined;
   const request = input.mode === "legend" || input.mode === "league" ? input : normalizeRequest(input, wire, requestShape);
   if (request.timeZone) process.env.TZ = request.timeZone;
   const load = () => loadEngine(readFileSync(bundle, "utf8"), request);
+  const persist = (type, runs) => emit({ type, runs });
   if (request.mode === "legend" || request.mode === "league") {
     const league = request.mode === "league";
     const entries = league ? request.regions : request.zones;
     const batch = Array.isArray(entries);
     if (batch && entries.length > 1) {
-      const result = await simulateLegendPool({ bundle, request, size: 6, onProgress: report });
-      emitLegendResult(result, request);
+      const { cache, ...result } = await simulateLegendPool({ bundle, request, size: 6, onProgress: report,
+        cacheEntries, persist });
+      emitLegendResult(result, request, cache);
     } else {
       const simulate = league
         ? (batch ? simulateLeagueBatch : simulateLeague)
         : (batch ? simulateLegendBatch : simulateLegend);
       const hostPid = Number(process.env.POKECATCH_HOST_PID);
       const engine = load();
-      const result = await simulate({ ...engine, runLegendTrial(seed, fight) {
+      const teamCache = cacheEntries && createTeamCache(cacheEntries, persist);
+      const result = await simulate({ ...engine, teamCache, runLegendTrial(seed, fight) {
         if (hostPid && process.ppid !== hostPid) process.exit(1);
         return engine.runLegendTrial(seed, fight);
       } }, request, report);
-      if (batch) emitLegendResult(result, request);
-      else emit({ ok: true, result });
+      if (batch) emitLegendResult(result, request, teamCache?.stats);
+      else emit({ ok: true, result, cache: teamCache?.stats });
     }
   } else {
     const engine = load();
+    const teamCache = cacheEntries && createTeamCache(cacheEntries, persist);
     const pool = createSimulationPool(Number(size), bundle, request, { withLoot: false });
     try {
       if (pool && cacheMode) {
         trialSimulation = createTrialSimulation(trialContext(request, engine), payload.trials, pool.simulateBatch,
           runs => emit({ type: "trials", runs }));
       }
-      const result = await solve(request, { ...engine, simulateBatch: trialSimulation?.simulateBatch ?? pool?.simulateBatch }, report);
-      emit({ ok: true, result, ...(trialSimulation ? { cache: trialSimulation.stats } : {}) });
+      const result = await solve(request, { ...engine, teamCache, simulateBatch: trialSimulation?.simulateBatch ?? pool?.simulateBatch }, report);
+      emit({ ok: true, result, ...(trialSimulation ? { cache: trialSimulation.stats } : {}),
+        ...(teamCache && { candidateCache: { reused: teamCache.stats.candidatesReused, computed: teamCache.stats.candidatesComputed } }) });
     } finally {
       await pool?.close();
     }

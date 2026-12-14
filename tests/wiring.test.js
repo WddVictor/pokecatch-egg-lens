@@ -25,7 +25,8 @@ test("活动推荐只按满级候选判断过期，当前队评估会跟踪实�
   const data = require("../battle-data.js");
   const recommender = require("../recommend.js").create({ data, battle: require("../battle-model.js").create(data) });
   const signature = require("../save-signature.js").create({ data });
-  const functions = vm.createContext({ recommender, saveSignatureOf: () => signature });
+  let build = "build-one";
+  const functions = vm.createContext({ recommender, saveSignatureOf: () => signature, gameBuild: () => build });
   vm.runInContext(content.slice(content.indexOf("  function recommendSignature("), content.indexOf("  function recommendModel(")), functions);
   const save = {
     mons: [{ uid: "maxed", id: 25, level: 100 }, { uid: "training", id: 6, level: 98 }],
@@ -39,6 +40,9 @@ test("活动推荐只按满级候选判断过期，当前队评估会跟踪实�
   assert.notEqual(functions.currentRecommendSignature(before), current);
   save.mons[1].level = 100;
   assert.notEqual(functions.recommendSignature(before), recommendation);
+  const maxed = functions.recommendSignature(before);
+  build = "build-two";
+  assert.notEqual(functions.recommendSignature(before), maxed);
 });
 
 test("wiring：助手拖柄接入位置模型且保留按钮点击", () => {
@@ -563,8 +567,8 @@ test("wiring：传说填入使用面板内确认并保留跳过确认的提交�
 test("wiring：传说结果使用 chrome.storage.local 持久化并按存档签名恢复", () => {
   assert.match(content, /legendCacheV1/);
   assert.match(content, /cache: legendStorage/);
-  assert.match(content, /signature: \(save, _asOf, rows\)/);
-  assert.match(content, /legendModel\.signature\(save, undefined, undefined, undefined, undefined, rows\)/);
+  assert.match(content, /signature: \(save, asOf, rows\)/);
+  assert.match(content, /legendModel\.simulationSignature\(save, asOf, rows\)/);
   assert.match(content, /legendModel\.rotationKey\(rows\)/);
   assert.match(content, /legendStorage\.set\(\{ legendCacheV1: data \}\)/);
 });

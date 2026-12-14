@@ -40,6 +40,37 @@ test("candy：缺少当天状态时不推荐", async () => {
   assert.equal(result.reason, "no-day");
 });
 
+test("活动重新选队时复用未变个体的评分和原队的模拟，客户端变更则重算", async () => {
+  const calls = { candy: 0, bloc: 0 };
+  let build = "build-one";
+  const model = require("../recommend.js").create({ data, gameBuild: () => build, battle: {
+    ...battle,
+    candyFloor(...args) { calls.candy++; return battle.candyFloor(...args); },
+    blocBossPlan(...args) { calls.bloc++; return battle.blocBossPlan(...args); },
+  } });
+  const day = "2026-12-07";
+  const context = { candy: { day, type: "fire", floor: 1 }, bloc: { day, boss: 143, taste: "spicy" } };
+  const roster = { ...structuredClone(save), mons: [{ uid: "maxed", id: 25, level: 100 }],
+    eventTeams: { candy: ["maxed"], bloc: ["maxed"] } };
+  const first = await model.candy(roster, context.candy);
+  const floorCalls = calls.candy;
+  assert.deepEqual(await model.candy(roster, context.candy), first);
+  assert.equal(calls.candy, floorCalls);
+  const bloc = await model.bloc(roster, context.bloc);
+  assert.equal(calls.bloc, 1);
+  roster.mons.push({ uid: "new", id: 6, level: 100 });
+  assert.equal((await model.candy(roster, context.candy)).team.length, 2);
+  const second = await model.bloc(roster, context.bloc);
+  assert.equal(second.team.length, 2);
+  const newCalls = calls.bloc;
+  assert.deepEqual(model.current(roster, context).bloc.prediction, bloc.prediction);
+  assert.equal(calls.bloc, newCalls);
+  build = "build-two";
+  model.current(roster, context);
+  assert.equal(calls.bloc, newCalls + 1);
+  assert.ok(calls.candy > floorCalls);
+});
+
 test("candy/bloc：候选池只使用 100 级个体", async () => {
   const roster = {
     mons: [

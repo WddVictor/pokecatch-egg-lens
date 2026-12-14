@@ -1,4 +1,5 @@
 import data from "../battle-data.js";
+import { rankedBattleContext, rankedCandidates, rankedRuns } from "./team-cache.mjs";
 
 const STEP_LIMIT = 20_000;
 const CHAMPION_WEIGHT = 2;
@@ -64,13 +65,12 @@ function fightLeague(game, region, tier, order, seed) {
   throw new Error(`BLOCKED: region=${region}, tier=${tier}, seed=${seed} exceeded ${STEP_LIMIT} Adventure.step calls`);
 }
 
-function leagueTeams(game, entry, tier, count) {
+function leagueTeams(game, entry, roster, count) {
   const { Adventure, Game } = game;
   const members = entry.entry.members;
   const weight = members.reduce((sum, member) => sum + (member.champion ? CHAMPION_WEIGHT : 1), 0);
   const bySpecies = new Map();
-  for (const mon of Game.S.mons) {
-    if (!mon?.uid || !Game.DEX[mon.id] || Number(mon.level) !== 100 || Game.can(mon, "region", entry.region)) continue;
+  for (const mon of roster) {
     const value = members.reduce((sum, member) => sum
       + member.team.reduce((total, id) => total + Adventure.counterParts(mon, { id, level: 100, boss: false }).value, 0)
         / member.team.length * (member.champion ? CHAMPION_WEIGHT : 1), 0) / weight;
@@ -102,11 +102,13 @@ function leagueTeams(game, entry, tier, count) {
   return teams;
 }
 
-function simulateLeagueRegion({ game, runLegendTrial }, entry, seeds, onTeam) {
-  const { region, tier, teams } = entry;
+function simulateLeagueRegion(engine, entry, context, seeds, onTeam) {
+  const { game } = engine;
+  const { region, tier, teams, opponent } = entry;
   const results = teams.map(({ team, order, source = "league" }, index) => {
-    const runs = Array.from({ length: seeds }, (_, seed) =>
-      runLegendTrial(`league|${region}|${tier}|${order.join()}|${seed}`, () => fightLeague(game, region, tier, order, seed)));
+    const runs = rankedRuns(engine, opponent, context, order, seeds,
+      seed => `league|${region}|${tier}|${order.join()}|${seed}`,
+      seed => fightLeague(game, region, tier, order, seed));
     const failures = new Map();
     for (const run of runs.filter(run => !run.cleared)) {
       failures.set(run.furthest, (failures.get(run.furthest) ?? 0) + 1);
@@ -134,26 +136,32 @@ export async function simulateLeagueBatch(engine, request, onProgress) {
   if (!Array.isArray(regions)) throw new Error("regions 必须是数组");
   const loaded = typeof engine.load === "function" ? await engine.load(request) : engine;
   loaded.assertSnapshot(request);
+  const { Game } = loaded.game;
   const entries = regions.map(group => {
     const { region, tier, teams } = group;
     const entry = data.league.regions[region];
     if (!entry?.members.length) throw new Error(`BLOCKED: region=${region} 没有联盟成员`);
     if (!loaded.game.CONFIG.ELITE.TIERS.includes(tier)) throw new Error("tier 必须是有效的精英阶级");
     if (!Array.isArray(teams)) throw new Error("teams 必须是数组");
-    const result = { region, tier, teams, entry };
+    const result = { region, tier, teams, entry, opponent: ["league", region, tier, entry.members] };
     const candidates = Math.max(1, Math.min(3, Math.trunc(Number(group.candidates ?? request.candidates) || 1)));
     if (!teams.length && (group.generate ?? request.generate) === "client") {
-      result.teams = leagueTeams(loaded.game, result, tier, candidates);
+      const eligible = Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid && Game.DEX[mon.id] &&
+        Number(mon.level) === 100 && !Game.can(mon, "region", region))
+        .sort((left, right) => left.uid.localeCompare(right.uid));
+      result.teams = rankedCandidates(loaded, result.opponent, candidates, eligible,
+        (roster, count) => leagueTeams(loaded.game, result, roster, count));
     }
     return result;
   });
   const total = entries.reduce((sum, { teams }) => sum + teams.length, 0);
   loaded.game.Game.stopSaving();
+  const context = loaded.teamCache ? rankedBattleContext(loaded.game, request) : null;
   const results = {};
   let done = 0;
   for (const entry of entries) {
     const { region, tier, teams } = entry;
-    results[region] = simulateLeagueRegion(loaded, entry, seeds, (result, teamIndex) => {
+    results[region] = simulateLeagueRegion(loaded, entry, context, seeds, (result, teamIndex) => {
       done += 1;
       onProgress?.({ stage: "league", region, tier, teamIndex, teamTotal: teams.length, done, total, result });
     });

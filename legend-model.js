@@ -435,15 +435,32 @@
       return bosses.length ? `:${JSON.stringify(bosses)}` : "";
     }
 
-    function simulationSignature(save, asOf) {
-      const { trainer, roam, travel } = save;
+    function simulationEnvironment(save, asOf) {
+      const { trainer, roam, travel, adv, buffs } = save;
       const expired = Object.entries(roam?.at || {})
         .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
         .map(([id]) => id);
-      return JSON.stringify([Math.floor(asOf / weatherSlotMs), expired, trainer, roam, travel, signature(save)], saveSignature.sortKeys);
+      return {
+        "天气时段": String(Math.floor(asOf / weatherSlotMs)),
+        "漫游到期": stable(expired),
+        "训练家": stable(trainer),
+        "漫游": stable(roam),
+        "旅行": stable(travel),
+        "战斗地点": stable([adv?.chapter, adv?.unlocked, adv?.badges, adv?.league?.back ?? adv?.zone?.back ?? adv?.event?.back]),
+        "生效树果": stable(saveSignatureModule.activeBuffs(buffs, asOf)),
+      };
     }
 
-    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, signatureParts, rotationKey, simulationSignature, legendFillBlock };
+    function simulationSignature(save, asOf = Date.now(), rows) {
+      return stable([signature(save, undefined, undefined, undefined, undefined, rows), simulationEnvironment(save, asOf)]);
+    }
+
+    function simulationParts(save, asOf = Date.now(), rows) {
+      return { ...signatureParts(save, rows), ...simulationEnvironment(save, asOf) };
+    }
+
+    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, signatureParts, rotationKey,
+      simulationSignature, simulationParts, legendFillBlock };
   }
 
   let defaultModel;

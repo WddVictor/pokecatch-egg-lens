@@ -111,6 +111,38 @@ test("本地模拟器并行地区使用请求级候选生成选项并报告进�
   }
 });
 
+test("本地联盟并行模拟跨进程复用候选与逐局结果", { skip: options.skip || process.platform !== "darwin" }, (t) => {
+  const { createHash } = require("node:crypto");
+  const { tmpdir } = require("node:os");
+  const { spawnSync } = require("node:child_process");
+  const source = fs.readFileSync(bundle);
+  const build = createHash("sha256").update(source).digest("hex").slice(0, 10);
+  const directory = fs.mkdtempSync(path.join(tmpdir(), "egg-lens-ranked-cache-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(directory, `app.${build}.js`), source);
+  const host = path.join(__dirname, "..", "underground-predictor", "predict.mjs");
+  const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);
+  request.regions = ["kanto", "unova"].map(region => ({ region, tier: 1, teams: [], generate: "client" }));
+  request.build = build;
+  function run(seeds) {
+    const body = Buffer.from(JSON.stringify({ ...request, seeds }));
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(body.length);
+    const child = spawnSync(process.execPath, [host, "--native", "--cache", directory], {
+      input: Buffer.concat([header, body]), timeout: 15000,
+    });
+    assert.equal(child.status, 0, child.stderr.toString());
+    const response = JSON.parse(child.stdout.subarray(4));
+    assert.equal(response.ok, true, response.error);
+    return response;
+  }
+  const cold = run(1);
+  assert.deepEqual(cold.cache, { candidatesReused: 0, candidatesComputed: 2, battlesReused: 0, battlesSimulated: 2 });
+  const warm = run(2);
+  assert.deepEqual(warm.cache, { candidatesReused: 2, candidatesComputed: 0, battlesReused: 2, battlesSimulated: 2 });
+  assert.deepEqual(warm.result.results.kanto[0].runs[0], cold.result.results.kanto[0].runs[0]);
+});
+
 test("engine：league 模式加载 startLeague 并隔离存档", options, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);

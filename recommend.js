@@ -1,18 +1,41 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./team-rules.js"));
+    module.exports = factory(require("./team-rules.js"), require("./save-signature.js"));
   } else {
-    root.PokecatchRecommend = factory(root.PokecatchTeamRules);
+    root.PokecatchRecommend = factory(root.PokecatchTeamRules, root.PokecatchSaveSignature);
   }
-})(typeof self !== "undefined" ? self : this, function (teamRules) {
+})(typeof self !== "undefined" ? self : this, function (teamRules, signatures) {
   const CANDY_SIZE = 6;
   const CANDY_FLOORS = 20;
 
-  function create({ data, battle, regions }) {
+  function create({ data, battle, regions, gameBuild = () => null }) {
     const cfg = data.config;
     const dex = data.pokemon;
     const dailyRegions = data.dailyRegions || [];
     const rules = teamRules.create({ data, distinguishShiny: true });
+    const { mon } = signatures.create();
+    const keyOfInputs = inputs => JSON.stringify(inputs, signatures.sortKeys);
+    const candidateCache = new Map();
+    const battleCache = new Map();
+
+    function memo(cache, limit, build, inputs, compute) {
+      if (!build) return compute();
+      const key = JSON.stringify([build, ...inputs]);
+      if (cache.has(key)) {
+        const value = cache.get(key);
+        cache.delete(key);
+        cache.set(key, value);
+        return value;
+      }
+      const value = compute();
+      if (cache.size >= limit) cache.delete(cache.keys().next().value);
+      cache.set(key, value);
+      return value;
+    }
+
+    function candidateKey(pool, memberKey = member => keyOfInputs(mon(member))) {
+      return pool.map(memberKey).sort();
+    }
 
     function maxDex(save) {
       const unlocked = Number(save?.adv?.unlocked) || 0;
@@ -115,6 +138,31 @@
       return offense / Math.max(1, battle.maxHp(enemyMon)) -
         threat / Math.max(1, battle.maxHp(mon)) * 0.35 +
         Math.max(-1, Math.min(1, (own.spe - foe.spe) / 100)) * 0.05;
+    }
+
+    function candyScorer(build) {
+      if (!build) return matchupScore;
+      const keys = new WeakMap();
+      function keyOfEntity(entity, member = false) {
+        if (!keys.has(entity)) keys.set(entity, keyOfInputs(member ? mon(entity) : entity));
+        return keys.get(entity);
+      }
+      return (member, enemy) => memo(battleCache, 4096, build,
+        ["candy", keyOfEntity(member, true), keyOfEntity(enemy.mon), enemy.types], () => matchupScore(member, enemy));
+    }
+
+    function blocPlanner(build, context, shinyBonusOf) {
+      const keys = new WeakMap();
+      const memberKey = member => {
+        if (!keys.has(member)) keys.set(member, keyOfInputs([mon(member), shinyBonusOf?.(member)]));
+        return keys.get(member);
+      };
+      const { boss, taste, day } = context;
+      const planOf = (team) => memo(battleCache, 4096, build, ["bloc", boss, taste, day, team.map(memberKey)], () => {
+        const { step, pct, dmg, allKo, items } = battle.blocBossPlan(team, boss, taste, day, shinyBonusOf);
+        return { step, pct, dmg, allKo, items };
+      });
+      return { memberKey, planOf };
     }
 
     function reasonFor(mon, context, selected) {
@@ -249,14 +297,15 @@
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
       }
 
+      const build = gameBuild();
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const planOf = (mons) => battle.blocBossPlan(mons, context.boss, context.taste, context.day, shinyBonusOf);
-      const candidates = pool.map((mon) => ({
-        source: mon,
-        score: bossCounter(mon, context.boss, shinyBonusOf),
-      })).sort((a, b) => b.score - a.score || a.source.uid.localeCompare(b.source.uid))
-        .slice(0, BOSS_CANDIDATES)
-        .map((row) => row.source);
+      const { memberKey, planOf } = blocPlanner(build, context, shinyBonusOf);
+      const shortlist = memo(candidateCache, 32, build, ["bloc", context.boss, context.taste, candidateKey(pool, memberKey)],
+        () => pool.map(member => ({ uid: member.uid, score: bossCounter(member, context.boss, shinyBonusOf) }))
+          .sort((left, right) => right.score - left.score || left.uid.localeCompare(right.uid))
+          .slice(0, BOSS_CANDIDATES).map(row => row.uid));
+      const byUid = new Map(pool.map(member => [member.uid, member]));
+      const candidates = shortlist.map(uid => byUid.get(uid));
       const currentMons = currentTeam(save, "bloc", pool);
       const seeds = [];
       if (currentMons.length) seeds.push(currentMons);
@@ -323,12 +372,18 @@
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
       }
 
-      const size = data.candyRun?.TEAM || CANDY_SIZE;
-      const floors = candyFloors(save, context);
+      const build = gameBuild();
+      const floor = Number(context.floor) || 1;
+      const result = memo(candidateCache, 32, build, ["candy", context.day, context.type, floor, maxDex(save), candidateKey(pool)],
+        () => selectCandy(pool, context, candyFloors(save, context), candyScorer(build)));
+      return { ...result, context: { ...context, floor } };
+    }
 
+    function selectCandy(pool, context, floors, scoreOf) {
+      const size = data.candyRun?.TEAM || CANDY_SIZE;
       const scored = pool.map((mon) => {
         const score = floors.reduce((total, enemy) =>
-          total + matchupScore(mon, enemy) * enemy.weight, 0);
+          total + scoreOf(mon, enemy) * enemy.weight, 0);
         return { ...candidateInfo(mon), score, source: mon };
       }).sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
 
@@ -341,7 +396,7 @@
       }
       if (floors.length) {
         const lead = floors[0];
-        picked.sort((a, b) => matchupScore(b.source, lead) - matchupScore(a.source, lead) ||
+        picked.sort((a, b) => scoreOf(b.source, lead) - scoreOf(a.source, lead) ||
           a.uid.localeCompare(b.uid));
       }
       const team = picked.map((row, index) => ({
@@ -360,7 +415,6 @@
         score: team.reduce((total, row) => total + row.score, 0),
         warnings,
         candidates: scored.length,
-        context: { ...context, floor: Number(context.floor) || 1 },
       };
     }
 
@@ -369,9 +423,10 @@
       const team = currentTeam(save, "candy");
       if (!team.length) return { ok: false, reason: "no-team", team: [], score: 0 };
       const floors = candyFloors(save, context);
+      const scoreOf = candyScorer(gameBuild());
       const rows = team.map((mon) => ({
         ...candidateInfo(mon),
-        score: floors.reduce((total, enemy) => total + matchupScore(mon, enemy) * enemy.weight, 0),
+        score: floors.reduce((total, enemy) => total + scoreOf(mon, enemy) * enemy.weight, 0),
       }));
       return {
         ok: true,
@@ -403,7 +458,8 @@
       const team = currentTeam(save, "bloc");
       if (!team.length) return { ok: false, reason: "no-team", team: [] };
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const plan = battle.blocBossPlan(team, context.boss, context.taste, context.day, shinyBonusOf);
+      const { planOf } = blocPlanner(gameBuild(), context, shinyBonusOf);
+      const plan = planOf(team);
       return {
         ok: true,
         team: team.map(candidateInfo),

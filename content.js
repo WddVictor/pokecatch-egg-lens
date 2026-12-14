@@ -73,6 +73,7 @@
     data: self.PokecatchBattleData,
     battle: battleModel,
     regions: self.PokecatchEggEngine.REGIONS,
+    gameBuild,
   });
   const recommendController = self.PokecatchRecommendController.create({
     compute: async (context) => {
@@ -167,14 +168,14 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
-    signature: (save, _asOf, rows) => {
+    signature: (save, asOf, rows) => {
       const build = gameBuild();
       const rotation = legendModel.rotationKey(rows);
       return {
-        key: `${build}:${legendModel.signature(save, undefined, undefined, undefined, undefined, rows)}${rotation}`,
+        key: `${build}:${legendModel.simulationSignature(save, asOf, rows)}${rotation}`,
         parts: {
           "游戏版本": build,
-          ...(legendModel.signatureParts?.(save, rows) || {}),
+          ...legendModel.simulationParts(save, asOf, rows),
           ...(rotation ? { "首领轮换": rotation } : {}),
         },
       };
@@ -3156,6 +3157,7 @@
         mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
       ])).join("|");
     return [
+      gameBuild(),
       context?.candy?.day, context?.candy?.type, context?.candy?.floor,
       context?.candy?.blockedReason === "run-active",
       context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
@@ -3580,7 +3582,8 @@
     const client = simulationClientOf();
     if (!client) throw new Error("模拟请求模块未加载，请刷新游戏页后重试");
     const response = await client.request({
-      request: { mode: "league", save, regions, seeds, asOf, build, acceptCompressedResults: true },
+      request: { mode: "league", save, regions, seeds, asOf, build, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        acceptCompressedResults: true },
       signal,
       onProgress: progress => { if (!signal.aborted) onProgress?.(progress); },
     });

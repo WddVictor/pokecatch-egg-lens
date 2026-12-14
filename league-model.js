@@ -136,22 +136,22 @@
     }
 
     function simulationData(save = {}, asOf = Date.now()) {
-      const { trainer, roam, travel } = save;
+      const { trainer, roam, travel, adv, buffs } = save;
       const expired = Object.entries(roam?.at || {})
         .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
         .map(([id]) => id);
       return {
-        hour: Math.floor(asOf / WEATHER_SLOT_MS), expired, trainer, roam, travel, signature: signature(save),
+        hour: Math.floor(asOf / WEATHER_SLOT_MS), expired, trainer, roam, travel, chapter: adv?.chapter,
+        activeBuffs: saveSignatureModule.activeBuffs(buffs, asOf), signature: signature(save),
       };
     }
 
     function simulationSignature(save = {}, asOf = Date.now()) {
-      const { hour, expired, trainer, roam, travel, signature: saveKey } = simulationData(save, asOf);
-      return JSON.stringify([hour, expired, trainer, roam, travel, saveKey], saveSignature.sortKeys);
+      return stable(simulationData(save, asOf));
     }
 
     function simulationParts(save = {}, asOf = Date.now()) {
-      const { hour, expired, trainer, roam, travel } = simulationData(save, asOf);
+      const { hour, expired, trainer, roam, travel, chapter, activeBuffs } = simulationData(save, asOf);
       const saved = saveSignature.save(normalizedSave(save));
       const { unlocked, badges, paidLeaders, league } = save.adv || {};
       return {
@@ -166,6 +166,8 @@
         "训练家": stable(trainer),
         "漫游": stable(roam),
         "旅行": stable(travel),
+        "战斗地点": stable(chapter),
+        "生效树果": stable(activeBuffs),
       };
     }
 

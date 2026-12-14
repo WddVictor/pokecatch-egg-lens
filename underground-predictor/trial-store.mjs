@@ -18,7 +18,7 @@ function storedRun(run) {
   return { floors, loot: { money, shards, geodes, items, fossils: count(fossils), plates: count(plates) } };
 }
 
-function readRows(file, now) {
+function readRows(file, now, normalize) {
   const latest = new Map();
   try {
     const info = lstatSync(file);
@@ -29,7 +29,7 @@ function readRows(file, now) {
       try {
         const [at, key, result] = JSON.parse(line);
         if (!validCount(at) || at > now || now - at > MAX_AGE || !/^[a-f0-9]{64}$/.test(key)) continue;
-        const run = storedRun(result);
+        const run = normalize(result);
         if (!run) continue;
         latest.delete(key);
         latest.set(key, [at, key, run]);
@@ -39,16 +39,16 @@ function readRows(file, now) {
   return latest;
 }
 
-export function openTrialStore(directory, now = Date.now) {
-  const file = join(directory, "trials-v1.jsonl");
+function openStore(directory, filename, now, normalize) {
+  const file = join(directory, filename);
   return {
-    entries: Array.from(readRows(file, now()).values(), ([, key, run]) => [key, run]),
+    entries: Array.from(readRows(file, now(), normalize).values(), ([, key, run]) => [key, run]),
     persist(batch) {
       if (!Array.isArray(batch) || batch.length > 60) return;
       const at = now();
       const rows = batch.flatMap(entry => {
         if (!Array.isArray(entry) || !/^[a-f0-9]{64}$/.test(entry[0])) return [];
-        const run = storedRun(entry[1]);
+        const run = normalize(entry[1]);
         return run ? [[at, entry[0], run]] : [];
       });
       if (!rows.length) return;
@@ -63,7 +63,7 @@ export function openTrialStore(directory, now = Date.now) {
           appendFileSync(file, text, { mode: 0o600 });
           return;
         }
-        const recent = readRows(file, at);
+        const recent = readRows(file, at, normalize);
         for (const row of rows) {
           recent.delete(row[1]);
           recent.set(row[1], row);
@@ -85,5 +85,32 @@ export function openTrialStore(directory, now = Date.now) {
         }
       } catch {}
     },
+  };
+}
+
+export function openTrialStore(directory, now = Date.now) {
+  return openStore(directory, "trials-v1.jsonl", now, storedRun);
+}
+
+function storedCandidates(orders) {
+  if (Array.isArray(orders) && orders.length <= 48 && orders.every(order =>
+    Array.isArray(order) && order.length > 0 && order.length <= 10 && new Set(order).size === order.length &&
+    order.every(uid => typeof uid === "string" && uid.length > 0 && uid.length <= 128))) return orders;
+}
+
+function storedBattle(run) {
+  if (!run || !validCount(run.turns)) return;
+  const fraction = value => Number.isFinite(value) && value >= 0 && value <= 1;
+  const { turns, win, hp, cleared, battlesWon, furthest, worstHp, avgHp } = run;
+  if (typeof win === "boolean" && fraction(hp)) return { win, hp, turns };
+  if (typeof cleared === "boolean" && validCount(battlesWon) && validCount(furthest) && fraction(worstHp) && fraction(avgHp)) {
+    return { cleared, battlesWon, furthest, worstHp, avgHp, turns };
+  }
+}
+
+export function openTeamStores(directory, { ranked, now = Date.now } = {}) {
+  return {
+    candidates: openStore(directory, "candidates-v1.jsonl", now, storedCandidates),
+    ...(ranked && { battles: openStore(directory, "battles-v1.jsonl", now, storedBattle) }),
   };
 }

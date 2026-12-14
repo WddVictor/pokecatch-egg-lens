@@ -1,3 +1,5 @@
+import { rankedBattleContext, rankedCandidates, rankedRuns } from "./team-cache.mjs";
+
 const STEP_LIMIT = 20_000;
 
 function prepareZone({ Game, Adventure, CONFIG }, zone, tier, order) {
@@ -76,12 +78,10 @@ function validateLegendZone(game, { zone, tier, teams }) {
   return { zone, tier, teams, entry };
 }
 
-function clientTeams(game, group, tier, count) {
-  const { Adventure, Game, LegendZones } = game;
-  const boss = { id: LegendZones.eliteFoe(group), level: 100, boss: true, elite: tier };
+function clientTeams(game, boss, roster, count) {
+  const { Adventure, Game } = game;
   const bySpecies = new Map();
-  for (const mon of Game.S.mons) {
-    if (!mon || Number(mon.level) !== 100 || Game.can?.(mon, "zone", group.id)) continue;
+  for (const mon of roster) {
     const key = Game.speciesOf?.(mon) ?? Game.beingOf?.(mon) ?? mon.id;
     const parts = Adventure.counterParts(mon, boss);
     if (!Number.isFinite(parts?.value)) continue;
@@ -112,10 +112,11 @@ function clientTeams(game, group, tier, count) {
   return teams;
 }
 
-function simulateLegendZone({ game, runLegendTrial }, { zone, tier, teams, entry }, seeds, onTeam) {
+function simulateLegendZone(engine, { zone, tier, teams, entry, opponent }, context, seeds, onTeam) {
   return teams.map(({ team, order, source }, index) => {
-    const runs = Array.from({ length: seeds }, (_, seed) =>
-      runLegendTrial(`legend|${zone}|${tier}|${order.join()}|${seed}`, () => fight(game, entry, tier, order, seed)));
+    const runs = rankedRuns(engine, opponent, context, order, seeds,
+      seed => `legend|${zone}|${tier}|${order.join()}|${seed}`,
+      seed => fight(engine.game, entry, tier, order, seed));
     const result = {
       team, order, ...(source ? { source } : {}), seeds, wins: runs.filter(run => run.win).length,
       worstHp: Math.min(...runs.map(run => run.hp)),
@@ -134,22 +135,30 @@ export async function simulateLegendBatch(engine, request, onProgress) {
   if (!Array.isArray(zones)) throw new Error("zones 必须是数组");
   const loaded = typeof engine.load === "function" ? await engine.load(request) : engine;
   loaded.assertSnapshot(request);
+  const { Game, LegendZones } = loaded.game;
   const entries = zones.map((zone) => {
     const entry = validateLegendZone(loaded.game, zone);
     const generate = zone.generate ?? request.generate;
     const candidates = Math.max(1, Math.min(6, Math.trunc(Number(zone.candidates ?? request.candidates) || 1)));
+    const boss = { id: LegendZones.eliteFoe?.(entry.entry), level: 100, boss: true, elite: zone.tier };
+    entry.opponent = ["legend", zone.zone, zone.tier, boss.id];
     if (!entry.teams.length && generate === "client") {
-      entry.teams = clientTeams(loaded.game, entry.entry, zone.tier, candidates);
+      const eligible = Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid &&
+        Number(mon.level) === 100 && !Game.can?.(mon, "zone", zone.zone))
+        .sort((left, right) => left.uid.localeCompare(right.uid));
+      entry.teams = rankedCandidates(loaded, entry.opponent, candidates, eligible,
+        (roster, count) => clientTeams(loaded.game, boss, roster, count));
     }
     return entry;
   });
   const total = entries.reduce((sum, { teams }) => sum + teams.length, 0);
   loaded.game.Game.stopSaving();
+  const context = loaded.teamCache ? rankedBattleContext(loaded.game, request) : null;
   const results = {};
   let done = 0;
   for (const entry of entries) {
     const { zone, tier, teams } = entry;
-    results[zone] = simulateLegendZone(loaded, entry, seeds, (result, teamIndex) => {
+    results[zone] = simulateLegendZone(loaded, entry, context, seeds, (result, teamIndex) => {
       done += 1;
       onProgress?.({ stage: "legend", zone, tier, teamIndex, teamTotal: teams.length, done, total, result });
     });
