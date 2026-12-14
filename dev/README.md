@@ -7,6 +7,8 @@
 - `dev/local/`：本地游戏客户端与中文语言包，**已 gitignore，永不提交**。
   - `pokecatch-app.js`
   - `pokecatch-lang-zh.js`
+- `dev/lib/client-ast.cjs`：提取器共用的客户端 AST 解析助手。
+- `dev/lib/pokemon-data.cjs`：共用宝可梦、形态、进化、蛋数据解析与规范名称生成。
 - `dev/extract-dex-sources.cjs`：生成 `dex-source-data.js`（章节、野外、固定遭遇、剧情奖励）。
 - `dev/extract-pokemon-data.cjs`：生成 `data.js`（物种、进化与培育）。
 - `dev/extract-quests.cjs`：生成 `quest-data.js`（任务宝可梦）。

@@ -73,7 +73,7 @@ function syntheticSave() {
   };
 }
 
-test("growth plan resolves every reported name through data.js", () => {
+test("growth plan resolves every reported name through nameOf", () => {
   const plan = buildPlan(syntheticSave(), ROUTE);
   const entries = [
     ...plan.ranks.r5,
@@ -87,6 +87,10 @@ test("growth plan resolves every reported name through data.js", () => {
   for (const entry of entries) {
     assert.equal(entry.name, nameOf(entry.id));
   }
+});
+
+test("growth plan resolves Mega individuals through battle-data fallback", () => {
+  assert.equal(nameOf(71301), "超级暴鲤龙");
 });
 
 test("growth plan counts R5 per individual, not per species", () => {

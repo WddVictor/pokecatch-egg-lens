@@ -1,6 +1,6 @@
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
-const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
+const { parse, buildNames, rotomNameOf } = require("./lib/pokemon-data.cjs");
 
 const [clientPath, languagePath] = process.argv.slice(2);
 if (!clientPath || !languagePath) {
@@ -8,80 +8,42 @@ if (!clientPath || !languagePath) {
 }
 const client = readFileSync(clientPath, "utf8");
 const language = readFileSync(languagePath, "utf8");
+const parsed = parse(client, language);
+const names = buildNames(parsed);
 
-function extract(source, marker) {
-  const offset = source.indexOf(marker);
-  if (offset < 0) throw new Error(`Missing ${marker}`);
-  const parsed = parseExpressionAt(source, offset + marker.length, { ecmaVersion: "latest" });
-  return parsed.expressions?.[0] ?? parsed;
-}
-
-const keyOf = (property) => property.key?.name ?? property.key?.value;
-const get = (node, key) => node.properties.find((property) => keyOf(property) === key)?.value;
-
-function literal(node) {
-  if (node?.type === "Literal") return node.value;
-  if (node?.type === "UnaryExpression" && node.operator === "!") return !literal(node.argument);
-  if (node?.type === "ArrayExpression") return node.elements.map(literal);
-  if (node?.type === "ObjectExpression") {
-    return Object.fromEntries(node.properties.map((property) => [keyOf(property), literal(property.value)]));
-  }
-  throw new Error(`Expected literal data, got ${node?.type}`);
-}
-
-const names = literal(get(extract(language, '["zh-Hans"]='), "pokemon"));
-const strings = literal(extract(language, '(window.I18N=window.I18N||{})["zh-Hans"]='));
-const pokemon = Object.fromEntries(extract(client, "a.POKEDEX=").elements.map((node) => {
-  const id = literal(get(node, "id"));
-  const fields = ["legendary", "mythical", "captureRate", "key"];
-  const base = Object.fromEntries(fields.map((field) => [field, literal(get(node, field))]));
-  return [id, { name: names[id]?.[0] || literal(get(node, "name")), ...base }];
+const fields = ["legendary", "mythical", "captureRate", "key"];
+const pokemon = Object.fromEntries(parsed.pokemonList.map((entry) => {
+  const base = Object.fromEntries(fields.map((field) => [field, entry[field]]));
+  return [entry.id, {
+    name: parsed.zh.pokemon?.[entry.id]?.[0] || entry.name,
+    ...base,
+  }];
 }));
-const evolutions = literal(extract(client, "a.EVOLUTIONS="));
-for (const [marker, id] of client.matchAll(/a\.EVOLUTIONS\[(\d+)\]=\[\.\.\.a\.EVOLUTIONS\[\1\]\|\|\[\],/g)) {
-  (evolutions[id] ??= []).push(literal(extract(client, marker)));
-}
-
-const formsFunction = extract(client, "a.FORMS=").callee;
-const formList = formsFunction.body.body
-  .flatMap((statement) => statement.declarations || [])
-  .map((declaration) => declaration.init)
-  .find((node) => node?.type === "ArrayExpression" &&
-    node.elements.some((entry) => entry.type === "ObjectExpression" && get(entry, "base")));
-if (!formList) throw new Error("Missing form definitions");
 
 const forms = {};
-const kalosForms = get(extract(client, "a.KALOS="), "forms");
-for (const entry of [...formList.elements, ...kalosForms.elements]) {
-  if (entry.type !== "ObjectExpression") continue;
-  const id = literal(get(entry, "id"));
-  const base = literal(get(entry, "base"));
-  const labelNode = get(entry, "form");
-  const label = labelNode ? literal(labelNode) : "";
-  const eggNode = get(entry, "egg");
-  forms[id] = {
-    base,
-    ...(label && { name: `${pokemon[base].name}（${strings[label] || label}）` }),
-    ...(eggNode && { egg: literal(eggNode) }),
+for (const form of parsed.dexForms) {
+  forms[form.id] = {
+    base: form.base,
+    ...(form.label && { name: names.get(form.id) }),
+    ...(form.egg && { egg: form.egg }),
   };
 }
 
-const questEggs = {};
-for (const habitat of extract(client, "a.HABITATS=").properties) {
-  for (const entry of habitat.value.properties || []) {
-    const key = keyOf(entry);
-    if (!String(key).startsWith("quest:") || entry.value.type !== "ObjectExpression") continue;
-    for (const species of entry.value.properties) questEggs[keyOf(species)] = key.slice(6);
-  }
-}
-const rotomNames = { heat: "加热", wash: "清洗", frost: "结冰", fan: "旋转", mow: "切割" };
-for (const [id, key] of Object.entries(questEggs)) {
-  const label = /^rotom-(.+)$/.exec(key)?.[1];
-  if (rotomNames[label]) forms[id] = { base: 479, name: `${rotomNames[label]}洛托姆`, egg: +id };
+for (const [id, key] of Object.entries(parsed.questEggs)) {
+  const name = rotomNameOf(key);
+  if (name) forms[id] = { base: 479, name, egg: Number(id) };
 }
 
-const eggVariant = literal(extract(client, "SPIKY_PICHU:"));
-const flipEvolutions = literal(extract(client, "FLIP_EVOLUTIONS:"));
-const data = { pokemon, evolutions, forms, questEggs, eggVariant, flipEvolutions };
+const data = {
+  pokemon,
+  evolutions: parsed.evolutions,
+  forms,
+  questEggs: parsed.questEggs,
+  eggVariant: parsed.eggVariant,
+  flipEvolutions: parsed.flipEvolutions,
+};
+
 const sha256 = (source) => createHash("sha256").update(source).digest("hex");
-process.stdout.write(`// Generated by dev/extract-pokemon-data.cjs.\n// Client SHA-256 ${sha256(client)}; zh-Hans SHA-256 ${sha256(language)}.\nself.PokecatchEggData=${JSON.stringify(data)};\n`);
+process.stdout.write(`// Generated by dev/extract-pokemon-data.cjs.\n`);
+process.stdout.write(`// Client SHA-256 ${sha256(client)}; zh-Hans SHA-256 ${sha256(language)}.\n`);
+process.stdout.write(`self.PokecatchEggData=${JSON.stringify(data)};\n`);

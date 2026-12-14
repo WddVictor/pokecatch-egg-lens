@@ -80,10 +80,11 @@ reader which chapter tab to select.
 ## Name rule
 
 The save stores numeric `id` values, not names. Always resolve names through
-`data.js` (`nameOf` in the script) or the page's `img[data-id]` / card name.
-Never infer a species name from memory. This rule exists because the same
-numeric ID can be mislabeled easily: `462` is 自爆磁怪, `376` is 巨金怪,
-`130` is 暴鲤龙, and `286` is 斗笠菇.
+`data.js` (`nameOf` in the script), falling back to `battle-data.js` for Mega
+and battle-only forms, or the page's `img[data-id]` / card name. Never infer a
+species name from memory. This rule exists because the same numeric ID can be
+mislabeled easily: `462` is 自爆磁怪, `376` is 巨金怪, `130` is 暴鲤龙,
+`71301` is 超级暴鲤龙, and `286` is 斗笠菇.
 
 Ranks are per individual, not per species. Two copies of the same species can
 have different `rank` values. The game UI shows rank 5 as the Roman numeral

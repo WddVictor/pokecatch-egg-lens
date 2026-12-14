@@ -2,8 +2,16 @@
 // Reads literal client data without executing the game bundle or accessing a server.
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
-const { runInNewContext } = require("node:vm");
-const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
+const {
+  literal,
+  extractNode,
+  evaluateNode,
+  extract,
+  property,
+  initializers,
+  number,
+} = require("./lib/client-ast.cjs");
+const { parse, buildNames } = require("./lib/pokemon-data.cjs");
 
 const [clientPath, languagePath] = process.argv.slice(2);
 if (!clientPath || !languagePath) {
@@ -12,79 +20,15 @@ if (!clientPath || !languagePath) {
 const client = readFileSync(clientPath, "utf8");
 const language = readFileSync(languagePath, "utf8");
 
-function literal(node, source) {
-  if (node.type === "Literal") return node.value;
-  if (node.type === "ArrayExpression") return node.elements.flatMap((entry) =>
-    entry.type === "SpreadElement" ? literal(entry.argument, source) : [literal(entry, source)]);
-  if (node.type === "ObjectExpression") return Object.fromEntries(node.properties.map(({ key, value }) =>
-    [key.name ?? key.value, literal(value, source)]));
-  if (node.type === "UnaryExpression" && node.operator === "!") return !literal(node.argument, source);
-  if (node.type === "UnaryExpression" && node.operator === "-") return -literal(node.argument, source);
-  const key = source.slice(node.start, node.end);
-  throw new Error(`Unrecognized data expression ${key.slice(0, 100)}`);
-}
+const parsed = parse(client, language);
+const names = buildNames(parsed);
+const { zh, strings, pokemonList, battleForms: forms, specials, evolutions } = parsed;
 
-function extractNode(source, marker) {
-  const match = typeof marker === "string" ? null : marker.exec(source);
-  const start = typeof marker === "string" ? source.indexOf(marker) : (match?.index ?? -1);
-  if (start < 0) throw new Error(`Missing ${marker}`);
-  const parsed = parseExpressionAt(source, start + (match?.[0] ?? marker).length, { ecmaVersion: "latest" });
-  return parsed.expressions?.[0] ?? parsed;
-}
-
-function evaluateNode(node, source, bindings = Object.create(null)) {
-  return runInNewContext(`(${source.slice(node.start, node.end)})`, bindings, { timeout: 2000 });
-}
-
-function extract(source, marker, { eval: evaluate = false } = {}) {
-  const node = extractNode(source, marker);
-  return evaluate ? evaluateNode(node, source) : literal(node, source);
-}
-
-function property(node, key) {
-  return node.properties?.find((item) => (item.key?.name ?? item.key?.value) === key)?.value;
-}
-
-function initializers(marker) {
-  const statement = extractNode(client, marker).callee?.body?.body?.[0];
-  if (statement?.type !== "VariableDeclaration") throw new Error(`Missing initializers for ${marker}`);
-  return statement.declarations.map(({ init }) => init);
-}
-
-function number(source, marker) {
-  const value = extract(source, marker);
-  if (typeof value !== "number") throw new Error(`Missing numeric ${marker}`);
-  return value;
-}
-
-const zh = extract(language, '["zh-Hans"]=');
-const strings = extract(language, '(window.I18N=window.I18N||{})["zh-Hans"]=');
-const pokemonList = extract(client, "a.POKEDEX=");
 const moves = extract(client, "a.MOVES=");
 const typeChart = extract(client, "a.TYPE_CHART=");
-const evolutions = extract(client, "a.EVOLUTIONS=");
-const kalos = extractNode(client, "a.KALOS=");
-const formInitializers = initializers("a.FORMS=");
-const megaLearnNode = formInitializers[0];
-const formLearnNode = formInitializers.length >= 3 ? formInitializers[1] : null;
-const formsNode = formInitializers.at(-1);
-const megaLearn = literal(megaLearnNode, client);
-const formLearn = formLearnNode ? literal(formLearnNode, client) : {};
-const forms = evaluateNode(formsNode, client, {
-  a: {
-    POKEDEX: pokemonList,
-    KALOS: {
-      forms: literal(property(kalos, "forms"), client),
-      megas: literal(property(kalos, "megas"), client),
-    },
-  },
-});
-const [specialsNode] = initializers("a.SPECIALS=");
-const specials = literal(specialsNode, client);
-for (const [, id, marker] of client.matchAll(/a\.EVOLUTIONS\[(\d+)\]=(\[\.\.\.a\.EVOLUTIONS\[\1\]\|\|\[\],)/g)) {
-  const extra = literal(extractNode(client, `a.EVOLUTIONS[${id}]=${marker}`), client);
-  (evolutions[id] ??= []).push(extra);
-}
+const formInitializers = initializers(client, "a.FORMS=");
+const megaLearn = literal(formInitializers[0], client);
+const formLearn = formInitializers.length >= 3 ? literal(formInitializers[1], client) : {};
 
 const story = extractNode(client, "a.STORY=");
 const regions = literal(property(story, "REGIONS"), client).filter((region) => region.dex);
@@ -229,22 +173,11 @@ function copyMove(key, type) {
   return { ...move, type: type || move.type };
 }
 
-function formName(form, base) {
-  const name = zh.pokemon?.[base.id]?.[0] || base.name;
-  if (form.mega) {
-    const template = form.tag === "P" ? "Primo-{name}" : form.tag.length > 1 ? "Méga-{name} {xy}" : "Méga-{name}";
-    return (strings[template] || template).replace("{name}", name).replace("{xy}", form.tag[1]);
-  }
-  if (!form.kalos) return `${name} (${form.form})`;
-  const label = strings[form.form] || form.form;
-  return form.full ? label : `${name} (${label})`;
-}
-
 for (const entry of pokemonList) {
   pokemon.set(entry.id, {
     ...entry,
     base: entry.id,
-    name: zh.pokemon?.[entry.id]?.[0] || entry.name,
+    name: names.get(entry.id) || zh.pokemon?.[entry.id]?.[0] || entry.name,
     learn: entry.learn || [],
   });
 }
@@ -257,7 +190,7 @@ for (const form of forms) {
     id: form.id,
     base: form.base,
     num: form.base,
-    name: formName(form, base),
+    name: names.get(form.id) || form.name || `#${form.id}`,
     types: form.types || base.types,
     stats: form.stats || base.stats,
     single: singleBases.has(form.base) || undefined,
@@ -290,7 +223,7 @@ for (const special of specials) {
     ...special,
     base: special.base,
     num: special.base,
-    name: special.name || strings[special.label] || special.label,
+    name: names.get(special.id) || special.name || strings[special.label] || special.label,
     types: special.types || base.types,
     stats: special.stats || base.stats,
     learn: special.learn ? special.learn.filter(([, key]) => moves[key]) : base.learn,

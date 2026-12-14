@@ -18,6 +18,7 @@ function loadData() {
 }
 
 const DATA = loadData();
+const BATTLE = require(path.join(ROOT, "battle-data.js"));
 const engine = require(path.join(ROOT, "engine.js"));
 const parser = engine.create(DATA);
 let route = null;
@@ -25,7 +26,10 @@ let routeState = null;
 
 function nameOf(id) {
   const numeric = Number(id);
-  return DATA.pokemon[numeric]?.name || DATA.forms[numeric]?.name || `#${id}`;
+  return DATA.pokemon[numeric]?.name
+    || DATA.forms[numeric]?.name
+    || BATTLE.pokemon[numeric]?.name
+    || `#${id}`;
 }
 
 function asInt(value) {
