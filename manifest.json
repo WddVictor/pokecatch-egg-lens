@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.44.0",
-  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、活动与传说区域队伍推荐、章节循环批量设置和地下通道层数预测。",
+  "version": "0.45.0",
+  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、一键重开当前章节、活动与传说区域队伍推荐、章节循环批量设置和地下通道层数预测。",
   "permissions": [
     "debugger",
     "nativeMessaging",
@@ -50,6 +50,7 @@
         "dex-weather.js",
         "hunt.js",
         "hunt-node-history.js",
+        "chapter-restart.js",
         "quest.js",
         "view-model.js",
         "components.js",

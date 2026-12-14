@@ -59,6 +59,7 @@
     wildChapters: self.PokecatchWildData.chapters,
     regionNames: dexRegions,
   });
+  const chapterRestart = self.PokecatchChapterRestart;
   const view = self.PokecatchEggView;
   const components = self.PokecatchEggComponents.create(view);
   const battleModel = self.PokecatchBattleModel.create(self.PokecatchBattleData);
@@ -333,6 +334,7 @@
   let activeKey = null;
   let pinnedKey = null;
   let jumping = false;
+  let restartBusy = false;
   let dexToastTimer = null;
   let loopInput = "";
   let loopBusy = false;
@@ -2128,7 +2130,7 @@
     }, 10000);
   }
 
-  function showDexToast(text) {
+  function showDexToast(text, durationMs = 2000) {
     if (!shadow) return;
     const el = shadow.querySelector("#dex-toast");
     if (!el) return;
@@ -2137,7 +2139,7 @@
     if (dexToastTimer) clearTimeout(dexToastTimer);
     dexToastTimer = setTimeout(() => {
       el.hidden = true;
-    }, 2000);
+    }, durationMs);
   }
 
   async function openMapRow(regionKey, selector, label) {
@@ -2901,9 +2903,13 @@
     return true;
   }
 
-  async function restartChapter(chapter, session) {
-    const alive = () => roamBot.running && roamBot.session === session;
-    if (!alive() || document.visibilityState === "hidden") return false;
+  async function performChapterRestart(chapter, { alive = () => true, log = null } = {}) {
+    const cancelled = { ok: false, cancelled: true };
+    const fail = (message) => {
+      if (log) log(message);
+      return { ok: false, message };
+    };
+    if (!alive() || document.visibilityState === "hidden") return cancelled;
     if (!document.querySelector("#screen-adventure.active")) {
       const tab = document.querySelector('#tabs [data-screen="adventure"]');
       if (tab) {
@@ -2911,44 +2917,66 @@
         await delay(400);
       }
     }
-    if (!alive()) return false;
+    if (!alive()) return cancelled;
     const chapterBtn = document.querySelector("#chapter-btn");
-    if (!chapterBtn) {
-      roamLog("找不到章节按钮", "error");
-      return false;
-    }
+    if (!chapterBtn) return fail("找不到章节按钮");
     chapterBtn.click();
     const map = await waitFor(() => {
       const el = document.querySelector("#screen-map");
       return el && el.classList.contains("active") ? el : null;
     }, 2000);
-    if (!alive()) return false;
-    if (!map) {
-      roamLog("进度地图没有打开", "error");
-      return false;
-    }
+    if (!alive()) return cancelled;
+    if (!map) return fail("进度地图没有打开");
     const row = await waitFor(
       () => document.querySelector(`.mp-row[data-ch="${chapter}"]`),
       2000,
     );
-    if (!alive()) return false;
-    if (!row) {
-      roamLog(`找不到章节行 ${chapter}`, "error");
-      return false;
-    }
+    if (!alive()) return cancelled;
+    if (!row) return fail(`找不到章节行 ${chapter}`);
     row.click();
     const restart = await waitFor(() => {
       const el = document.querySelector(`.mp-restart[data-restart="${chapter}"]`);
       return el && !el.disabled ? el : null;
     }, 2000);
-    if (!alive()) return false;
-    if (!restart) {
-      roamLog("找不到“重新开始”按钮", "error");
-      return false;
-    }
+    if (!alive()) return cancelled;
+    if (!restart) return fail("找不到“重新开始”按钮");
     restart.click();
     await delay(800);
-    return alive();
+    return alive() ? { ok: true } : cancelled;
+  }
+
+  async function restartChapter(chapter, session) {
+    const result = await performChapterRestart(chapter, {
+      alive: () => roamBot.running && roamBot.session === session,
+      log: (message) => roamLog(message, "error"),
+    });
+    return result.ok;
+  }
+
+  async function restartCurrentChapter() {
+    if (restartBusy) return;
+    if (!chapterRestart) {
+      showDexToast("重开模块没有加载", 4000);
+      return;
+    }
+    const save = readSave();
+    const reason = chapterRestart.refusal(save, {
+      roamRunning: roamBot.running,
+      roamRestarting: roamBot.restarting,
+    });
+    if (reason) {
+      showDexToast(reason, 4000);
+      return;
+    }
+    restartBusy = true;
+    try {
+      const result = await performChapterRestart(save.adv.chapter);
+      if (!result.ok && !result.cancelled) showDexToast(result.message, 4000);
+    } catch (error) {
+      showDexToast("重开时出错", 4000);
+    } finally {
+      restartBusy = false;
+    }
   }
 
   function localDayKey() {
@@ -4994,6 +5022,10 @@
             <span>后台运行</span>
           </button>
           <p class="bg-status" id="assistant-bg-status" role="status" hidden>关闭</p>
+          <button class="assistant-choice assistant-restart" data-act="restart-chapter" type="button">
+            ${assistantIcon('<path d="M20 11a8 8 0 1 0-2.4 5.7"/><path d="M20 4v7h-7"/>')}
+            <span>重开本章</span>
+          </button>
         </div>
         <div class="egg-view" hidden>
           <div class="action"></div>
@@ -5365,6 +5397,7 @@
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
           case "hunt-clear": setHuntTarget(null); break;
+          case "restart-chapter": void restartCurrentChapter(); break;
           case "toggle-bg": toggleBg(); break;
           case "refresh":
             unpinAndHide();

@@ -75,6 +75,8 @@
 .assistant-menu .bg-status{grid-column:1/-1;margin:0;color:#ff9b8c;font-size:11px;overflow-wrap:anywhere}
 .assistant-switch{grid-column:-2}
 .assistant-switch[aria-busy="true"]{opacity:.75;cursor:progress}
+.assistant-restart{grid-column:1/-1;flex-direction:row;justify-content:flex-start;
+  gap:8px;aspect-ratio:auto;min-height:40px;padding:8px 10px;text-align:left}
 .switch-track{position:relative;flex:none;width:28px;height:16px;margin-block:2px;border-radius:999px;
   background:#2a2f3a;border:1px solid #424958}
 .assistant-switch[aria-checked="true"] .switch-track{background:#2f9e5f;border-color:#3c7d57}

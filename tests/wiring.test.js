@@ -107,6 +107,21 @@ test("wiring：content.js 有巡猎入口与渲染分支", () => {
   assert.match(content, /HUNT_REFRESH_MS/);
 });
 
+test("wiring：重开本章复用章节重开流程", () => {
+  const scripts = manifest.content_scripts[0].js;
+  const restartIndex = scripts.indexOf("chapter-restart.js");
+  assert.ok(restartIndex >= 0, "manifest 应包含 chapter-restart.js");
+  assert.ok(restartIndex < scripts.indexOf("content.js"), "chapter-restart.js 应在 content.js 之前");
+  assert.match(content, /PokecatchChapterRestart/);
+  assert.match(content, /performChapterRestart/);
+  assert.match(content, /restartCurrentChapter/);
+  assert.match(content, /case "restart-chapter":/);
+  assert.match(content, /data-act="restart-chapter"/);
+  assert.match(content, /重开本章/);
+  assert.match(content, /\.mp-restart\[data-restart=/);
+  assert.match(styles, /\.assistant-restart/);
+});
+
 test("wiring：巡猎 static 节点显示任务中文形态名", () => {
   assert.match(content, /type === "static"/);
   assert.match(content, /questEntryOf\(node\.once\)/);

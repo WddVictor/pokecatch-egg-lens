@@ -42,7 +42,7 @@ test("dev harnesses that load content.js also load dex-checklist.js and position
   for (const file of readdirSync(dir).filter((name) => name.endsWith(".html"))) {
     const html = readFileSync(join(dir, file), "utf8");
     if (!html.includes('src="../content.js"')) continue;
-    for (const dependency of ["dex-checklist.js", "positioner.js", "panel-resizer.js"]) {
+    for (const dependency of ["dex-checklist.js", "positioner.js", "panel-resizer.js", "chapter-restart.js"]) {
       assert.ok(
         html.indexOf(`src="../${dependency}"`) >= 0
           && html.indexOf(`src="../${dependency}"`) < html.indexOf('src="../content.js"'),
