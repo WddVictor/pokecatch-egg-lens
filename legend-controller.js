@@ -5,6 +5,7 @@
   const SETTINGS_KEY = "legendSettings";
   const limits = { seeds: [10, 60, 10], candidates: [1, 6, 1] };
   const REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
+  const SORTS = new Set(["region", "win-desc", "win-asc"]);
 
   function bounded(name, value, fallback = limits[name][2]) {
     const [min, max] = limits[name];
@@ -13,11 +14,13 @@
   }
 
   function normalized(name, value, fallback) {
-    if (name === "region") return REGIONS.has(value) ? value : (fallback ?? "all");
+    if (name === "region") return REGIONS.has(value) ? value : fallback;
+    if (name === "sort") return SORTS.has(value) ? value : fallback;
     return bounded(name, value, fallback);
   }
 
-  function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, cache, onChange, retainHistory = false }) {
+  function create({ computeScan, computeZone, signature, evaluationSignature, targets = () => [], now = Date.now,
+    storage, cache, onChange, retainHistory = false }) {
     let save = null;
     let saveKey = null;
     let saveParts = null;
@@ -26,7 +29,7 @@
     let scanKey = null;
     let scanParts = null;
     const tierCache = new Map();
-    let settings = { seeds: 10, candidates: 1, region: "all" };
+    let settings = { seeds: 10, candidates: 1, region: "all", sort: "region" };
     let status = "idle";
     let progress = null;
     let at = null;
@@ -46,7 +49,7 @@
           const stored = (await storage.get(SETTINGS_KEY))?.[SETTINGS_KEY];
           if (!stored) return;
           settings = Object.fromEntries(Object.keys(settings).map(name => [name,
-            editedSettings.has(name) ? settings[name] : normalized(name, stored[name], name === "region" ? "all" : undefined),
+            editedSettings.has(name) ? settings[name] : normalized(name, stored[name], settings[name]),
           ]));
         } catch {
         }
@@ -88,10 +91,26 @@
           ? `${key}（${before[key] ?? "?"}→${after[key] ?? "?"}）` : key);
     }
 
-    function cachedEvaluation(entry, key) {
+    function entryOf(zone, tier, key, result, sourceSave) {
+      const evaluationKey = evaluationSignature && Object.hasOwn(result, "current")
+        ? evaluationSignature(sourceSave, zone) : undefined;
+      return { zone, tier, key, result, ...(evaluationKey !== undefined && { evaluationKey }) };
+    }
+
+    function currentResult(entry, sourceSave = save) {
+      const result = entry.result;
+      if (!evaluationSignature || !result || !Object.hasOwn(result, "current")
+        || (sourceSave && entry.evaluationKey === evaluationSignature(sourceSave, entry.zone))) return result;
+      const { current, warnings, ...recommendation } = result;
+      return recommendation;
+    }
+
+    function cachedEvaluation(entry, key, sourceSave) {
       if (!entry?.result || typeof entry.key !== "string" || entry.key.slice(entry.key.indexOf(":") + 1) !== String(key)
         || !Object.hasOwn(entry.result, "current")) return {};
-      const { current, warnings } = entry.result;
+      const result = currentResult(entry, sourceSave);
+      if (!Object.hasOwn(result, "current")) return {};
+      const { current, warnings } = result;
       return { current, ...(warnings !== undefined ? { warnings } : {}) };
     }
 
@@ -126,9 +145,9 @@
       let applied = false;
       for (const entry of storedCache.entries) {
         if (typeof entry.key !== "string" || entry.zone == null || entry.tier == null) continue;
-        const result = entry.key === key ? entry.result : cachedEvaluation(entry, saveKey);
+        const result = entry.key === key ? currentResult(entry) : cachedEvaluation(entry, saveKey);
         if (!result || !Object.keys(result).length) continue;
-        tierCache.set(`${entry.zone}/${entry.tier}`, { key, zone: entry.zone, tier: entry.tier, result });
+        tierCache.set(`${entry.zone}/${entry.tier}`, { ...entry, key, result });
         results[entry.zone] = result;
         applied = true;
       }
@@ -194,23 +213,28 @@
         if (tier != null) (resultsByTier[zone] ??= {})[tier] = displayResult(result);
       };
       for (const entry of tierCache.values()) {
-        assign(entry.zone, entry.tier, entry.result);
+        assign(entry.zone, entry.tier, currentResult(entry));
         if (Array.isArray(entry.result.teams) &&
           (entry.key !== key || !withSeedCount({ teams: entry.result.teams }, settings.seeds))) {
           (staleTeamsByTier[entry.zone] ??= {})[entry.tier] = true;
           stale ||= scanTiers.get(String(entry.zone)) === entry.tier;
         }
       }
+      const partial = {};
       for (const [zone, result] of Object.entries(active?.partial ?? {})) {
         const tier = resultTier(zone, result, active.rows);
-        assign(zone, tier, result);
+        partial[zone] = currentResult(entryOf(zone, tier, active.key, result, active.save));
+        assign(zone, tier, partial[zone]);
         if (tier != null && Array.isArray(result.teams)) {
           (staleTeamsByTier[zone] ??= {})[tier] = active.key !== key || !withSeedCount({ teams: result.teams }, settings.seeds);
         }
       }
       const normalized = Object.fromEntries(Object.entries(results)
-        .map(([zone, result]) => [zone, displayResult(result)]));
-      return { status, targets: targetRows, results: { ...normalized, ...active?.partial }, resultsByTier,
+        .map(([zone, result]) => {
+          const entry = tierCache.get(`${zone}/${resultTier(zone, result, targetRows)}`);
+          return [zone, displayResult(currentResult({ zone, evaluationKey: entry?.evaluationKey, result }))];
+        }));
+      return { status, targets: targetRows, results: { ...normalized, ...partial }, resultsByTier,
         staleTeamsByTier, progress, at, stale, staleParts, error, settings };
     }
 
@@ -235,7 +259,7 @@
         results = { ...results, [zone]: result };
         const tier = resultTier(zone, result, runState.rows);
         if (tier == null) continue;
-        tierCache.set(`${zone}/${tier}`, { key: runState.key, zone, tier, result });
+        tierCache.set(`${zone}/${tier}`, entryOf(zone, tier, runState.key, result, runState.save));
         cached = true;
       }
       if (cached) {
@@ -269,13 +293,13 @@
     }
 
     function setSetting(name, value) {
-      const next = name === "region" ? (REGIONS.has(value) ? value : null) : bounded(name, value, null);
+      const next = normalized(name, value, null);
       if (next === null) return snapshot();
       editedSettings.add(name);
       if (next !== settings[name]) {
         settings = { ...settings, [name]: next };
         if (name === "candidates") forceCompute = true;
-        cancel();
+        if (name !== "sort") cancel();
       }
       if (storage?.update || storage?.set) {
         const loaded = loadingSettings;
@@ -299,7 +323,8 @@
       cancel();
       const startingSave = structuredClone(save);
       const startingKey = saveKey;
-      const runState = { abort: new AbortController(), partial: {}, complete: new Set(), rows: targetRows, key: null, parts: null };
+      const runState = { abort: new AbortController(), partial: {}, complete: new Set(), rows: targetRows,
+        save: startingSave, key: null, parts: null };
       active = runState;
       status = "computing";
       error = null;
@@ -332,7 +357,7 @@
           const cached = {};
           for (const { zone, nextTier } of runState.rows) {
             const entry = tierCache.get(`${zone}/${nextTier}`);
-            const evaluation = cachedEvaluation(entry, startingKey);
+            const evaluation = cachedEvaluation(entry, startingKey, startingSave);
             const recommendation = entry?.result?.teams;
             const reusable = !forceCompute && entry?.key === key && Array.isArray(recommendation)
               ? withSeedCount({ teams: recommendation }, settings.seeds) : null;
@@ -356,12 +381,12 @@
             const previous = tierCache.get(zoneKey);
             const reused = previous?.key === key && Array.isArray(result.teams) && result.teams === cached[zone]?.teams;
             if (reused) results[zone] = { ...result, teams: previous.result.teams };
-            tierCache.set(zoneKey, { key, zone, tier, result: results[zone] });
+            tierCache.set(zoneKey, entryOf(zone, tier, key, results[zone], startingSave));
           }
         } else {
           const zoneKey = `${zone}/${tier}`;
           const cached = tierCache.get(zoneKey);
-          const current = cached?.key === key ? cached.result : cachedEvaluation(cached, startingKey);
+          const current = cached?.key === key ? currentResult(cached, startingSave) : cachedEvaluation(cached, startingKey, startingSave);
           let result = current;
           const forced = forceCompute && action === "recommend";
           const field = action === "evaluate" ? "current" : "teams";
@@ -372,7 +397,7 @@
             const patch = await computeZone(startingSave, zone, tier, settings, publishZone, { action, asOf, signal });
             if (active !== runState) return snapshot();
             result = { ...current, ...patch, tier };
-            tierCache.set(zoneKey, { key, zone, tier, result });
+            tierCache.set(zoneKey, entryOf(zone, tier, key, result, startingSave));
             if (action === "recommend") forceCompute = false;
           }
           results = { ...results, [zone]: result };
@@ -398,6 +423,7 @@
       recommend: (zone, tier) => run("recommend", zone, Number(tier)),
       setSeeds: value => setSetting("seeds", value), setCandidates: value => setSetting("candidates", value),
       setRegion: value => setSetting("region", value),
+      setSort: value => setSetting("sort", value),
       cancel, snapshot,
     };
   }

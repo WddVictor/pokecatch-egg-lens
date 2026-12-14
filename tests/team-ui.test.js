@@ -19,6 +19,40 @@ test("team-ui：传说与四天王共用面板、状态和任务结构", () => {
   }
 });
 
+for (const [tab, attribute, metric] of [["legend", "data-legend-zone", "wins"], ["league", "data-league-region", "clears"]]) {
+  test(`${tab}：按所选阶的最佳推荐胜率排序，零胜率仍排在未计算前`, () => {
+    const regions = ["kanto", "johto", "unova", "sinnoh", "hoenn"];
+    const zones = [150, 250, 644, 483, 382];
+    const keys = tab === "league" ? regions : zones;
+    const targets = regions.map((region, index) => ({ region, zone: zones[index], boss: zones[index], name: `目标 ${index + 1}`, nextTier: 2 }));
+    const team = (successes, seeds) => ({ [metric]: successes, seeds });
+    const settings = { candidates: 2 };
+    const model = {
+      tab, targets, settings,
+      tiers: { [keys[0]]: 1 },
+      resultsByTier: { [keys[0]]: { 1: { teams: [team(5, 10), team(15, 20)] } } },
+      results: {
+        [keys[0]]: { tier: 2, teams: [team(0, 10)] },
+        [keys[1]]: { tier: 2, teams: [team(9, 20)] },
+        [keys[2]]: { tier: 2, teams: [team(0, 10)] },
+        [keys[3]]: { tier: 2, current: team(10, 10), teams: [] },
+        [keys[4]]: { tier: 2, teams: [team(3, 4)] },
+      },
+    };
+    const render = sort => components.recommendPanel({ ...model, settings: { ...settings, sort } });
+    const rowKeys = html => [...html.matchAll(new RegExp(`${attribute}="([^"]+)"`, "g"))].map(([, value]) => value);
+    const defaultOrder = render();
+    assert.deepEqual(rowKeys(defaultOrder), keys.map(String));
+    assert.match(defaultOrder, /value="region" selected>按地区/);
+    const descending = render("win-desc");
+    assert.deepEqual(rowKeys(descending), [0, 4, 1, 2, 3].map(index => String(keys[index])));
+    assert.match(descending, /value="win-desc" selected>胜率从高到低/);
+    const ascending = render("win-asc");
+    assert.deepEqual(rowKeys(ascending), [2, 1, 0, 4, 3].map(index => String(keys[index])));
+    assert.match(ascending, /value="win-asc" selected>胜率从低到高/);
+  });
+}
+
 test("team-ui：任务条显示进度、完成与收起", () => {
   const panel = components.recommendPanel({
     tab: "legend",

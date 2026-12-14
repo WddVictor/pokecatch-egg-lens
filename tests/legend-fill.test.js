@@ -228,13 +228,16 @@ test("legend fill：已有正确前缀时也先清空再按推荐重填", async 
   ]);
 });
 
-test("legend fill：登记已经完全一致时也导航并打开原生选择器", async () => {
+test("legend fill：登记已经完全一致时也清空重填", async () => {
   const fixture = nativeFill({ original: ["b", "a"] });
   await fixture.fill();
   assertRegistration(fixture, ["b", "a"]);
   assert.deepEqual(fixture.clicks, ["adventure", "map", "region", "zone", "elite team", "close picker"]);
-  assert.deepEqual(fixture.edits, []);
-  assert.match(fixture.messages.at(-1), /已是推荐顺序/);
+  assert.deepEqual(fixture.edits, [
+    ["zone:250", "remove", "b"], ["zone:250", "remove", "a"],
+    ["zone:250", "add", "b"], ["zone:250", "add", "a"],
+  ]);
+  assert.match(fixture.messages.at(-1), /已填入区域队伍 2 只/);
 });
 
 test("virtual picker mounts the exact UID only after scrolling the filtered grid", async () => {
@@ -328,7 +331,7 @@ test("legend fill：关闭超时不报告成功，已填入队伍保留", async 
   await fixture.fill();
   assertRegistration(fixture, ["b", "a"]);
   assert.equal(fixture.active(), "zone:250");
-  assert.match(fixture.messages.at(-1), /未关闭.*已是推荐顺序/);
+  assert.match(fixture.messages.at(-1), /已填入.*未关闭/);
 });
 
 test("legend fill：最终存档顺序不同则报告并停止", async () => {

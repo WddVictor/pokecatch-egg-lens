@@ -117,6 +117,7 @@
     const publishTo = publish => (progress, partial) => publish(progress, partial && resultsOf(partial, true));
     const controller = self.PokecatchLegendController.create({
       targets: leagueModel.targets,
+      evaluationSignature: leagueModel.evaluationSignature,
       retainHistory: true,
       signature: (save, asOf) => {
         const at = asOf ?? Date.now();
@@ -168,14 +169,15 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
+    evaluationSignature: legendModel.evaluationSignature,
     signature: (save, asOf, rows) => {
       const build = gameBuild();
       const rotation = legendModel.rotationKey(rows);
       return {
-        key: `${build}:${legendModel.simulationSignature(save, asOf, rows)}${rotation}`,
+        key: `${build}:${legendModel.simulationSignature(save, asOf)}${rotation}`,
         parts: {
           "游戏版本": build,
-          ...legendModel.simulationParts(save, asOf, rows),
+          ...legendModel.simulationParts(save, asOf),
           ...(rotation ? { "首领轮换": rotation } : {}),
         },
       };
@@ -3910,10 +3912,7 @@
       model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
         jobs: teamJobCenter.snapshot().jobs,
         targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
-        fillState: (target, tier, order) => {
-          const block = legendModel.legendFillBlock(save, target.zone, tier, order, target);
-          return { block, same: sameTeamOrder(readNativeFillTeam(`zone:${target.zone}`, save), order) };
-        },
+        fillState: (target, tier, order) => ({ block: legendModel.legendFillBlock(save, target.zone, tier, order, target) }),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else if (recommendTab === "league") {
       leagueController.updateSave(save);
@@ -3924,10 +3923,7 @@
       const activeRegion = targets.find(row => !row.complete && row.region === save?.adv?.league?.reg)?.region;
       model = { ...snapshot, tab: "league", regionNames: dexRegions, jobs: teamJobCenter.snapshot().jobs, targets, currentTeams,
         activeRegion, activeMessage: activeRegion ? leagueModel.leagueFillBlock(save, activeRegion) : "",
-        fillState: (target, tier, order) => {
-          const block = leagueModel.leagueFillBlock(save, target.region, tier, order, target);
-          return { block, same: sameTeamOrder(readNativeFillTeam(`league:${target.region}`, save), order) };
-        },
+        fillState: (target, tier, order) => ({ block: leagueModel.leagueFillBlock(save, target.region, tier, order, target) }),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else {
       model = recommendModel(save);
@@ -3947,7 +3943,9 @@
     let focusSelector;
     if (focused && slot.contains(focused)) {
       const cancelSelector = league ? "[data-league-cancel]" : "[data-legend-cancel]";
+      const sortSelector = `[data-${recommendTab}-setting="sort"]`;
       if (focused.matches(cancelSelector)) focusSelector = cancelSelector;
+      else if (focused.matches(sortSelector)) focusSelector = sortSelector;
       else if (focused.matches("details[data-rec-disclosure] > summary")) {
         focusSelector = `[data-rec-disclosure="${CSS.escape(focused.parentElement.dataset.recDisclosure)}"] > summary`;
       }
@@ -4370,10 +4368,6 @@
         allowPartial,
       });
       if (!plan.ok) throw new Error(fillPlanMessage(plan));
-      if (plan.unchanged) {
-        await closeTeamPicker(owner);
-        return { ok: true, unchanged: true, count: target.length };
-      }
       const inTeam = new Set(original);
       const preflightSuffix = registrationChangedOnOpen ? "" : "，未改动队伍";
       for (const uid of target) {
@@ -4405,7 +4399,7 @@
         await closeTeamPicker(owner);
       } catch (error) {
         if (!sameTeamOrder(readNativeFillTeam(kind), target)) throw error;
-        return { ok: true, count: target.length, warning: "队伍选择器未关闭，但游戏队伍已是推荐顺序" };
+        return { ok: true, count: target.length, warning: "队伍已填入，选择器未关闭" };
       }
       const verified = await waitFor(() => sameTeamOrder(readNativeFillTeam(kind), target), 4000);
       if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
@@ -4439,8 +4433,7 @@
       validate();
       const team = slot.team.map(mon => ({ ...mon, name: self.PokecatchBattleData.pokemon[mon.id]?.name || engine.nameOf(mon.id) }));
       const outcome = await runTeamFill(`under:${bay}`, { team, order: team.map(mon => mon.uid) }, validate);
-      undergroundPlanMessage = outcome.warning
-        || (outcome.unchanged ? `槽位 ${bay + 1} 已是推荐队伍` : `已填入槽位 ${bay + 1}，未出发`);
+      undergroundPlanMessage = outcome.warning || `已填入槽位 ${bay + 1}，未出发`;
     } catch (error) {
       undergroundPlanMessage = error.message || "填入失败";
     } finally {
@@ -4478,8 +4471,7 @@
     renderRecommend(readSave());
     try {
       const outcome = await runTeamFill(kind, result);
-      const text = outcome.warning
-        || (outcome.unchanged ? "游戏队伍已经是推荐顺序" : `已填入 ${outcome.count} 只，未开始挑战`);
+      const text = outcome.warning || `已填入 ${outcome.count} 只，未开始挑战`;
       fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
       showRecommendToast(text, outcome.warning ? "error" : "done");
       void refreshCurrent(true);
@@ -4591,10 +4583,6 @@
       spec.render();
       return;
     }
-    if (sameTeamOrder(readNativeFillTeam(kind, save), details.order)) {
-      void goToRegisteredMap(kind);
-      return;
-    }
     showRegisteredFillConfirm(spec.label, details, () => void fillRegisteredTeam(kind, tier, teamKey, {
       skipConfirm: true, details,
     }));
@@ -4682,8 +4670,7 @@
           validate(latest);
         },
       });
-      const text = outcome.warning || (outcome.unchanged
-        ? `${spec.label}登记队伍已是推荐顺序` : `已填入${spec.label}队伍 ${outcome.count} 只，未开始挑战`);
+      const text = outcome.warning || `已填入${spec.label}队伍 ${outcome.count} 只，未开始挑战`;
       fillStatus = { kind, status: outcome.warning ? "error" : "done", text };
       showRecommendToast(text, outcome.warning ? "error" : "done");
     } catch (error) {
@@ -5207,6 +5194,7 @@
         if (legendSetting === "region") legendController.setRegion(target.value);
         else if (legendSetting === "seeds") legendController.setSeeds(target.value);
         else if (legendSetting === "candidates") legendController.setCandidates(target.value);
+        else if (legendSetting === "sort") legendController.setSort(target.value);
         else if (legendRank !== undefined) legendTiers[Number(legendRank)] = Number(target.value);
         renderLegendIfOpen();
         const selector = legendSetting ? `[data-legend-setting="${legendSetting}"]` : `[data-legend-rank="${legendRank}"]`;
@@ -5218,6 +5206,7 @@
         if (leagueSetting === "region") leagueController.setRegion(target.value);
         else if (leagueSetting === "seeds") leagueController.setSeeds(target.value);
         else if (leagueSetting === "candidates") leagueController.setCandidates(target.value);
+        else if (leagueSetting === "sort") leagueController.setSort(target.value);
         else if (leagueTier !== undefined) leagueController.setTier(leagueTier, Number(target.value));
         renderLeagueIfOpen();
         const selector = leagueSetting ? `[data-league-setting="${leagueSetting}"]` : `select[data-league-tier="${leagueTier}"]`;

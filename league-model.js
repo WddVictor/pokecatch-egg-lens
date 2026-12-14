@@ -115,9 +115,12 @@
     }
 
     function normalizedSave(save = {}) {
-      const eventTeams = Object.fromEntries(Object.entries(save.eventTeams || {})
-        .filter(([key, team]) => /^league:/.test(key) && Array.isArray(team) && team.length));
-      return { ...save, mons: trackedMons(save), eventTeams, pension: [], under: [] };
+      return { mons: trackedMons(save), dex: save.dex,
+        link: save.link && { from: save.link.from, to: save.link.to, side: save.link.side } };
+    }
+
+    function evaluationSignature(save, region) {
+      return saveSignature.evaluation(currentTeam(save, region));
     }
 
     function trackedMons(save = {}) {
@@ -156,8 +159,6 @@
       const { unlocked, badges, paidLeaders, league } = save.adv || {};
       return {
         "盒子": stable(saved.mons),
-        "队伍": stable(saved.team),
-        "联盟登记": stable(saved.eventTeams),
         "图鉴": stable(saved.dex),
         "连线": stable(saved.link),
         "四天王进度": stable({ eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league }),
@@ -171,7 +172,7 @@
       };
     }
 
-    return { targets, currentTeam, eligible, signature, simulationSignature, simulationParts, leagueFillBlock };
+    return { targets, currentTeam, eligible, signature, evaluationSignature, simulationSignature, simulationParts, leagueFillBlock };
   }
 
   return { create };

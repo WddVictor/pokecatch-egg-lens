@@ -51,6 +51,34 @@ test("legend controller：字符串目标键支持无阶扫描结果和推荐", 
   assert.equal(recommended.resultsByTier.kanto[1].teams[0].wins, 10);
 });
 
+test("排序偏好可恢复，切换时继续当前扫描并保留结果", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  let stored = { legendSettings: { sort: "win-desc" } };
+  let signal;
+  const controller = makeController({
+    storage: { get: async () => stored, set: async value => { stored = value; } },
+    computeScan: async (_save, _settings, _publish, options) => {
+      signal = options.signal;
+      return promise;
+    },
+  });
+  controller.updateSave(firstSave);
+  await new Promise(setImmediate);
+  assert.equal(controller.snapshot().settings.sort, "win-desc");
+  const pending = controller.scan();
+  const sorting = controller.setSort("win-asc");
+  assert.equal(sorting.settings.sort, "win-asc");
+  assert.equal(sorting.status, "computing");
+  assert.equal(signal.aborted, false);
+  assert.equal(controller.setSort("bad").settings.sort, "win-asc");
+  resolve(initialResults);
+  const finished = await pending;
+  assert.deepEqual(finished.results, initialResults);
+  assert.equal(finished.stale, false);
+  await new Promise(setImmediate);
+  assert.equal(stored.legendSettings.sort, "win-asc");
+});
+
 function makeController(options = {}) {
   return create({
     signature: (save) => `${save.adv.chapter}:${save.elite?.[250]?.t}`,
@@ -83,7 +111,7 @@ test("legend-controller：扫描合并结果、缓存失效、刷新隔离", asy
   assert.deepEqual(calls, []);
 
   const finished = await controller.scan();
-  assert.deepEqual(calls, [["scan", firstSave, { seeds: 10, candidates: 1, region: "all" }]]);
+  assert.deepEqual(calls, [["scan", firstSave, { seeds: 10, candidates: 1, region: "all", sort: "region" }]]);
   assert.equal(finished.status, "ready");
   assert.equal(finished.at, 1);
   assert.equal(finished.stale, false);
@@ -300,11 +328,11 @@ test("legend-controller：读取并限制设置，保留载入期间用户修改
       set: async (value) => { writes.push(value); },
     },
     computeScan: async (_save, settings) => {
-      assert.deepEqual(settings, { seeds: 60, candidates: 6, region: "all" });
+      assert.deepEqual(settings, { seeds: 60, candidates: 6, region: "all", sort: "region" });
       return initialResults;
     },
   });
-  assert.deepEqual(controller.snapshot().settings, { seeds: 10, candidates: 1, region: "all" });
+  assert.deepEqual(controller.snapshot().settings, { seeds: 10, candidates: 1, region: "all", sort: "region" });
   controller.setSeeds(60.9);
   controller.updateSave(firstSave);
   const pending = controller.scan();
@@ -315,11 +343,11 @@ test("legend-controller：读取并限制设置，保留载入期间用户修改
   const stored = writes.at(-1);
   assert.deepEqual(stored, { legendSettings: { seeds: 60, candidates: 8 } });
   assert.equal(controller.setCandidates(-1).stale, true);
-  assert.deepEqual(controller.setSeeds("bad").settings, { seeds: 60, candidates: 1, region: "all" });
+  assert.deepEqual(controller.setSeeds("bad").settings, { seeds: 60, candidates: 1, region: "all", sort: "region" });
   const fresh = makeController({ storage: { get: async () => stored } });
   fresh.updateSave(firstSave);
   await fresh.scan();
-  assert.deepEqual(fresh.snapshot().settings, { seeds: 60, candidates: 6, region: "all" });
+  assert.deepEqual(fresh.snapshot().settings, { seeds: 60, candidates: 6, region: "all", sort: "region" });
 });
 
 test("legend-controller：另一个已载入的标签页仅覆盖编辑过的设置字段", async () => {
@@ -367,7 +395,7 @@ test("legend-controller：地区设置参与扫描上下文并拒绝未知地区
   controller.updateSave(firstSave);
   controller.setRegion("johto");
   await controller.scan();
-  assert.deepEqual(scans[0], { seeds: 10, candidates: 1, region: "johto" });
+  assert.deepEqual(scans[0], { seeds: 10, candidates: 1, region: "johto", sort: "region" });
   assert.equal(controller.setRegion("bad").settings.region, "johto");
   assert.equal(controller.setRegion("all").settings.region, "all");
 });
@@ -640,73 +668,60 @@ test("legend-controller：条件变化时列出具体过期项", async () => {
   assert.deepEqual(settings.staleParts, ["盒子", "推荐队数（1→2）"]);
 });
 
-test("legend-controller：四天王签名忽略其他玩法登记并说明过期项", async () => {
-  const data = require("../battle-data.js");
-  const leagueModel = require("../league-model.js").create({ data });
-  const save = {
-    adv: { unlocked: 14, badges: ["Forêt"], paidLeaders: {} },
-    eliteLeague: {},
-    mons: [{ id: 445, uid: "a", level: 100 }],
-    team: [],
-    eventTeams: {},
-    dex: {},
-    trainer: { id: "1", since: 1 },
-    roam: { at: {}, caught: [] },
-    travel: { to: [] },
-  };
-  const controller = create({
-    signature: next => ({
-      key: leagueModel.simulationSignature(next, 10000),
-      parts: leagueModel.simulationParts(next, 10000),
-    }),
-    targets: () => [],
-    computeScan: async () => ({}),
-    now: () => 10000,
-  });
-  controller.updateSave(save);
-  await controller.scan();
-  const unrelated = {
-    ...save,
-    eventTeams: { bloc: ["a"], candy: ["b"], "zone:250": ["c"], "under:0": ["d"] },
-  };
-  assert.equal(controller.updateSave(unrelated).stale, false);
-  const registered = { ...save, eventTeams: { "league:kanto": ["a"] } };
-  const changed = controller.updateSave(registered);
-  assert.equal(changed.stale, true);
-  assert.deepEqual(changed.staleParts, ["联盟登记"]);
-});
+for (const [name, target, registration, otherRegistration] of [
+  ["league", "kanto", "league:kanto", "league:johto"],
+  ["legend", 250, "zone:250", "zone:249"],
+]) {
+  test(`${name}：填入推荐后只更新该目标的当前队评估，推荐仍可跨刷新复用`, async () => {
+    const data = require("../battle-data.js");
+    const model = require(`../${name}-model.js`).create({ data });
+    const save = {
+      mons: [{ id: 445, uid: "old", level: 99 }, { id: 6, uid: "recommended", level: 100 }],
+      team: ["old"], eventTeams: { [registration]: ["old"] },
+    };
+    const rows = [{ zone: target, nextTier: 1 }];
+    const recommendation = { order: ["recommended"] };
+    let stored;
+    const evaluated = [];
+    const setup = () => create({
+      signature: (next, at) => ({ key: model.simulationSignature(next, at), parts: model.simulationParts(next, at) }),
+      evaluationSignature: model.evaluationSignature,
+      targets: () => rows,
+      computeScan: async (_save, _settings, _publish, { cached }) => ({
+        [target]: { tier: 1, teams: [recommendation], ...cached[target] },
+      }),
+      computeZone: async (next, zone) => {
+        const order = model.currentTeam(next, zone).team.map(mon => mon.uid);
+        evaluated.push(order);
+        return { current: { order } };
+      },
+      cache: { load: async () => stored, save: async value => { stored = value; } },
+      now: () => 10000,
+    });
+    const controller = setup();
+    controller.updateSave(save);
+    await controller.scan();
+    await controller.evaluate(target, 1);
+    const unrelated = { ...save, eventTeams: { ...save.eventTeams, [otherRegistration]: ["recommended"] } };
+    assert.deepEqual(controller.updateSave(unrelated).results[target].current.order, ["old"]);
+    const filled = { ...save, eventTeams: { [registration]: ["recommended"] } };
+    const updated = controller.updateSave(filled);
+    assert.equal(updated.stale, false);
+    assert.deepEqual(updated.staleParts, []);
+    assert.deepEqual(updated.resultsByTier[target][1].teams, [recommendation]);
+    assert.equal(updated.results[target].current, undefined);
 
-test("legend-controller：传说签名忽略无关登记并说明过期项", async () => {
-  const data = require("../battle-data.js");
-  const legendModel = require("../legend-model.js").create({ data });
-  const rows = [{ zone: 250 }];
-  const save = {
-    mons: [{ id: 250, uid: "a", level: 100 }],
-    team: ["a"],
-    eventTeams: {},
-    dex: { 250: { caught: true } },
-  };
-  const controller = create({
-    signature: (next, _asOf, targetRows) => ({
-      key: legendModel.signature(next, undefined, undefined, undefined, undefined, targetRows),
-      parts: legendModel.signatureParts(next, targetRows),
-    }),
-    targets: () => rows,
-    computeScan: async () => ({ 250: { tier: 1, teams: [] } }),
-    now: () => 1,
+    const restored = setup();
+    restored.updateSave(filled);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(restored.snapshot().results[target].teams, [recommendation]);
+    assert.equal(restored.snapshot().results[target].current, undefined);
+    const refreshed = await restored.evaluate(target, 1);
+    assert.deepEqual(refreshed.results[target].current.order, ["recommended"]);
+    assert.deepEqual(refreshed.results[target].teams, [recommendation]);
+    assert.deepEqual(evaluated, [["old"], ["recommended"]]);
   });
-  controller.updateSave(save);
-  await controller.scan();
-  const unrelated = {
-    ...save,
-    eventTeams: { bloc: ["a"], candy: ["b"], "zone:249": ["c"], "league:kanto": ["d"] },
-  };
-  assert.equal(controller.updateSave(unrelated).stale, false);
-  const registered = { ...save, eventTeams: { "zone:250": ["a"] } };
-  const changed = controller.updateSave(registered);
-  assert.equal(changed.stale, true);
-  assert.deepEqual(changed.staleParts, ["区域登记"]);
-});
+}
 
 test("legend-controller：非满级盒子变化不会让缓存过期", async () => {
   const data = require("../battle-data.js");

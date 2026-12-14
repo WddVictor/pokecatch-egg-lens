@@ -390,11 +390,7 @@
       return { team: team.slice(0, TEAM_SIZE), source, warnings };
     }
 
-    function normalizedSave(save = {}, rows) {
-      const zones = Array.isArray(rows) ? new Set(rows.map(row => `zone:${Number(row.zone)}`)) : null;
-      const eventTeams = Object.fromEntries(Object.entries(save.eventTeams || {})
-        .filter(([key, team]) => /^zone:\d+$/.test(key) && Array.isArray(team) && team.length)
-        .filter(([key]) => !zones || zones.has(key)));
+    function normalizedSave(save = {}) {
       const dex = Object.fromEntries(Object.entries(save.dex || {}).map(([id, entry]) => [id, {
         caught: Boolean(entry?.caught), shiny: Boolean(entry?.shiny),
       }]));
@@ -403,7 +399,12 @@
       const under = { slots: list(save.under?.slots).map(slot => ({
         mons: list(slot?.mons).flatMap(mon => mon?.id == null ? [] : [{ id: mon.id }]),
       })) };
-      return { ...save, mons: trackedMons(save), eventTeams, dex, pension, under };
+      return { mons: trackedMons(save), dex, pension, under,
+        link: save.link && { from: save.link.from, to: save.link.to, side: save.link.side } };
+    }
+
+    function evaluationSignature(save, zone) {
+      return saveSignature.evaluation(currentTeam(save, zone));
     }
 
     function trackedMons(save = {}) {
@@ -413,16 +414,14 @@
         String(left.uid ?? left.id ?? "").localeCompare(String(right.uid ?? right.id ?? "")));
     }
 
-    function signature(save = {}, zone, tier, order, seeds, rows) {
-      return saveSignature.signature(normalizedSave(save, rows), [zone, tier, order, seeds]);
+    function signature(save = {}, zone, tier, order, seeds) {
+      return saveSignature.signature(normalizedSave(save), [zone, tier, order, seeds]);
     }
 
-    function signatureParts(save = {}, rows) {
-      const saved = saveSignature.save(normalizedSave(save, rows));
+    function signatureParts(save = {}) {
+      const saved = saveSignature.save(normalizedSave(save));
       return {
         "盒子": stable(saved.mons),
-        "队伍": stable(saved.team),
-        "区域登记": stable(saved.eventTeams),
         "图鉴": stable(saved.dex),
         "连线": stable(saved.link),
         "培育屋": stable(saved.pension),
@@ -451,15 +450,15 @@
       };
     }
 
-    function simulationSignature(save, asOf = Date.now(), rows) {
-      return stable([signature(save, undefined, undefined, undefined, undefined, rows), simulationEnvironment(save, asOf)]);
+    function simulationSignature(save, asOf = Date.now()) {
+      return stable([signature(save), simulationEnvironment(save, asOf)]);
     }
 
-    function simulationParts(save, asOf = Date.now(), rows) {
-      return { ...signatureParts(save, rows), ...simulationEnvironment(save, asOf) };
+    function simulationParts(save, asOf = Date.now()) {
+      return { ...signatureParts(save), ...simulationEnvironment(save, asOf) };
     }
 
-    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, signatureParts, rotationKey,
+    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, evaluationSignature, signatureParts, rotationKey,
       simulationSignature, simulationParts, legendFillBlock };
   }
 

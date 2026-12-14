@@ -272,7 +272,7 @@ test("legend signature：战斗中的易变状态不会让缓存立刻过期", (
   assert.notEqual(model.signature(levelChanged, 250, 2, ["a"], [1]), base);
   const teamChanged = structuredClone(save);
   teamChanged.eventTeams["zone:250"] = [];
-  assert.notEqual(model.signature(teamChanged, 250, 2, ["a"], [1]), base);
+  assert.equal(model.signature(teamChanged, 250, 2, ["a"], [1]), base);
   const dexChanged = structuredClone(save);
   dexChanged.dex[6].shiny = false;
   assert.notEqual(model.signature(dexChanged, 250, 2, ["a"], [1]), base);
@@ -281,7 +281,7 @@ test("legend signature：战斗中的易变状态不会让缓存立刻过期", (
   assert.notEqual(model.signature(linkChanged, 250, 2, ["a"], [1]), base);
 });
 
-test("legend signature：只跟踪本次扫描区域的登记队伍", () => {
+test("legend signature：只有当前队评估跟踪本区域登记和冒险队伍", () => {
   const save = {
     mons: [{ id: 250, uid: "a", level: 100 }],
     team: ["a"],
@@ -294,17 +294,17 @@ test("legend signature：只跟踪本次扫描区域的登记队伍", () => {
     dex: { 250: { caught: true } },
     elite: { 250: { t: 1 } },
   };
-  const rows = [{ zone: 250 }];
-  const base = model.signature(save, 250, 2, ["a"], [1], rows);
+  const base = model.signature(save, 250, 2, ["a"], [1]);
   assert.equal(model.signature({
     ...save, eventTeams: { ...save.eventTeams, "zone:249": [] },
-  }, 250, 2, ["a"], [1], rows), base);
+  }, 250, 2, ["a"], [1]), base);
   assert.equal(model.signature({
     ...save, eventTeams: { ...save.eventTeams, bloc: [] },
-  }, 250, 2, ["a"], [1], rows), base);
-  assert.notEqual(model.signature({
-    ...save, eventTeams: { ...save.eventTeams, "zone:250": [] },
-  }, 250, 2, ["a"], [1], rows), base);
+  }, 250, 2, ["a"], [1]), base);
+  const fallback = { ...save, eventTeams: { ...save.eventTeams, "zone:250": [] } };
+  assert.equal(model.signature(fallback, 250, 2, ["a"], [1]), base);
+  assert.equal(model.signature({ ...fallback, team: [] }, 250, 2, ["a"], [1]), base);
+  assert.notEqual(model.evaluationSignature(fallback, 250), model.evaluationSignature(save, 250));
 });
 
 test("legend signatureParts labels scan inputs that can invalidate a cache", () => {
@@ -314,13 +314,12 @@ test("legend signatureParts labels scan inputs that can invalidate a cache", () 
     eventTeams: { "zone:250": ["a"], "zone:249": ["a"] },
     dex: { 250: { caught: true } },
   };
-  const rows = [{ zone: 250 }];
-  const parts = model.signatureParts(save, rows);
+  const parts = model.signatureParts(save);
   assert.equal(typeof parts["盒子"], "string");
-  assert.equal(typeof parts["区域登记"], "string");
+  assert.equal(parts["区域登记"], undefined);
   const changed = model.signatureParts({
     ...save, mons: [{ id: 250, uid: "a", level: 99 }],
-  }, rows);
+  });
   assert.notEqual(changed["盒子"], parts["盒子"]);
 });
 

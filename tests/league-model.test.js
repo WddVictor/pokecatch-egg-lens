@@ -103,7 +103,7 @@ test("signatures track simulation inputs and remain stable across object key ord
   assert.notEqual(sim, model.simulationSignature({ ...input, trainer: { level: 2 } }, 10000));
 });
 
-test("signatures ignore registration teams from other modes", () => {
+test("only the evaluation signature tracks the registered or fallback team", () => {
   const model = create({ data });
   const input = save();
   const unrelated = {
@@ -121,11 +121,13 @@ test("signatures ignore registration teams from other modes", () => {
   );
   assert.equal(model.simulationSignature(unrelated, 10000), model.simulationSignature(input, 10000));
   const registered = { ...input, eventTeams: { "league:kanto": ["b"] } };
-  assert.notEqual(
+  assert.equal(
     model.signature(registered, "kanto", 1, ["a"], [1]),
     model.signature(input, "kanto", 1, ["a"], [1]),
   );
-  assert.notEqual(model.simulationSignature(registered, 10000), model.simulationSignature(input, 10000));
+  assert.equal(model.simulationSignature(registered, 10000), model.simulationSignature(input, 10000));
+  assert.notEqual(model.evaluationSignature(registered, "kanto"), model.evaluationSignature(input, "kanto"));
+  assert.equal(model.simulationSignature({ ...input, team: ["b"] }, 10000), model.simulationSignature(input, 10000));
 });
 
 test("simulationParts labels simulation inputs that can invalidate a scan", () => {
@@ -133,7 +135,7 @@ test("simulationParts labels simulation inputs that can invalidate a scan", () =
   const input = save();
   const parts = model.simulationParts(input, 10000);
   assert.equal(typeof parts["盒子"], "string");
-  assert.equal(typeof parts["联盟登记"], "string");
+  assert.equal(parts["联盟登记"], undefined);
   assert.equal(typeof parts["四天王进度"], "string");
   const changed = model.simulationParts({
     ...input,

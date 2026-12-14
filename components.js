@@ -1224,24 +1224,57 @@
       return `${esc(row.wins)}/${esc(row.seeds)} · 最差血量 ${trimPct(row.worstHp)}`;
     }
 
+    const TEAM_SORT_LABELS = { region: "按地区", "win-desc": "胜率从高到低", "win-asc": "胜率从低到高" };
+
+    function teamSortMode(settings) {
+      return Object.hasOwn(TEAM_SORT_LABELS, settings?.sort) ? settings.sort : "region";
+    }
+
+    function teamSortSelect(tab, sort) {
+      return `<select aria-label="结果排序" data-${tab}-setting="sort">${Object.entries(TEAM_SORT_LABELS).map(([value, label]) =>
+        `<option value="${value}"${value === sort ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+    }
+
+    function rankedResultOf(key, nextTier, { tiers = {}, results = {}, resultsByTier = {} }) {
+      const picked = tiers[key];
+      const tier = Number.isInteger(picked) && picked >= 1 && picked <= nextTier ? picked : nextTier;
+      const latest = results[key];
+      const result = resultsByTier[key]?.[tier] ?? ((latest?.tier ?? nextTier) === tier ? latest : null);
+      return { tier, result };
+    }
+
+    function sortTeamTargets(targets, sort, teamsOf, metric, limit) {
+      if (sort === "region") return targets;
+      return targets.map(target => {
+        const rates = (teamsOf(target) || []).slice(0, limit)
+          .filter(team => Number.isFinite(team?.[metric]) && Number.isFinite(team.seeds) && team.seeds > 0)
+          .map(team => team[metric] / team.seeds);
+        return { target, rate: Math.max(-1, ...rates) };
+      }).sort((left, right) => {
+        if (left.rate < 0 || right.rate < 0) return right.rate - left.rate;
+        return sort === "win-asc" ? left.rate - right.rate : right.rate - left.rate;
+      }).map(({ target }) => target);
+    }
+
     function registeredMapButton(kind) {
       return `<button class="rec-fill" type="button" data-registered-map="${kind}">前往地图</button>`;
     }
 
     function registeredTeamButton(mode, key, tier, teamKey, disabled, state) {
-      if (state?.same) return '<small class="rec-target-message">已是推荐顺序</small>';
       if (state?.block) return "";
       return `<button class="rec-fill" type="button" data-${mode}-fill="${key}" data-${mode}-tier="${esc(tier)}" data-${mode}-team="${teamKey}"${disabled}>填入并前往</button>`;
     }
 
     function legendPanel(model) {
-      const { status, targets = [], results = {}, resultsByTier = {}, tiers = {}, regionNames = {}, nameOf, settings, at, stale, staleParts = [], error,
+      const { status, targets = [], regionNames = {}, nameOf, settings, at, stale, staleParts = [], error,
         progress, fillState, staleTeamsByTier = {}, jobs = [] } = model;
       const busy = status === "computing";
       const disabled = busy ? " disabled" : "";
       const seeds = settings?.seeds ?? 10;
       const candidateLimit = Math.min(6, settings?.candidates ?? 1);
       const region = settings?.region ?? "all";
+      const sort = teamSortMode(settings);
+      const resultOf = target => rankedResultOf(target.zone, target.nextTier, model);
       const regionChoices = [
         ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
         ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
@@ -1257,11 +1290,7 @@
       }
       const row = target => {
         const { zone, boss, name, nextTier, complete, open, gem, reason } = target;
-        const picked = tiers[zone];
-        const tier = Number.isInteger(picked) && picked >= 1 && picked <= nextTier ? picked : nextTier;
-        const latest = results[zone];
-        const resultFor = rank => resultsByTier[zone]?.[rank] ?? ((latest?.tier ?? nextTier) === rank ? latest : null);
-        const result = resultFor(tier);
+        const { tier, result } = resultOf(target);
         const gemLabel = gem ? `${TYPE_NAMES[gem.type] || gem.type}宝石` : "";
         const teams = (result?.teams || []).slice(0, candidateLimit);
         const zoneKey = esc(zone);
@@ -1300,6 +1329,7 @@
         });
         return `<section class="legend-row" data-rec-target data-legend-zone="${zoneKey}"><div class="rec-target-header">`
           + `<span class="legend-boss-label"><strong>${esc(name)}</strong>`
+          + (sort !== "region" && groups.size > 1 ? `<span>${esc(regionNames[target.region || "kanto"] || target.region || "kanto")}</span>` : "")
           + (complete ? "<span>已全通</span>" : tier !== nextTier ? `<span>下一阶 ${esc(LEGEND_RANKS[nextTier - 1])}</span>` : "")
           + (!complete && gem ? `<img class="legend-gem" src="${esc(assetUrl("item", `gem-${gem.type}`))}" alt="${esc(gemLabel)}" title="${esc(gemLabel)}">` : "")
           + (open === false && reason !== "form-pending" ? `<small class="legend-closed">${reason === "elite-locked" ? "精英挑战尚未解锁"
@@ -1309,14 +1339,20 @@
           + (boss == null ? '<p class="rec-target-message">进入区域后确定本周形态</p>' : recommendations + details)
           + "</section>";
       };
+      const rankedList = () => {
+        const ordered = sortTeamTargets([...groups.values()].flat(), sort,
+          target => target.boss == null ? null : resultOf(target).result?.teams, "wins", candidateLimit);
+        return `<section class="rec-section">${ordered.map(row).join("")}</section>`;
+      };
       const body = '<section class="legend-view" data-rec-section="legend">'
         + '<div class="rec-head"><div class="legend-controls">'
         + `<select aria-label="扫描地区" data-legend-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
         + `<select aria-label="模拟次数" data-legend-setting="seeds"${disabled}>${options(seedChoices, seeds, value => `模拟 ${esc(value)} 次`)}</select>`
         + `<select aria-label="推荐队数" data-legend-setting="candidates"${disabled}>${options([1, 2, 3, 4, 5, 6], candidateLimit, value => `推荐 ${value} 队`)}</select>`
+        + teamSortSelect("legend", sort)
         + "</div></div>"
         + (busy ? legendProgress(progress) : "")
-        + (groups.size ? [...groups].map(([region, rows]) => `<section class="rec-section"><h3>${esc(regionNames[region] || region)}</h3>${rows.map(row).join("")}</section>`).join("")
+        + (groups.size ? (sort === "region" ? [...groups].map(([region, rows]) => `<section class="rec-section"><h3>${esc(regionNames[region] || region)}</h3>${rows.map(row).join("")}</section>`).join("") : rankedList())
           : status === "error" || busy ? "" : '<p class="rec-state">暂无传说区域</p>')
         + "</section>";
       return teamPanel({
@@ -1334,7 +1370,7 @@
     }
 
     function leaguePanel(model) {
-      const { status, targets = [], results = {}, resultsByTier = {}, currentTeams = {}, tiers = {},
+      const { status, targets = [], currentTeams = {},
         regionNames = {}, nameOf, settings, at, stale, staleParts = [], error, progress, activeRegion, activeMessage, fillState, staleTeamsByTier = {},
         jobs = [] } = model;
       const busy = status === "computing";
@@ -1342,6 +1378,8 @@
       const seeds = settings?.seeds ?? 10;
       const candidates = Math.min(3, settings?.candidates ?? 1);
       const region = settings?.region ?? "all";
+      const sort = teamSortMode(settings);
+      const resultOf = target => rankedResultOf(target.region, target.nextTier, model);
       const regionChoices = [
         ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
         ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
@@ -1353,10 +1391,7 @@
       const row = target => {
         const { region, nextTier, complete, open, members = [] } = target;
         const key = esc(region);
-        const picked = tiers[region];
-        const tier = Number.isInteger(picked) && picked >= 1 && picked <= nextTier ? picked : nextTier;
-        const latest = results[region];
-        const result = resultsByTier[region]?.[tier] ?? ((latest?.tier ?? nextTier) === tier ? latest : null);
+        const { tier, result } = resultOf(target);
         const teams = (result?.teams || []).slice(0, candidates);
         const canCalculate = !complete && open !== false && tier === nextTier;
         const actionDisabled = canCalculate ? disabled : " disabled";
@@ -1421,12 +1456,14 @@
       const count = total > 0 && Number.isInteger(done) && done >= 0 && done <= total;
       const progressLabel = progress?.stage === "prepare" ? "正在准备当前游戏版本"
         : count ? `已模拟 ${done} / ${total} ${progress?.total > 0 ? "区" : "队"}` : "正在准备模拟";
+      const ordered = sortTeamTargets(targets, sort, target => resultOf(target).result?.teams, "clears", candidates);
       const body = '<section class="league-view" data-rec-section="league"><div class="rec-head"><div class="legend-controls">'
         + `<select aria-label="扫描地区" data-league-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
         + `<select aria-label="模拟次数" data-league-setting="seeds"${disabled}>${options([...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right), seeds, value => `模拟 ${value} 次`)}</select>`
-        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3], candidates, value => `推荐 ${value} 队`)}</select></div></div>`
+        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3], candidates, value => `推荐 ${value} 队`)}</select>`
+        + teamSortSelect("league", sort) + "</div></div>"
         + (busy ? `<div class="legend-progress"><span role="status">${progressLabel}</span><progress aria-label="四天王模拟进度" value="${count ? done : 0}" max="${count ? total : 1}"></progress></div>` : "")
-        + (targets.length ? targets.map(row).join("") : status === "error" || busy ? "" : '<p class="rec-state">暂无四天王地区</p>')
+        + (ordered.length ? ordered.map(row).join("") : status === "error" || busy ? "" : '<p class="rec-state">暂无四天王地区</p>')
         + "</section>";
       return teamPanel({
         tab: "league",

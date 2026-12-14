@@ -481,7 +481,7 @@ test("两个标签页同时写设置，background 串行合并各自的字段", 
   assert.deepEqual(persisted, { legendSettings: { seeds: 60, candidates: 5 } });
 });
 
-test("background：传说地区设置只接受已知地区", async () => {
+test("background：传说地区和排序只接受已知设置值", async () => {
   const { chromeApi } = makeChrome();
   let persisted = { legendSettings: { seeds: 10, candidates: 1, region: "all" } };
   chromeApi.storage = { local: {
@@ -493,6 +493,9 @@ test("background：传说地区设置只接受已知地区", async () => {
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "johto" }, sender), { ok: true });
   assert.equal(persisted.legendSettings.region, "johto");
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "bad" }, sender), { ok: false });
+  assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "sort", value: "win-asc" }, sender), { ok: true });
+  assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "sort", value: "bad" }, sender), { ok: false });
+  assert.equal(persisted.legendSettings.sort, "win-asc");
 });
 
 test("持续有进度的模拟可超过原来的总时限，停止报告进度后才断开", async (t) => {

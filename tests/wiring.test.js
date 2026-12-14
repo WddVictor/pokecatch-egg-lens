@@ -568,7 +568,7 @@ test("wiring：传说结果使用 chrome.storage.local 持久化并按存档签�
   assert.match(content, /legendCacheV1/);
   assert.match(content, /cache: legendStorage/);
   assert.match(content, /signature: \(save, asOf, rows\)/);
-  assert.match(content, /legendModel\.simulationSignature\(save, asOf, rows\)/);
+  assert.match(content, /legendModel\.simulationSignature\(save, asOf\)/);
   assert.match(content, /legendModel\.rotationKey\(rows\)/);
   assert.match(content, /legendStorage\.set\(\{ legendCacheV1: data \}\)/);
 });
@@ -1611,12 +1611,12 @@ test("wiring：联盟控制器隔离设置并限制种子和候选数", async ()
   const stored = { leagueSettings: { seeds: 99, candidates: 6, region: "unova" }, legendSettings: { seeds: 20, candidates: 5 } };
   const { controller } = leagueControllerContext(stored);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 60, candidates: 3, region: "unova" });
+  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 60, candidates: 3, region: "unova", sort: "region" });
   controller.setSeeds(1);
   controller.setCandidates(8);
   controller.setRegion("kanto");
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 10, candidates: 3, region: "kanto" });
+  assert.deepEqual({ ...controller.snapshot().settings }, { seeds: 10, candidates: 3, region: "kanto", sort: "region" });
   assert.deepEqual(stored.leagueSettings, { seeds: 10, candidates: 3, region: "kanto" });
   assert.deepEqual(stored.legendSettings, { seeds: 20, candidates: 5 });
   controller.setCandidates(-3);

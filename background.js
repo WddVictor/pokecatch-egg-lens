@@ -11,6 +11,7 @@
   const LEGEND_SETTINGS = "legendSettings";
   const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };
   const LEGEND_REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
+  const LEGEND_SORTS = new Set(["region", "win-desc", "win-asc"]);
   const MESSAGE = Object.freeze({
     GET: "bg-tab:get",
     SET: "bg-tab:set",
@@ -198,6 +199,8 @@
       if (!storage) return { ok: false };
       if (field === "region") {
         if (typeof value !== "string" || !LEGEND_REGIONS.has(value)) return { ok: false };
+      } else if (field === "sort") {
+        if (!LEGEND_SORTS.has(value)) return { ok: false };
       } else if (!Object.hasOwn(LEGEND_SETTING_LIMITS, field)) {
         return { ok: false };
       } else {

@@ -92,9 +92,6 @@ test("legend panel：过期评分、挑战时段和登记限制分别显示", ()
   assert.match(available, /评分已过期/);
   assert.match(available, /data-legend-fill="250"[^>]*>填入并前往/);
   assert.match(available, /data-registered-map="zone:250"[^>]*>前往地图/);
-  const same = components.legendPanel({ ...model, fillState: () => ({ same: true }) });
-  assert.match(same, /data-registered-map="zone:250"[^>]*>前往地图/);
-  assert.doesNotMatch(same, /data-legend-fill=/);
   const blocked = components.legendPanel({ ...model, fillState: () => ({ block: "推荐成员已离开盒子" }) });
   assert.match(blocked, /推荐成员已离开盒子/);
   assert.match(blocked, /data-registered-map="zone:250"/);

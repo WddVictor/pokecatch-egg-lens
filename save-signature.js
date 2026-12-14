@@ -34,6 +34,12 @@
       return list(value).map(mon);
     }
 
+    function evaluation({ team, source, warnings }) {
+      return JSON.stringify([source, warnings, team.map(member => ({
+        ...mon(member), ...(Number(member.level) < 100 && { xp: member.xp }),
+      }))], sortKeys);
+    }
+
     function dex(value) {
       return Object.fromEntries(Object.entries(value || {}).map(([id, entry]) => [id, {
         caught: entry?.caught,
@@ -76,7 +82,7 @@
       ], sortKeys);
     }
 
-    return { mon, mons, dex, shinyIds, link, save, signature, sortKeys };
+    return { mon, mons, evaluation, dex, shinyIds, link, save, signature, sortKeys };
   }
 
   return { create, sortKeys, activeBuffs };

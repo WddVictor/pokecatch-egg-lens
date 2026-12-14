@@ -147,7 +147,18 @@ test("league fill confirms replacement and uses the native map and elite picker 
   assert.equal(fixture.save.adv.league, undefined);
 });
 
-test("league fill goes directly to the map when the registration already matches", async () => {
+test("league fill confirms and rebuilds a matching registration", async () => {
+  const fixture = nativeFill({ original: ["b"], elite: true });
+  fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
+  assert.equal(fixture.confirmDialog.hidden, false);
+  assert.deepEqual(fixture.clicks, []);
+  fixture.click("[data-team-fill-confirm]");
+  await setImmediate();
+  assert.deepEqual(fixture.edits, [["remove", "b"], ["add", "b"]]);
+  assert.deepEqual(fixture.save.eventTeams[key], ["b"]);
+});
+
+test("league map navigation leaves the registration alone", async () => {
   const fixture = nativeFill({ original: ["b"], elite: true });
   fixture.click("[data-registered-map]", { registeredMap: "league:kanto" });
   await setImmediate();
@@ -198,8 +209,8 @@ test("league fill reports native cleanup when a missing picker member stops pref
   }
 });
 
-test("league rendering keeps the selected tier and six Unova members and disables only the active region's fill", () => {
-  const save = makeSave();
+test("league rendering keeps matching registrations fillable and disables fill during that region’s challenge", () => {
+  const save = makeSave(["b"]);
   const fillButtons = new Set();
   const slot = {
     set innerHTML(html) {
@@ -219,8 +230,6 @@ test("league rendering keeps the selected tier and six Unova members and disable
     self: { PokecatchBattleData: data },
     shadow: { querySelector: () => slot },
     stopRecommendSpinner() {}, updateTeamActivity() {},
-    readNativeFillTeam: (kind, save) => save.eventTeams?.[kind] ?? [],
-    sameTeamOrder: (actual, expected) => actual.length === expected.length && actual.every((uid, index) => uid === expected[index]),
     leagueController: {
       updateSave: value => calls.push(value),
       snapshot: () => ({ targets: leagueModel.targets(save), results: {}, resultsByTier, tiers: { unova: 1 } }),
@@ -267,6 +276,7 @@ test("league controls update settings and only simulate on explicit per-region a
           setRegion(value) { calls.push(["region", value]); return snapshot(); },
           setSeeds(value) { calls.push(["seeds", value]); return snapshot(); },
           setCandidates(value) { calls.push(["candidates", value]); return snapshot(); },
+          setSort(value) { calls.push(["sort", value]); return snapshot(); },
           cancel() { calls.push(["cancel"]); return snapshot(); },
         };
       } },
@@ -282,12 +292,12 @@ test("league controls update settings and only simulate on explicit per-region a
     globalThis.leagueController = leagueController;
     function change(target) { ${content.slice(changeStart, changeEnd)} }
     function click(target) { ${content.slice(clickStart, clickEnd)} }`, context);
-  for (const [leagueSetting, value] of [["region", "unova"], ["seeds", "20"], ["candidates", "2"]]) {
+  for (const [leagueSetting, value] of [["region", "unova"], ["seeds", "20"], ["candidates", "2"], ["sort", "win-desc"]]) {
     context.change({ dataset: { leagueSetting }, value, matches: selector => selector.includes("[data-league-setting]") });
   }
   context.change({ dataset: { leagueTier: "unova" }, value: "2", matches: selector => selector.includes("select[data-league-tier]") });
   assert.deepEqual({ ...context.snapshot().tiers }, { unova: 2 });
-  assert.deepEqual(calls, [["region", "unova"], ["seeds", "20"], ["candidates", 2]]);
+  assert.deepEqual(calls, [["region", "unova"], ["seeds", "20"], ["candidates", 2], ["sort", "win-desc"]]);
   const job = context.teamJobCenter.start({
     tab: "league", label: "四天王", cancel: () => context.leagueController.cancel(),
   });
@@ -301,6 +311,6 @@ test("league controls update settings and only simulate on explicit per-region a
       closest: selector => selector === "[data-rec-target]" ? { querySelector: () => ({ value: "2" }) } : null,
     } : null });
   }
-  assert.deepEqual(calls.slice(3), [["unova", 2, true], ["unova", 2, false], ["cancel"]]);
+  assert.deepEqual(calls.slice(4), [["unova", 2, true], ["unova", 2, false], ["cancel"]]);
   assert.equal(context.teamJobCenter.get(job.id).status, "cancelled");
 });

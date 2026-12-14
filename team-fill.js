@@ -31,10 +31,7 @@
         }
       }
     }
-    if (add.length === clear.length && add.every((uid, index) => uid === clear[index])) {
-      return { ok: true, unchanged: true, clear: [], add: [] };
-    }
-    return { ok: true, unchanged: false, clear, add };
+    return { ok: true, clear, add };
   }
 
   return { plan };

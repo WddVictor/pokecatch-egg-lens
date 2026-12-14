@@ -4,12 +4,12 @@ const { plan } = require("../team-fill.js");
 
 test("team-fill：满队推荐生成清空和按顺序填入", () => {
   const result = plan({ target: ["a", "b", "c"], current: ["x", "y", "c"], capacity: 3 });
-  assert.deepEqual(result, { ok: true, unchanged: false, clear: ["x", "y", "c"], add: ["a", "b", "c"] });
+  assert.deepEqual(result, { ok: true, clear: ["x", "y", "c"], add: ["a", "b", "c"] });
 });
 
-test("team-fill：队伍已一致时不动", () => {
+test("team-fill：队伍完全一致也清空再填", () => {
   const result = plan({ target: ["a", "b"], current: ["a", "b"], capacity: 2 });
-  assert.deepEqual(result, { ok: true, unchanged: true, clear: [], add: [] });
+  assert.deepEqual(result, { ok: true, clear: ["a", "b"], add: ["a", "b"] });
 });
 
 test("team-fill：数量不足、重复、缺失和互斥都拒绝", () => {
