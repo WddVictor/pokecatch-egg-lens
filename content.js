@@ -290,6 +290,7 @@
   let undergroundPlans = null;
   let undergroundSetupState = null;
   let undergroundSetupChecking = false;
+  let undergroundSetupFailedBuild = null;
   let undergroundProgress = null;
   let legendRunId = null;
   let onLegendProgress = null;
@@ -3391,6 +3392,7 @@
         onRun: id => { runId = id; legendRunId = id; },
         onProgress: forward,
       });
+      applyUndergroundResponse(response);
       if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
       const results = response.result?.results;
       if (!response.ok || !results || Array.isArray(results) || zones.some(({ zone, teams, generate }) =>
@@ -3553,6 +3555,7 @@
       onProgress: progress => { if (!signal.aborted) onProgress?.(progress); },
     });
     signal.throwIfAborted();
+    applyUndergroundResponse(response);
     if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
     const results = response.result?.results;
     if (!response.ok || !results || Array.isArray(results) || regions.some(({ region, teams, generate }) =>
@@ -3683,8 +3686,16 @@
     undergroundSetupChecking = true;
     const response = await sendBgMessage({ type: "underground:status", build });
     undergroundSetupChecking = false;
-    const next = !response.ok ? "check" : !response.installed ? "missing" : !response.progress ? "update"
-      : build && !response.ready ? "prepare" : "ready";
+    let next = !response.ok ? "check"
+      : !response.installed ? "missing"
+        : !response.progress ? "update"
+          : response.ready ? "ready"
+            : build ? "auto" : "check";
+    if (undergroundSetupFailedBuild && undergroundSetupFailedBuild !== build) undergroundSetupFailedBuild = null;
+    if (next === "auto" && undergroundSetupFailedBuild === build) next = "prepare";
+    if (next === "ready" || next === "missing" || next === "update" || next === "check") {
+      undergroundSetupFailedBuild = null;
+    }
     if (next === undergroundSetupState) return;
     if (next === "ready" && undergroundSetupState) {
       undergroundPlanMessage = "";
@@ -3695,9 +3706,16 @@
   }
 
   function applyUndergroundResponse(response) {
-    if (response.code === "setup-required") undergroundSetupState = "missing";
-    else if (response.code === "bundle-required") undergroundSetupState = "prepare";
-    else if (response.ok) undergroundSetupState = "ready";
+    if (response.code === "setup-required") {
+      undergroundSetupState = "missing";
+      undergroundSetupFailedBuild = null;
+    } else if (response.code === "bundle-required") {
+      undergroundSetupState = "prepare";
+      undergroundSetupFailedBuild = gameBuild();
+    } else if (response.ok) {
+      undergroundSetupState = "ready";
+      undergroundSetupFailedBuild = null;
+    }
   }
 
   async function predictUnderground() {

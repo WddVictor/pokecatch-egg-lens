@@ -243,6 +243,12 @@ test("地下通道自动准备游戏脚本时显示当前阶段", () => {
   assert.match(html, /正在准备当前游戏版本/);
 });
 
+test("地下通道可自动准备游戏脚本时不显示手动入口", () => {
+  const html = components.recommendPanel({ tab: "under", nameOf: id => `#${id}`, squads: [],
+    remaining: { empty: 2, setup: "auto", status: "idle" } });
+  assert.doesNotMatch(html, /data-under-setup|准备当前游戏版本|安装本地模拟器/);
+});
+
 test("已出发记录保留实际层数，并能打开对应槽位的单槽对比", () => {
   const model = { tab: "under", nameOf: () => "水箭龟", squads: [{ bay: 1, members: [9], floor: 99, result: 99, status: "finished" }],
     prediction: { bays: [{ bay: 1, theme: "岩石洞窟", occupied: true }], bay: 1, starts: [25], start: 25, occupied: true } };

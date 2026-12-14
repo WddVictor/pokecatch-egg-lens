@@ -931,10 +931,30 @@ test("wiring：传说模拟器未安装时提示前往地下通道", async () =>
     simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => "native-run" },
     sendBgMessage: async () => ({ ok: false, code: "setup-required", error: "尚未安装本地模拟器，请点「安装本地模拟器」" }),
+    applyUndergroundResponse: () => {},
   });
   vm.runInContext(content.slice(start, end), context);
   const options = { asOf: 1, signal: new AbortController().signal, build: "1234567890" };
   await assert.rejects(context.requestLegend({}, [{ zone: 250, tier: 2, teams: [] }], 10, options), /请到「地下通道」安装本地模拟器/);
+});
+
+test("wiring：传说自动准备失败会记录地下通道手动入口", async () => {
+  const applied = [];
+  const start = content.indexOf("async function requestLegend(");
+  const end = content.indexOf("async function computeLegendZone(", start);
+  const context = vm.createContext({
+    legendRunId: null,
+    onLegendProgress: null,
+    self: { PokecatchSimulationClient: require("../simulation-client.js") },
+    simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
+    crypto: { randomUUID: () => "native-run" },
+    sendBgMessage: async () => ({ ok: false, code: "bundle-required", error: "无法自动准备当前游戏版本" }),
+    applyUndergroundResponse: response => applied.push(response),
+  });
+  vm.runInContext(content.slice(start, end), context);
+  const options = { asOf: 1, signal: new AbortController().signal, build: "1234567890" };
+  await assert.rejects(context.requestLegend({}, [{ zone: 250, tier: 2, teams: [] }], 10, options), /无法自动准备/);
+  assert.deepEqual(applied.map(({ code }) => code), ["bundle-required"]);
 });
 
 test("wiring：自动准备游戏脚本的进度会传给传说控制器", async () => {
@@ -1007,6 +1027,7 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
       };
       return { ok: true, result };
     },
+    applyUndergroundResponse: () => {},
   });
   const start = content.indexOf("function gameBuild()");
   const end = content.indexOf("async function refreshLegend()", start);
@@ -1061,6 +1082,7 @@ test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果�
       requests.push(message);
       return message.cancel ? Promise.resolve({ ok: true }) : new Promise(resolve => { finish = resolve; });
     },
+    applyUndergroundResponse: () => {},
   });
   vm.runInContext(content.slice(content.indexOf("function gameBuild()"), content.indexOf("async function refreshLegend()")), context);
   const publish = (_event, rows) => assert.equal(rows, undefined);
@@ -1096,6 +1118,7 @@ function legendScanContext(overrides) {
     simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => "native-run" },
     setTimeout,
+    applyUndergroundResponse: () => {},
     ...overrides,
   });
   vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
@@ -1225,6 +1248,7 @@ test("wiring：已取消的传说请求晚结束不会清除新请求的进度",
         return new Promise(resolve => requests.push({ ...options, resolve }));
       },
     }),
+    applyUndergroundResponse: () => {},
   });
   const start = content.indexOf("async function requestLegend(");
   vm.runInContext(content.slice(start, content.indexOf("async function computeLegendZone(", start)), context);
@@ -1259,6 +1283,7 @@ function leagueScanContext(overrides = {}) {
     leaguePanelOpen: () => context.screen === "recommend" && context.recommendTab === "league",
     self: { PokecatchUndergroundRequest: { pageBuild: () => "1234567890" } },
     simulationClientOf: () => client,
+    applyUndergroundResponse: () => {},
     leagueModel: {
       targets: () => [
         { zone: "kanto", region: "kanto", nextTier: 1, members: Array(5).fill({}) },
@@ -1465,6 +1490,20 @@ test("wiring：联盟请求检查安装与结果格式，取消后忽略晚到�
   assert.equal(publishCount, before);
   assert.equal(pendingFixture.requests[1].cancel, true);
   assert.equal(pendingFixture.requests[1].request.mode, "league");
+});
+
+test("wiring：联盟自动准备失败会记录地下通道手动入口", async () => {
+  const applied = [];
+  const { context } = leagueScanContext({
+    sendBgMessage: async () => ({ ok: false, code: "bundle-required", error: "无法自动准备当前游戏版本" }),
+    applyUndergroundResponse: response => applied.push(response),
+  });
+  const region = [{ region: "kanto", tier: 1, teams: [{ order: ["starter"] }] }];
+  await assert.rejects(
+    context.requestLeague({}, region, 10, { ...leagueOptions(), build: "1234567890" }),
+    /无法自动准备/,
+  );
+  assert.deepEqual(applied.map(({ code }) => code), ["bundle-required"]);
 });
 
 function leagueControllerContext(stored = {}, overrides = {}, existingContext) {
@@ -1754,4 +1793,61 @@ test("wiring：地下模拟从面板发给本机，并校验页面客户端版�
   const remaining = content.slice(content.indexOf("async function predictRemainingUnderground"),
     content.indexOf("async function openUndergroundSetup"));
   assert.match(remaining, /onProgress: progress =>/);
+});
+
+test("wiring：缺少当前游戏脚本时进入自动准备状态，失败后才保留手动入口", async () => {
+  let build = "1234567890";
+  let status = { ok: true, installed: true, progress: true, ready: false };
+  const context = vm.createContext({
+    undergroundPanelOpen: () => true,
+    undergroundSetupChecking: false,
+    undergroundSetupState: null,
+    undergroundSetupFailedBuild: null,
+    undergroundPlanMessage: "",
+    undergroundReport: null,
+    gameBuild: () => build,
+    sendBgMessage: async () => status,
+    readSave: () => ({}),
+    renderRecommend: () => {},
+  });
+  const start = content.indexOf("async function refreshUndergroundSetup(");
+  const end = content.indexOf("async function predictUnderground(", start);
+  vm.runInContext(content.slice(start, end), context);
+
+  await context.refreshUndergroundSetup();
+  assert.equal(context.undergroundSetupState, "auto");
+  assert.equal(context.undergroundSetupFailedBuild, null);
+
+  context.applyUndergroundResponse({
+    ok: false, code: "bundle-required", error: "无法自动准备当前游戏版本",
+  });
+  assert.equal(context.undergroundSetupState, "prepare");
+  assert.equal(context.undergroundSetupFailedBuild, build);
+
+  await context.refreshUndergroundSetup();
+  assert.equal(context.undergroundSetupState, "prepare");
+
+  build = "abcdef1234";
+  await context.refreshUndergroundSetup();
+  assert.equal(context.undergroundSetupState, "auto");
+  assert.equal(context.undergroundSetupFailedBuild, null);
+
+  context.undergroundSetupState = "prepare";
+  context.undergroundSetupFailedBuild = build;
+  context.applyUndergroundResponse({ ok: false, code: "setup-required" });
+  assert.equal(context.undergroundSetupState, "missing");
+  assert.equal(context.undergroundSetupFailedBuild, null);
+
+  context.undergroundSetupState = "prepare";
+  context.undergroundSetupFailedBuild = build;
+  status = { ok: true, installed: true, progress: true, ready: true };
+  await context.refreshUndergroundSetup();
+  assert.equal(context.undergroundSetupState, "ready");
+  assert.equal(context.undergroundSetupFailedBuild, null);
+
+  build = null;
+  context.undergroundSetupState = "ready";
+  status = { ok: true, installed: true, progress: true, ready: false };
+  await context.refreshUndergroundSetup();
+  assert.equal(context.undergroundSetupState, "check");
 });
