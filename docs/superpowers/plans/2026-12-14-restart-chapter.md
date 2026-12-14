@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-14-restart-chapter-button-design.md`
 
+> 后续布局调整（已确认）：重开本章改为菜单第 8 个普通图标，与其它图标同尺寸；后台运行移到标题栏，使用显示器图标 + 状态点。
+
 ## Global Constraints
 
 - 点击立即执行；不弹二次确认，不显示成功提示。

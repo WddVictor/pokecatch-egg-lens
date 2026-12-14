@@ -27,8 +27,9 @@ test("styles：红/金外光由蛋轮廓掩码叠层生成", () => {
 });
 
 test("styles：后台开关有开启与错误状态", () => {
-  assert.match(styles, /\.assistant-switch\[aria-checked="true"\] \.switch-track/);
-  assert.match(styles, /\.assistant-switch\[data-state="error"\]/);
+  assert.match(styles, /\.bar-bg\[aria-checked="true"\]/);
+  assert.match(styles, /\.bar-bg\[aria-checked="true"\] \.bg-dot/);
+  assert.match(styles, /\.bar-bg\[data-state="error"\]/);
 });
 
 test("styles：保留无动画、无模糊约束", () => {

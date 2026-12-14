@@ -119,7 +119,11 @@ test("wiring：重开本章复用章节重开流程", () => {
   assert.match(content, /data-act="restart-chapter"/);
   assert.match(content, /重开本章/);
   assert.match(content, /\.mp-restart\[data-restart=/);
-  assert.match(styles, /\.assistant-restart/);
+  assert.match(content, /class="assistant-choice" data-act="restart-chapter"/);
+  assert.match(content, /class="bar-bg" data-act="toggle-bg"/);
+  assert.match(styles, /\.bar-bg/);
+  assert.doesNotMatch(content, /assistant-switch/);
+  assert.doesNotMatch(content, /id="assistant-bg-status"/);
 });
 
 test("wiring：巡猎 static 节点显示任务中文形态名", () => {

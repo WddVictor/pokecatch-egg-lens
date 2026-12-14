@@ -640,17 +640,19 @@
     if (!shadow) return;
     const button = shadow.querySelector('[data-act="toggle-bg"]');
     if (!button) return;
-    const status = shadow.querySelector("#assistant-bg-status");
-    button.setAttribute("aria-checked", String(bgState === "on"));
+    const on = bgState === "on";
+    button.setAttribute("aria-checked", String(on));
     button.setAttribute("aria-busy", String(bgState === "pending"));
     button.dataset.state = bgState;
-    if (!status) return;
-    if (bgState === "on") status.textContent = "已开启 · 调试中";
-    else if (bgState === "pending") status.textContent = "正在连接…";
-    else if (bgState === "error") status.textContent = bgError || "连接失败，请重试";
-    else status.textContent = "关闭";
-    status.hidden = bgState !== "error";
-    button.title = `后台继续运行 · ${status.textContent}`;
+    const statusText = on
+      ? "已开启 · 调试中"
+      : bgState === "pending"
+        ? "正在连接…"
+        : bgState === "error"
+          ? bgError || "连接失败，请重试"
+          : "关闭";
+    button.title = `后台继续运行 · ${statusText}`;
+    button.setAttribute("aria-label", `后台继续运行 · ${statusText}`);
   }
 
   async function refreshBgState() {
@@ -677,6 +679,7 @@
       bgState = "off";
     }
     updateBgSwitch();
+    if (bgState === "error") showDexToast(bgError || "后台运行连接失败，请重试", 4000);
   }
 
   function gridView(rows, expanded) {
@@ -4968,8 +4971,8 @@
     if (screen === "hunt") renderHuntTarget();
     if (screen === "menu") {
       renderQuest(readSave());
-      refreshBgState();
     }
+    if (bgSupported()) void refreshBgState();
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
       ? shadow.querySelector('[data-act="show-eggs"]')
@@ -5002,6 +5005,11 @@
           <span class="version" title="扩展版本"${extensionVersion ? "" : " hidden"}>v${esc(extensionVersion)}</span>
           <span class="push"></span>
           <span class="stock" hidden></span>
+          <button class="bar-bg" data-act="toggle-bg" type="button" role="switch" aria-checked="false"
+            aria-label="后台继续运行 · 关闭" title="后台继续运行 · 关闭">
+            ${assistantIcon('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>')}
+            <span class="bg-dot" aria-hidden="true"></span>
+          </button>
           <button class="ghost" data-act="refresh" type="button" title="刷新" aria-label="刷新" hidden>↻</button>
           <button class="ghost" data-act="close" type="button" title="关闭" aria-label="关闭">✕</button>
         </div>
@@ -5034,13 +5042,7 @@
             ${assistantIcon('<path d="M19.5 9A8 8 0 0 0 5.2 7.2"/><path d="M4.5 15a8 8 0 0 0 14.3 1.8"/><path d="M19.8 4.2V9h-4.8"/><path d="M4.2 19.8V15h4.8"/>')}
             <span>循环</span>
           </button>
-          <button class="assistant-choice assistant-switch" data-act="toggle-bg" type="button" role="switch" aria-checked="false"
-            aria-label="后台继续运行" aria-describedby="assistant-bg-status" title="后台继续运行 · 关闭">
-            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
-            <span>后台运行</span>
-          </button>
-          <p class="bg-status" id="assistant-bg-status" role="status" hidden>关闭</p>
-          <button class="assistant-choice assistant-restart" data-act="restart-chapter" type="button">
+          <button class="assistant-choice" data-act="restart-chapter" type="button">
             ${assistantIcon('<path d="M20 11a8 8 0 1 0-2.4 5.7"/><path d="M20 4v7h-7"/>')}
             <span>重开本章</span>
           </button>
