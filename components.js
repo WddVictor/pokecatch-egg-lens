@@ -1029,7 +1029,7 @@
       const plan = result?.plan;
       const number = value => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
       const reasons = { locked: "尚未解锁", "daily-limit": "今日派遣次数已用完", theme: "请先打开游戏地下通道生成主题",
-        start: "起始层不可用", team: "没有可用的合法三人队" };
+        start: "起始层不可用", team: "没有可用的 100 级三人队" };
       const filled = new Set(plan?.slots.map(slot => slot.bay));
       const unavailable = new Set(result?.unavailable.map(slot => slot.bay));
       const omitted = result?.available.filter(bay => !filled.has(bay) && !unavailable.has(bay)) || [];
@@ -1144,13 +1144,15 @@
           + "</div>").join("");
     }
 
-    function teamStatus({ at, stale, error, idleText = "", running = null, cancelTab = null, cancelAttr = "", extra = "" }) {
+    function teamStatus({ at, stale, staleParts = [], error, idleText = "", running = null, cancelTab = null, cancelAttr = "", extra = "" }) {
       const tone = running ? teamJobTone(running) : error ? "error" : stale ? "error" : at ? "success" : "idle";
+      const staleReason = Array.isArray(staleParts) && staleParts.length
+        ? `：${staleParts.map(part => esc(part)).join("、")}` : "";
       const text = running
         ? `${running.label}${running.scope ? ` · ${running.scope}` : ""} · ${teamJobProgress(running)}`
         : error ? ""
           : at || stale
-            ? `${at ? `更新于 ${esc(clockOf(at))}` : ""}${stale ? `${at ? " · " : ""}模拟条件已变化，结果已过期` : ""}`
+            ? `${at ? `更新于 ${esc(clockOf(at))}` : ""}${stale ? `${at ? " · " : ""}模拟条件已变化${staleReason}，结果已过期` : ""}`
             : esc(idleText);
       const cancel = running && cancelTab
         ? `<button class="team-cancel" type="button" data-team-cancel="${esc(cancelTab)}"${cancelAttr ? ` ${cancelAttr}` : ""}>取消</button>`
@@ -1233,7 +1235,7 @@
     }
 
     function legendPanel(model) {
-      const { status, targets = [], results = {}, resultsByTier = {}, tiers = {}, regionNames = {}, nameOf, settings, at, stale, error,
+      const { status, targets = [], results = {}, resultsByTier = {}, tiers = {}, regionNames = {}, nameOf, settings, at, stale, staleParts = [], error,
         progress, fillState, staleTeamsByTier = {}, jobs = [] } = model;
       const busy = status === "computing";
       const disabled = busy ? " disabled" : "";
@@ -1322,7 +1324,7 @@
         header: teamHeader("legend", { busy, stale, label: `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, animate: false }),
         jobs,
         status: teamStatus({
-          at, stale, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
+          at, stale, staleParts, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
           running: jobs.find(job => job.tab === "legend" && job.status === "running")
             ?? (busy ? { tab: "legend", label: "传说", scope: "", status: "running", progress } : null),
           cancelTab: busy ? "legend" : null, cancelAttr: "data-legend-cancel",
@@ -1333,7 +1335,7 @@
 
     function leaguePanel(model) {
       const { status, targets = [], results = {}, resultsByTier = {}, currentTeams = {}, tiers = {},
-        regionNames = {}, nameOf, settings, at, stale, error, progress, activeRegion, activeMessage, fillState, staleTeamsByTier = {},
+        regionNames = {}, nameOf, settings, at, stale, staleParts = [], error, progress, activeRegion, activeMessage, fillState, staleTeamsByTier = {},
         jobs = [] } = model;
       const busy = status === "computing";
       const disabled = busy ? " disabled" : "";
@@ -1431,7 +1433,7 @@
         header: teamHeader("league", { busy, stale, label: `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, animate: false }),
         jobs,
         status: teamStatus({
-          at, stale, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
+          at, stale, staleParts, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
           running: jobs.find(job => job.tab === "league" && job.status === "running")
             ?? (busy ? { tab: "league", label: "四天王", scope: "", status: "running", progress } : null),
           cancelTab: busy ? "league" : null, cancelAttr: "data-league-cancel",
@@ -1525,7 +1527,7 @@
           + `<em>${current?.ok ? `${current.team.length}/${section.size}` : ""}</em></div>`;
         let recommendedBody = "";
         if (data?.ok === false) {
-          recommendedBody = `<div class="rec-state">${esc(reasonText(data.reason))}</div>`;
+          recommendedBody = `<div class="rec-state">${esc(data.warnings?.[0] || reasonText(data.reason))}</div>`;
         } else if (data?.ok) {
           const warns = (data.warnings || []).map((text) => `<li>${esc(text)}</li>`).join("");
           recommendedBody = (warns ? `<ul class="rec-warnings">${warns}</ul>` : "")

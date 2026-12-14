@@ -81,7 +81,7 @@ function clientTeams(game, group, tier, count) {
   const boss = { id: LegendZones.eliteFoe(group), level: 100, boss: true, elite: tier };
   const bySpecies = new Map();
   for (const mon of Game.S.mons) {
-    if (!mon || Game.can?.(mon, "zone", group.id)) continue;
+    if (!mon || Number(mon.level) !== 100 || Game.can?.(mon, "zone", group.id)) continue;
     const key = Game.speciesOf?.(mon) ?? Game.beingOf?.(mon) ?? mon.id;
     const parts = Adventure.counterParts(mon, boss);
     if (!Number.isFinite(parts?.value)) continue;

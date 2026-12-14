@@ -172,6 +172,10 @@ function availableMons(request, { Game, Underground }) {
     .map(mon => [mon.uid, mon]));
 }
 
+function candidateRoster(available) {
+  return orderedTeam([...available.values()].filter(mon => mon.level === 100));
+}
+
 function teamKey(team) {
   return JSON.stringify(team.map(mon => mon.uid).sort());
 }
@@ -275,7 +279,7 @@ async function solveRemaining(request, { game, simulate, simulateBatch, hash, ve
       return run;
     }));
     const byUid = availableMons(request, game);
-    const roster = orderedTeam(byUid.values());
+    const roster = candidateRoster(byUid);
     const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
     const limit = Math.min(available.length, remaining);
     const fallback = new Map();
@@ -402,7 +406,7 @@ export async function solve(request, engine, report = () => {}) {
   }
   const roster = availableMons(request, game);
   const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
-  const rosterMons = orderedTeam(roster.values());
+  const rosterMons = candidateRoster(roster);
   const recommended = clientTeam(rosterMons, theme, game);
   const optionMap = new Map();
   for (const team of [...(recommended ? [recommended] : []), ...selectTeams(rosterMons, theme, game, legal)]) {
@@ -411,7 +415,7 @@ export async function solve(request, engine, report = () => {}) {
     if (!optionMap.has(key)) optionMap.set(key, team);
   }
   const teamOptions = [...optionMap.values()].slice(0, SCOUT_LIMIT);
-  if (!teamOptions.length && !expedition) throw new Error("盒子里没有可派遣的合法三人队");
+  if (!teamOptions.length && !expedition) throw new Error("盒子里没有可派遣的 100 级三人队");
   if (request.bay !== undefined && !expedition) {
     const blocked = Underground.canSend(teamOptions[0].map(mon => mon.uid));
     if (blocked) throw new Error(`游戏当前无法派遣 · ${blocked}`);
@@ -455,7 +459,7 @@ export async function solve(request, engine, report = () => {}) {
     timeZone: request.timeZone,
     floorLimit: CONFIG.UNDERGROUND.FLOORS,
     seeds: holdoutSeeds,
-    eligible: roster.size,
+    eligible: rosterMons.length,
     teamsScreened: screened.length,
     recommended: finalists[0] ?? null,
     current,

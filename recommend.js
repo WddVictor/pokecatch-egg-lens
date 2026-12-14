@@ -44,6 +44,10 @@
         mon && Number.isFinite(Number(mon.level)) && dex[mon.id] && groupOf(save, mon.reg) !== "to");
     }
 
+    function candidateMons(save) {
+      return eligible(save).filter(mon => Number(mon.level) === 100);
+    }
+
     function candidateInfo(mon) {
       const entry = dex[mon.id];
       return {
@@ -57,13 +61,13 @@
       };
     }
 
-    function currentTeam(save, key) {
+    function currentTeam(save, key, pool) {
       if (key === "candy" && save?.candy?.run?.mons?.length) {
         return save.candy.run.mons.filter((mon) => dex[mon?.id])
           .map((mon) => ({ ...mon, uid: mon.src || mon.uid }));
       }
       const uids = key === "candy" ? save?.eventTeams?.candy : save?.eventTeams?.bloc;
-      const byUid = new Map(eligible(save).map((mon) => [mon.uid, mon]));
+      const byUid = new Map((pool ?? eligible(save)).map((mon) => [mon.uid, mon]));
       const size = key === "candy" ? (data.candyRun?.TEAM || CANDY_SIZE) : BOSS_SIZE;
       return (Array.isArray(uids) ? uids : []).map((uid) => byUid.get(uid)).filter(Boolean).slice(0, size);
     }
@@ -240,9 +244,9 @@
       if (!dex[context.boss] || !battle.bossAt) {
         return { ok: false, reason: "no-day" };
       }
-      const pool = eligible(save);
+      const pool = candidateMons(save);
       if (!pool.length) {
-        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
+        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
       }
 
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
@@ -253,7 +257,7 @@
       })).sort((a, b) => b.score - a.score || a.source.uid.localeCompare(b.source.uid))
         .slice(0, BOSS_CANDIDATES)
         .map((row) => row.source);
-      const currentMons = currentTeam(save, "bloc");
+      const currentMons = currentTeam(save, "bloc", pool);
       const seeds = [];
       if (currentMons.length) seeds.push(currentMons);
       const counterSeed = candidates.slice(0, BOSS_SIZE);
@@ -314,9 +318,9 @@
       if (save?.candy?.run) {
         return { ok: false, reason: "run-active" };
       }
-      const pool = eligible(save);
+      const pool = candidateMons(save);
       if (!pool.length) {
-        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
+        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
       }
 
       const size = data.candyRun?.TEAM || CANDY_SIZE;
@@ -418,6 +422,7 @@
 
     return {
       eligible,
+      candidateMons,
       candy,
       bloc,
       current,

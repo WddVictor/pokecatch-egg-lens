@@ -70,7 +70,7 @@ function leagueTeams(game, entry, tier, count) {
   const weight = members.reduce((sum, member) => sum + (member.champion ? CHAMPION_WEIGHT : 1), 0);
   const bySpecies = new Map();
   for (const mon of Game.S.mons) {
-    if (!mon?.uid || !Game.DEX[mon.id] || !(mon.level > 0) || Game.can(mon, "region", entry.region)) continue;
+    if (!mon?.uid || !Game.DEX[mon.id] || Number(mon.level) !== 100 || Game.can(mon, "region", entry.region)) continue;
     const value = members.reduce((sum, member) => sum
       + member.team.reduce((total, id) => total + Adventure.counterParts(mon, { id, level: 100, boss: false }).value, 0)
         / member.team.length * (member.champion ? CHAMPION_WEIGHT : 1), 0) / weight;

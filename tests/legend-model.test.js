@@ -281,6 +281,90 @@ test("legend signature：战斗中的易变状态不会让缓存立刻过期", (
   assert.notEqual(model.signature(linkChanged, 250, 2, ["a"], [1]), base);
 });
 
+test("legend signature：只跟踪本次扫描区域的登记队伍", () => {
+  const save = {
+    mons: [{ id: 250, uid: "a", level: 100 }],
+    team: ["a"],
+    eventTeams: {
+      "zone:250": ["a"],
+      "zone:249": ["a"],
+      bloc: ["a"],
+      "league:kanto": ["a"],
+    },
+    dex: { 250: { caught: true } },
+    elite: { 250: { t: 1 } },
+  };
+  const rows = [{ zone: 250 }];
+  const base = model.signature(save, 250, 2, ["a"], [1], rows);
+  assert.equal(model.signature({
+    ...save, eventTeams: { ...save.eventTeams, "zone:249": [] },
+  }, 250, 2, ["a"], [1], rows), base);
+  assert.equal(model.signature({
+    ...save, eventTeams: { ...save.eventTeams, bloc: [] },
+  }, 250, 2, ["a"], [1], rows), base);
+  assert.notEqual(model.signature({
+    ...save, eventTeams: { ...save.eventTeams, "zone:250": [] },
+  }, 250, 2, ["a"], [1], rows), base);
+});
+
+test("legend signatureParts labels scan inputs that can invalidate a cache", () => {
+  const save = {
+    mons: [{ id: 250, uid: "a", level: 100 }],
+    team: ["a"],
+    eventTeams: { "zone:250": ["a"], "zone:249": ["a"] },
+    dex: { 250: { caught: true } },
+  };
+  const rows = [{ zone: 250 }];
+  const parts = model.signatureParts(save, rows);
+  assert.equal(typeof parts["盒子"], "string");
+  assert.equal(typeof parts["区域登记"], "string");
+  const changed = model.signatureParts({
+    ...save, mons: [{ id: 250, uid: "a", level: 99 }],
+  }, rows);
+  assert.notEqual(changed["盒子"], parts["盒子"]);
+});
+
+test("legend signature：培育屋和地下通道只跟踪拥有物种", () => {
+  const save = {
+    mons: [{ id: 250, uid: "a", level: 100 }],
+    team: [],
+    eventTeams: {},
+    dex: {},
+    pension: { mons: [{ mon: { id: 151, uid: "pension", level: 10, hp: 1 } }] },
+    under: { slots: [{ mons: [{ id: 150, uid: "under", level: 10, hp: 1 }] }] },
+  };
+  const leveled = {
+    ...save,
+    pension: { mons: [{ mon: { id: 151, uid: "pension", level: 99, hp: 0 } }] },
+    under: { slots: [{ mons: [{ id: 150, uid: "under", level: 99, hp: 0 }] }] },
+  };
+  assert.equal(model.signature(leveled, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+  assert.equal(model.signatureParts(leveled, []).培育屋, model.signatureParts(save, []).培育屋);
+  const species = {
+    ...save,
+    pension: { mons: [{ mon: { id: 152, uid: "pension", level: 10, hp: 1 } }] },
+  };
+  assert.notEqual(model.signature(species, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+});
+
+test("legend signature：只跟踪满级盒子", () => {
+  const save = {
+    mons: [{ id: 250, uid: "a", level: 100 }, { id: 6, uid: "b", level: 90 }],
+    team: [],
+    eventTeams: {},
+    dex: {},
+  };
+  const low = { ...save, mons: [save.mons[0], { ...save.mons[1], level: 95 }] };
+  assert.equal(model.signature(low, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+  const maxed = { ...save, mons: [save.mons[0], { ...save.mons[1], level: 100 }] };
+  assert.notEqual(model.signature(maxed, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+  const changed = { ...save, mons: [{ ...save.mons[0], rank: 4 }, save.mons[1]] };
+  assert.notEqual(model.signature(changed, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+  const lowOnly = { ...save, mons: [{ id: 6, uid: "b", level: 90 }] };
+  const lowChanged = { ...save, mons: [{ id: 6, uid: "b", level: 95 }] };
+  assert.equal(model.signature(lowOnly, 250, 2, ["a"], [1]), model.signature(lowChanged, 250, 2, ["a"], [1]));
+});
+
 const candidateSave = {
   mons: [
     { uid: "water", id: 382, level: 100, rank: 5 },
@@ -310,6 +394,17 @@ test("legend candidates：返回指定数量的不同队伍，每队至多一只
   }
   assert.deepEqual(model.candidates(candidateSave, 250, 2, 3), teams);
   assert.deepEqual(candidateSave, snapshot);
+});
+
+test("legend candidates：非 100 级个体不进入候选", () => {
+  const mons = [
+    { uid: "maxed", id: 6, level: 100, rank: 5 },
+    { uid: "low", id: 149, level: 99, rank: 5 },
+  ];
+  const teams = model.candidates({ mons }, 250, 2, 1);
+  assert.ok(teams.length > 0);
+  assert.ok(teams.every(({ team }) => team.every(mon => mon.uid === "maxed")));
+  assert.deepEqual(model.candidates({ mons: [{ uid: "low", id: 149, level: 99, rank: 5 }] }, 250, 2, 1), []);
 });
 
 test("legend candidates：合法成员不足 6 只时保留实际可组成的队伍", () => {

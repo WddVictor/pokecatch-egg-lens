@@ -63,6 +63,7 @@
     const regions = new Map((data.dailyRegions || []).map((region) => [region.key, region]));
     const teamRulesOf = teamRules.create({ data, distinguishShiny: false });
     const saveSignature = saveSignatureModule.create({ data });
+    const stable = value => JSON.stringify(value, saveSignature.sortKeys);
 
     function ownedIds(save) {
       const pension = list(save.pension?.mons).map((slot) => slot?.mon);
@@ -262,7 +263,7 @@
       const burst = configuredMove(zone.burst, enemy);
       const shinyBonusOf = battle.ownedShinyBonus?.(save.dex);
 
-      return eligible(save, zone.id).map((mon) => {
+      return eligible(save, zone.id).filter(mon => Number(mon.level) === 100).map((mon) => {
         const entry = dex[mon.id];
         const shinyBonus = shinyBonusOf?.(mon);
         const rank = Math.max(0, Math.min(data.config.rankMax, Math.trunc(mon.rank) || 0));
@@ -389,13 +390,44 @@
       return { team: team.slice(0, TEAM_SIZE), source, warnings };
     }
 
-    function signature(save = {}, zone, tier, order, seeds) {
+    function normalizedSave(save = {}, rows) {
+      const zones = Array.isArray(rows) ? new Set(rows.map(row => `zone:${Number(row.zone)}`)) : null;
       const eventTeams = Object.fromEntries(Object.entries(save.eventTeams || {})
-        .filter(([key, team]) => /^zone:\d+$/.test(key) && Array.isArray(team) && team.length));
+        .filter(([key, team]) => /^zone:\d+$/.test(key) && Array.isArray(team) && team.length)
+        .filter(([key]) => !zones || zones.has(key)));
       const dex = Object.fromEntries(Object.entries(save.dex || {}).map(([id, entry]) => [id, {
         caught: Boolean(entry?.caught), shiny: Boolean(entry?.shiny),
       }]));
-      return saveSignature.signature({ ...save, eventTeams, dex }, [zone, tier, order, seeds]);
+      const pension = { mons: list(save.pension?.mons).flatMap(({ mon }) =>
+        mon?.id == null ? [] : [{ mon: { id: mon.id } }]) };
+      const under = { slots: list(save.under?.slots).map(slot => ({
+        mons: list(slot?.mons).flatMap(mon => mon?.id == null ? [] : [{ id: mon.id }]),
+      })) };
+      return { ...save, mons: trackedMons(save), eventTeams, dex, pension, under };
+    }
+
+    function trackedMons(save = {}) {
+      const all = list(save.mons);
+      const maxed = all.filter(mon => Number(mon?.level) === 100);
+      return [...maxed].sort((left, right) =>
+        String(left.uid ?? left.id ?? "").localeCompare(String(right.uid ?? right.id ?? "")));
+    }
+
+    function signature(save = {}, zone, tier, order, seeds, rows) {
+      return saveSignature.signature(normalizedSave(save, rows), [zone, tier, order, seeds]);
+    }
+
+    function signatureParts(save = {}, rows) {
+      const saved = saveSignature.save(normalizedSave(save, rows));
+      return {
+        "盒子": stable(saved.mons),
+        "队伍": stable(saved.team),
+        "区域登记": stable(saved.eventTeams),
+        "图鉴": stable(saved.dex),
+        "连线": stable(saved.link),
+        "培育屋": stable(saved.pension),
+        "地下通道": stable(saved.under),
+      };
     }
 
     function rotationKey(rows = []) {
@@ -411,7 +443,7 @@
       return JSON.stringify([Math.floor(asOf / weatherSlotMs), expired, trainer, roam, travel, signature(save)], saveSignature.sortKeys);
     }
 
-    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, rotationKey, simulationSignature, legendFillBlock };
+    return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, signatureParts, rotationKey, simulationSignature, legendFillBlock };
   }
 
   let defaultModel;

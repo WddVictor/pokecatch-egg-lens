@@ -291,6 +291,7 @@ test("client Optimiser keeps the higher-scoring shiny variant of one species", a
   const mons = [
     { id: 76, uid: "normal", level: 100, shiny: false },
     { id: 76, uid: "shiny", level: 100, shiny: true },
+    { id: 94, uid: "low", level: 99 },
     ...[248, 409, 526, 369, 377].map(id => ({ id, uid: `mon-${id}`, level: 100 })),
   ];
   const game = {
@@ -306,8 +307,15 @@ test("client Optimiser keeps the higher-scoring shiny variant of one species", a
       stopSaving() {},
     },
     Adventure: {
-      counterParts: mon => ({ value: mon.uid === "shiny" ? 10 : mon.uid === "normal" ? 1 : 5, dot: 0, para: 0 }),
-      counterTeam: pool => pool.slice(0, 6).map(mon => mon.uid),
+      counterParts: mon => ({
+        value: mon.uid === "shiny" ? 10 : mon.uid === "normal" ? 1 : mon.uid === "low" ? 100 : 5,
+        dot: 0, para: 0,
+      }),
+      counterTeam: pool => {
+        assert.equal(pool.some(mon => mon.uid === "low"), false);
+        assert.ok(pool.every(mon => Number(mon.level) >= 100));
+        return pool.slice(0, 6).map(mon => mon.uid);
+      },
     },
   };
   const engine = {

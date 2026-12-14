@@ -21,6 +21,26 @@ test("版本：manifest 与 README 一致且遵循 x.y.z", () => {
   assert.match(readme, /刷新或关闭游戏页面会结束运行中的任务/);
 });
 
+test("活动推荐只按满级候选判断过期，当前队评估会跟踪实际成员", () => {
+  const data = require("../battle-data.js");
+  const recommender = require("../recommend.js").create({ data, battle: require("../battle-model.js").create(data) });
+  const signature = require("../save-signature.js").create({ data });
+  const functions = vm.createContext({ recommender, saveSignatureOf: () => signature });
+  vm.runInContext(content.slice(content.indexOf("  function recommendSignature("), content.indexOf("  function recommendModel(")), functions);
+  const save = {
+    mons: [{ uid: "maxed", id: 25, level: 100 }, { uid: "training", id: 6, level: 98 }],
+    eventTeams: { bloc: ["training"] },
+  };
+  const before = { save };
+  const recommendation = functions.recommendSignature(before);
+  const current = functions.currentRecommendSignature(before);
+  save.mons[1].level = 99;
+  assert.equal(functions.recommendSignature(before), recommendation);
+  assert.notEqual(functions.currentRecommendSignature(before), current);
+  save.mons[1].level = 100;
+  assert.notEqual(functions.recommendSignature(before), recommendation);
+});
+
 test("wiring：助手拖柄接入位置模型且保留按钮点击", () => {
   const scripts = manifest.content_scripts[0].js;
   assert.ok(scripts.indexOf("positioner.js") >= 0);
@@ -543,7 +563,9 @@ test("wiring：传说填入使用面板内确认并保留跳过确认的提交�
 test("wiring：传说结果使用 chrome.storage.local 持久化并按存档签名恢复", () => {
   assert.match(content, /legendCacheV1/);
   assert.match(content, /cache: legendStorage/);
-  assert.match(content, /signature: .*legendModel\.signature\(save\).*legendModel\.rotationKey\(rows\)/);
+  assert.match(content, /signature: \(save, _asOf, rows\)/);
+  assert.match(content, /legendModel\.signature\(save, undefined, undefined, undefined, undefined, rows\)/);
+  assert.match(content, /legendModel\.rotationKey\(rows\)/);
   assert.match(content, /legendStorage\.set\(\{ legendCacheV1: data \}\)/);
 });
 
@@ -1675,8 +1697,9 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
       PokecatchLegendController: { create: options => { contextOptions = options; return {}; } },
     },
   });
-  assert.match(contextOptions.signature({}, 123), /1234567890:environment:123/);
-  assert.notEqual(contextOptions.signature({}, 123), contextOptions.signature({}, 456));
+  assert.match(contextOptions.signature({}, 123).key, /1234567890:environment:123/);
+  assert.notEqual(contextOptions.signature({}, 123).key, contextOptions.signature({}, 456).key);
+  assert.equal(contextOptions.signature({}, 123).parts["游戏版本"], "1234567890");
 });
 
 test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫描或触发其他标签", async () => {

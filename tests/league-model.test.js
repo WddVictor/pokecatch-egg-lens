@@ -103,6 +103,82 @@ test("signatures track simulation inputs and remain stable across object key ord
   assert.notEqual(sim, model.simulationSignature({ ...input, trainer: { level: 2 } }, 10000));
 });
 
+test("signatures ignore registration teams from other modes", () => {
+  const model = create({ data });
+  const input = save();
+  const unrelated = {
+    ...input,
+    eventTeams: {
+      bloc: ["a"],
+      candy: ["b"],
+      "under:0": ["c"],
+      "zone:250": ["d"],
+    },
+  };
+  assert.equal(
+    model.signature(unrelated, "kanto", 1, ["a"], [1]),
+    model.signature(input, "kanto", 1, ["a"], [1]),
+  );
+  assert.equal(model.simulationSignature(unrelated, 10000), model.simulationSignature(input, 10000));
+  const registered = { ...input, eventTeams: { "league:kanto": ["b"] } };
+  assert.notEqual(
+    model.signature(registered, "kanto", 1, ["a"], [1]),
+    model.signature(input, "kanto", 1, ["a"], [1]),
+  );
+  assert.notEqual(model.simulationSignature(registered, 10000), model.simulationSignature(input, 10000));
+});
+
+test("simulationParts labels simulation inputs that can invalidate a scan", () => {
+  const model = create({ data });
+  const input = save();
+  const parts = model.simulationParts(input, 10000);
+  assert.equal(typeof parts["盒子"], "string");
+  assert.equal(typeof parts["联盟登记"], "string");
+  assert.equal(typeof parts["四天王进度"], "string");
+  const changed = model.simulationParts({
+    ...input,
+    mons: [mon(445, "a", { level: 99 }), ...input.mons.slice(1)],
+  }, 10000);
+  assert.notEqual(changed["盒子"], parts["盒子"]);
+});
+
+test("pension and underground changes do not invalidate league simulations", () => {
+  const model = create({ data });
+  const input = save({
+    pension: { mons: [{ mon: { id: 1, uid: "pension", level: 10, hp: 1 } }] },
+    under: { slots: [{ mons: [{ id: 2, uid: "under", level: 10, hp: 1 }] }] },
+  });
+  const leveled = save({
+    mons: input.mons,
+    team: input.team,
+    pension: { mons: [{ mon: { id: 1, uid: "pension", level: 99, hp: 0 } }] },
+    under: { slots: [{ mons: [{ id: 2, uid: "under", level: 99, hp: 0 }] }] },
+  });
+  assert.equal(
+    model.signature(leveled, "kanto", 1, ["a"], [1]),
+    model.signature(input, "kanto", 1, ["a"], [1]),
+  );
+  assert.equal(model.simulationSignature(leveled, 10000), model.simulationSignature(input, 10000));
+  const parts = model.simulationParts(input, 10000);
+  assert.equal(parts["培育屋"], undefined);
+  assert.equal(parts["地下通道"], undefined);
+});
+
+test("box signatures track only level-100 mons", () => {
+  const model = create({ data });
+  const base = save({ mons: [mon(445, "a", { level: 100 }), mon(448, "b", { level: 90 })] });
+  const low = save({ mons: [mon(445, "a", { level: 100 }), mon(448, "b", { level: 95 })] });
+  assert.equal(model.signature(base, "kanto", 1, ["a"], [1]), model.signature(low, "kanto", 1, ["a"], [1]));
+  assert.equal(model.simulationSignature(base, 10000), model.simulationSignature(low, 10000));
+  const maxed = save({ mons: [mon(445, "a", { level: 100 }), mon(448, "b", { level: 100 })] });
+  assert.notEqual(model.signature(base, "kanto", 1, ["a"], [1]), model.signature(maxed, "kanto", 1, ["a"], [1]));
+  const changed = save({ mons: [mon(445, "a", { level: 100, rank: 4 }), mon(448, "b", { level: 90 })] });
+  assert.notEqual(model.signature(base, "kanto", 1, ["a"], [1]), model.signature(changed, "kanto", 1, ["a"], [1]));
+  const lowOnly = save({ mons: [mon(445, "a", { level: 90 })] });
+  const lowChanged = save({ mons: [mon(445, "a", { level: 95 })] });
+  assert.equal(model.signature(lowOnly, "kanto", 1, ["a"], [1]), model.signature(lowChanged, "kanto", 1, ["a"], [1]));
+});
+
 for (const [name, signature] of [
   ["signature", (model, input) => model.signature(input, "kanto", 1, ["a"], [1])],
   ["simulationSignature", (model, input) => model.simulationSignature(input, 10000)],

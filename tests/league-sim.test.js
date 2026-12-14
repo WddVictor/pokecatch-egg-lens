@@ -284,6 +284,7 @@ test("league sim：候选评分覆盖成员完整队伍，冠军权重为二并�
   const request = makeLeagueRequest("unova", 1, [445, 448, 373, 376, 149, 94, 445]);
   request.save.mons[0].rank = 0;
   request.save.mons.at(-1).shiny = true;
+  request.save.mons.push({ id: 248, uid: "u7", level: 99, rank: 5 });
   request.regions = [{ region: "unova", tier: 1, teams: [], generate: "client", candidates: 1 }];
   const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
   const { Adventure, Game } = engine.game;
@@ -306,6 +307,8 @@ test("league sim：候选评分覆盖成员完整队伍，冠军权重为二并�
     assert.equal(size, 6);
     assert.equal(legends, 1);
     assert.equal(pool.some(mon => mon.uid === "u0"), false);
+    assert.equal(pool.some(mon => mon.uid === "u7"), false);
+    assert.ok(pool.every(mon => Number(mon.level) >= 100));
     assert.ok(Math.abs(pool.find(mon => mon.uid === "u6").value - expectedValue) < 1e-10);
     return counterTeam(pool, size, legends);
   };

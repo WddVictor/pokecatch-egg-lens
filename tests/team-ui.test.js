@@ -54,6 +54,19 @@ test("team-ui：状态行统一 tone、错误和取消入口", () => {
   assert.match(running, /data-team-cancel="league"/);
 });
 
+test("team-ui：过期状态列出具体变化项", () => {
+  const panel = components.recommendPanel({
+    tab: "league",
+    status: "ready",
+    at: 1000,
+    stale: true,
+    staleParts: ["盒子", "推荐队数（1→2）"],
+  });
+  assert.match(panel, /模拟条件已变化：盒子、推荐队数（1→2），结果已过期/);
+  const generic = components.recommendPanel({ tab: "league", status: "ready", at: 1000, stale: true });
+  assert.match(generic, /模拟条件已变化，结果已过期/);
+});
+
 test("team-ui：五个标签推荐结果先于折叠详情", () => {
   const team = Array.from({ length: 6 }, (_, index) => ({
     uid: `mon-${index}`, id: 25, name: "皮卡丘", level: 100,

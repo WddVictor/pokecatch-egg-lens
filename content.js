@@ -117,7 +117,14 @@
     const controller = self.PokecatchLegendController.create({
       targets: leagueModel.targets,
       retainHistory: true,
-      signature: (save, asOf) => `${gameBuild()}:${leagueModel.simulationSignature(save, asOf ?? Date.now())}`,
+      signature: (save, asOf) => {
+        const at = asOf ?? Date.now();
+        const build = gameBuild();
+        return {
+          key: `${build}:${leagueModel.simulationSignature(save, at)}`,
+          parts: { "游戏版本": build, ...(leagueModel.simulationParts?.(save, at) || {}) },
+        };
+      },
       computeScan: async (save, settings, publish, options) => resultsOf(await computeLeagueScan(save, settings,
         publishTo(publish), { ...options, cached: resultsOf(options.cached, false) }), true),
       computeZone: async (save, region, tier, settings, publish, options) => resultOf(
@@ -160,7 +167,18 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
-    signature: (save, _asOf, rows) => `${gameBuild()}:${legendModel.signature(save)}${legendModel.rotationKey(rows)}`,
+    signature: (save, _asOf, rows) => {
+      const build = gameBuild();
+      const rotation = legendModel.rotationKey(rows);
+      return {
+        key: `${build}:${legendModel.signature(save, undefined, undefined, undefined, undefined, rows)}${rotation}`,
+        parts: {
+          "游戏版本": build,
+          ...(legendModel.signatureParts?.(save, rows) || {}),
+          ...(rotation ? { "首领轮换": rotation } : {}),
+        },
+      };
+    },
     computeScan: computeLegendScan,
     computeZone: computeLegendZone,
     storage: legendStorage ? {
@@ -3122,16 +3140,18 @@
     };
   }
 
-  function recommendSignature(context) {
+  function recommendSignature(context, roster) {
     const signature = saveSignatureOf();
     const shinyDex = signature
       ? signature.shinyIds(context?.save?.dex)
       : Object.entries(context?.save?.dex || {})
         .filter(([, entry]) => entry?.shiny)
         .map(([id]) => id).join(",");
+    const tracked = roster ?? recommender.candidateMons(context?.save).sort((left, right) =>
+      String(left.uid ?? left.id).localeCompare(String(right.uid ?? right.id)));
     const mons = signature
-      ? JSON.stringify(signature.mons(context?.save?.mons))
-      : (context?.save?.mons || []).map((mon) => JSON.stringify([
+      ? JSON.stringify(signature.mons(tracked))
+      : tracked.map((mon) => JSON.stringify([
         mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
         mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
       ])).join("|");
@@ -3144,6 +3164,13 @@
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, shinyDex, mons,
     ].join(";");
+  }
+
+  function currentRecommendSignature(context) {
+    return recommendSignature(context, [
+      ...recommender.currentTeam(context?.save, "candy"),
+      ...recommender.currentTeam(context?.save, "bloc"),
+    ]);
   }
 
   function recommendModel(save) {
@@ -3160,7 +3187,7 @@
       context,
       current: currentRecommend,
       currentStatus: currentRecommendStatus,
-      currentStale: !!currentRecommend && currentRecommendKey !== recommendSignature(context),
+      currentStale: !!currentRecommend && currentRecommendKey !== currentRecommendSignature(context),
       fillStatus,
       jobs: teamJobCenter.snapshot().jobs,
       job: teamJobCenter.forTab(recommendTab),
@@ -3973,7 +4000,7 @@
     return ready;
   }
 
-  function computeCurrent(save, context, key = recommendSignature(context)) {
+  function computeCurrent(save, context, key = currentRecommendSignature(context)) {
     currentRecommendStatus = "computing";
     renderRecommend(save);
     currentRecommend = recommender.current(save, context);
@@ -3987,7 +4014,7 @@
     if (teamJobCenter.forTab(tab)?.status === "running") return;
     const save = readSave();
     const context = readRecommendContext(save);
-    const key = recommendSignature(context);
+    const key = currentRecommendSignature(context);
     if (!force && key === currentRecommendKey && currentRecommend) return;
     await runTeamJob(tab, {
       label: "当前队伍",

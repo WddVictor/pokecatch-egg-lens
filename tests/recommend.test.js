@@ -6,13 +6,13 @@ const recommend = require("../recommend.js").create({ data, battle, regions: { k
 
 const save = {
   mons: [
-    { uid: "water", id: 7, level: 60, rank: 0 },
-    { uid: "fire", id: 4, level: 60, rank: 0 },
-    { uid: "grass", id: 1, level: 60, rank: 0 },
-    { uid: "mouse", id: 25, level: 60, rank: 0 },
-    { uid: "bird", id: 16, level: 60, rank: 0 },
-    { uid: "rat", id: 19, level: 60, rank: 0 },
-    { uid: "cat", id: 52, level: 60, rank: 0 },
+    { uid: "water", id: 7, level: 100, rank: 0 },
+    { uid: "fire", id: 4, level: 100, rank: 0 },
+    { uid: "grass", id: 1, level: 100, rank: 0 },
+    { uid: "mouse", id: 25, level: 100, rank: 0 },
+    { uid: "bird", id: 16, level: 100, rank: 0 },
+    { uid: "rat", id: 19, level: 100, rank: 0 },
+    { uid: "cat", id: 52, level: 100, rank: 0 },
   ],
   dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {},
 };
@@ -38,6 +38,26 @@ test("candy：缺少当天状态时不推荐", async () => {
   const result = await recommend.candy(save, null);
   assert.equal(result.ok, false);
   assert.equal(result.reason, "no-day");
+});
+
+test("candy/bloc：候选池只使用 100 级个体", async () => {
+  const roster = {
+    mons: [
+      { uid: "maxed", id: 25, level: 100, rank: 0 },
+      { uid: "low", id: 6, level: 99, rank: 0 },
+    ],
+    dex: {}, adv: { chapter: 0, unlocked: 0 }, items: {}, eventTeams: { bloc: ["maxed", "low"] },
+  };
+  const day = "2026-12-07";
+  const candy = { day, type: "fire", floor: 1 };
+  const bloc = { day, boss: 143, taste: "spicy" };
+  assert.deepEqual((await recommend.candy(roster, candy)).order, ["maxed"]);
+  assert.deepEqual((await recommend.bloc(roster, bloc)).order, ["maxed"]);
+  assert.deepEqual(recommend.current(roster, { bloc }).bloc.order, ["maxed", "low"]);
+
+  const noMaxed = { ...roster, mons: [roster.mons[1]] };
+  assert.equal((await recommend.candy(noMaxed, candy)).reason, "no-team");
+  assert.equal((await recommend.bloc(noMaxed, bloc)).reason, "no-team");
 });
 
 test("candy：已有进行中的 run 时不推荐", async () => {
@@ -106,7 +126,7 @@ test("candy：评分传入候选与敌人的属性", async () => {
   };
   const fake = require("../recommend.js").create({ data: fakeData, battle: fakeBattle });
   const result = await fake.candy(
-    { mons: [{ uid: "w", id: 1, level: 50 }, { uid: "n", id: 2, level: 50 }], adv: {} },
+    { mons: [{ uid: "w", id: 1, level: 100 }, { uid: "n", id: 2, level: 100 }], adv: {} },
     { day: "2026-12-07", type: "fire", floor: 1 },
   );
   assert.equal(result.ok, true);

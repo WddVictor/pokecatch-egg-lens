@@ -20,9 +20,11 @@
   function create({ computeScan, computeZone, signature, targets = () => [], now = Date.now, storage, cache, onChange, retainHistory = false }) {
     let save = null;
     let saveKey = null;
+    let saveParts = null;
     let targetRows = [];
     let results = {};
     let scanKey = null;
+    let scanParts = null;
     const tierCache = new Map();
     let settings = { seeds: 10, candidates: 1, region: "all" };
     let status = "idle";
@@ -73,6 +75,19 @@
       return `${settings.candidates}:${key}`;
     }
 
+    function contextParts() {
+      if (!saveParts) return null;
+      return { ...saveParts, "推荐队数": String(settings.candidates) };
+    }
+
+    function diffParts(before, after) {
+      if (!before || !after) return [];
+      return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter(key => before[key] !== after[key])
+        .map(key => key === "推荐队数"
+          ? `${key}（${before[key] ?? "?"}→${after[key] ?? "?"}）` : key);
+    }
+
     function cachedEvaluation(entry, key) {
       if (!entry?.result || typeof entry.key !== "string" || entry.key.slice(entry.key.indexOf(":") + 1) !== String(key)
         || !Object.hasOwn(entry.result, "current")) return {};
@@ -119,6 +134,7 @@
       }
       if (!applied) return;
       scanKey = key;
+      scanParts = storedCache.parts && typeof storedCache.parts === "object" ? storedCache.parts : null;
       at = Number.isFinite(storedCache.at) ? storedCache.at : now();
       if (!active) status = "ready";
     }
@@ -144,7 +160,9 @@
         .filter(entry => entry.key === key)
         .map(entry => ({ ...entry, result: forCache(entry.result) }));
       if (!entries.length) return;
-      Promise.resolve(cache.save({ version: 1, at: at ?? now(), entries })).catch(() => {});
+      Promise.resolve(cache.save({
+        version: 1, at: at ?? now(), ...(scanParts ? { parts: scanParts } : {}), entries,
+      })).catch(() => {});
     }
 
     function resultTier(zone, result, rows) {
@@ -167,6 +185,7 @@
     function snapshot() {
       const key = contextKey();
       let stale = scanKey !== null && scanKey !== key;
+      const staleParts = stale ? diffParts(scanParts, contextParts()) : [];
       const scanTiers = new Map(targetRows.filter(row => !row.complete &&
         (settings.region === "all" || row.region === settings.region)).map(row => [String(row.zone), row.nextTier]));
       const resultsByTier = {};
@@ -192,7 +211,7 @@
       const normalized = Object.fromEntries(Object.entries(results)
         .map(([zone, result]) => [zone, displayResult(result)]));
       return { status, targets: targetRows, results: { ...normalized, ...active?.partial }, resultsByTier,
-        staleTeamsByTier, progress, at, stale, error, settings };
+        staleTeamsByTier, progress, at, stale, staleParts, error, settings };
     }
 
     function cancel() {
@@ -227,13 +246,19 @@
 
     function syncSave(nextSave, asOf) {
       const rows = nextSave == null ? [] : targets(nextSave, asOf);
-      const key = nextSave == null ? null : signature(nextSave, asOf, rows);
+      const next = nextSave == null ? null : signature(nextSave, asOf, rows);
+      const info = next && typeof next === "object" && typeof next.key === "string"
+        ? { key: next.key, parts: next.parts || null }
+        : { key: next, parts: null };
       save = nextSave;
       targetRows = rows;
-      if (key !== saveKey) {
-        saveKey = key;
+      if (info.key !== saveKey) {
+        saveKey = info.key;
+        saveParts = info.parts;
         error = null;
         if (!active) status = at === null ? "idle" : "ready";
+      } else if (info.parts) {
+        saveParts = info.parts;
       }
       maybeApplyCache();
     }
@@ -274,7 +299,7 @@
       cancel();
       const startingSave = structuredClone(save);
       const startingKey = saveKey;
-      const runState = { abort: new AbortController(), partial: {}, complete: new Set(), rows: targetRows, key: null };
+      const runState = { abort: new AbortController(), partial: {}, complete: new Set(), rows: targetRows, key: null, parts: null };
       active = runState;
       status = "computing";
       error = null;
@@ -299,6 +324,7 @@
       try {
         if (loadingSettings) await loadingSettings;
         if (active !== runState) return snapshot();
+        runState.parts = contextParts();
         const key = contextKey(startingKey);
         runState.key = key;
         let computed = true;
@@ -318,6 +344,7 @@
           if (active !== runState) return snapshot();
           results = { ...cached, ...runState.partial, ...scanned };
           scanKey = key;
+          scanParts = runState.parts;
           forceCompute = false;
           for (const [zoneKey, entry] of tierCache) {
             if (entry.key !== key && !isHistorical(entry)) tierCache.delete(zoneKey);

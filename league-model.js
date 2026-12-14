@@ -26,6 +26,7 @@
     const dex = data.pokemon;
     const rules = teamRules.create({ data, distinguishShiny: false });
     const saveSignature = saveSignatureModule.create({ data });
+    const stable = value => JSON.stringify(value, saveSignature.sortKeys);
     const legendLimit = data.legendZones.ELITE.LEGENDS;
 
     function targets(save = {}, asOf = Date.now()) {
@@ -113,23 +114,62 @@
       return null;
     }
 
+    function normalizedSave(save = {}) {
+      const eventTeams = Object.fromEntries(Object.entries(save.eventTeams || {})
+        .filter(([key, team]) => /^league:/.test(key) && Array.isArray(team) && team.length));
+      return { ...save, mons: trackedMons(save), eventTeams, pension: [], under: [] };
+    }
+
+    function trackedMons(save = {}) {
+      const all = list(save.mons);
+      const maxed = all.filter(mon => Number(mon?.level) === 100);
+      return [...maxed].sort((left, right) =>
+        String(left.uid ?? left.id ?? "").localeCompare(String(right.uid ?? right.id ?? "")));
+    }
+
     function signature(save = {}, region, tier, order, seeds) {
       const { unlocked, badges, paidLeaders, league } = save.adv || {};
-      return saveSignature.signature(save, [
+      return saveSignature.signature(normalizedSave(save), [
         region, tier, order, seeds,
         { eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league },
       ]);
     }
 
-    function simulationSignature(save = {}, asOf = Date.now()) {
+    function simulationData(save = {}, asOf = Date.now()) {
       const { trainer, roam, travel } = save;
       const expired = Object.entries(roam?.at || {})
         .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
         .map(([id]) => id);
-      return JSON.stringify([Math.floor(asOf / WEATHER_SLOT_MS), expired, trainer, roam, travel, signature(save)], saveSignature.sortKeys);
+      return {
+        hour: Math.floor(asOf / WEATHER_SLOT_MS), expired, trainer, roam, travel, signature: signature(save),
+      };
     }
 
-    return { targets, currentTeam, eligible, signature, simulationSignature, leagueFillBlock };
+    function simulationSignature(save = {}, asOf = Date.now()) {
+      const { hour, expired, trainer, roam, travel, signature: saveKey } = simulationData(save, asOf);
+      return JSON.stringify([hour, expired, trainer, roam, travel, saveKey], saveSignature.sortKeys);
+    }
+
+    function simulationParts(save = {}, asOf = Date.now()) {
+      const { hour, expired, trainer, roam, travel } = simulationData(save, asOf);
+      const saved = saveSignature.save(normalizedSave(save));
+      const { unlocked, badges, paidLeaders, league } = save.adv || {};
+      return {
+        "盒子": stable(saved.mons),
+        "队伍": stable(saved.team),
+        "联盟登记": stable(saved.eventTeams),
+        "图鉴": stable(saved.dex),
+        "连线": stable(saved.link),
+        "四天王进度": stable({ eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league }),
+        "天气时段": String(hour),
+        "漫游到期": stable(expired),
+        "训练家": stable(trainer),
+        "漫游": stable(roam),
+        "旅行": stable(travel),
+      };
+    }
+
+    return { targets, currentTeam, eligible, signature, simulationSignature, simulationParts, leagueFillBlock };
   }
 
   return { create };

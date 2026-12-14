@@ -67,6 +67,29 @@ function fixture(t) {
   return { data, input, output, app, invoke };
 }
 
+test("地下通道单槽和剩余槽位只推荐 100 级个体，单槽仍可评估当前队", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const wire = require("../save-wire.js");
+  const { theme, start, currentTeam, ...input } = data;
+  input.save.under = { best: 100, next: [theme] };
+  input.save.mons = input.save.mons.map(mon => mon.id === 150 ? { ...mon, level: 99 } : mon);
+  function run(options) {
+    const request = normalizeRequest({ ...input, ...options }, wire, requestShape);
+    return solve(request, loadEngine(bundle, request));
+  }
+
+  const single = await run({ theme, start, currentTeam: ["mon-150", ...currentTeam.slice(1)] });
+  assert.deepEqual(single.recommended.team.map(mon => mon.level), [100, 100, 100]);
+  assert.deepEqual(single.current?.team.map(mon => mon.uid), ["mon-150", "mon-4", "mon-7"]);
+  const remaining = await run({ mode: "remaining" });
+  assert.deepEqual(remaining.plan.slots[0].team.map(mon => mon.level), [100, 100, 100]);
+
+  input.save.mons = input.save.mons.map(mon => mon.id === 25 || mon.id === 7 ? { ...mon, level: 99 } : mon);
+  assert.deepEqual((await run({ mode: "remaining" })).plan.slots, []);
+});
+
 function nativeCacheRun(cliDir, bundles, request) {
   const call = spawnSync(process.execPath, [cliDir, "--native", "--cache", bundles], {
     input: frame(request), encoding: "buffer", timeout: 15000,
