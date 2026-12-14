@@ -132,6 +132,29 @@ function tasteMax(mon) {
   return values.length ? Math.max(...values) : 0;
 }
 
+const TASTE_STAT_NAMES = {
+  atk: "物攻",
+  def: "物防",
+  spa: "特攻",
+  spd: "特防",
+  spe: "速度",
+};
+const STAT_BY_FLAVOR = {
+  spicy: "atk",
+  sour: "def",
+  dry: "spa",
+  bitter: "spd",
+  sweet: "spe",
+};
+
+function tasteLiked(mon) {
+  const entries = Object.entries(mon?.taste?.up || {})
+    .map(([stat, value]) => [stat, Number(value)])
+    .filter(([, value]) => Number.isFinite(value) && value > 0)
+    .sort((left, right) => right[1] - left[1]);
+  return entries[0]?.[0] || null;
+}
+
 function dexStatus(save, id) {
   const entry = save.dex?.[String(id)];
   if (entry?.caught) return "曾经拥有";
@@ -143,8 +166,20 @@ function upgradeDone(mon, upgrade) {
   if (!mon) return false;
   if (upgrade.kind === "level") return mon.level >= upgrade.target;
   if (upgrade.kind === "rank") return mon.rank >= upgrade.target;
-  if (upgrade.kind === "taste-open") return Object.keys(mon.taste?.up || {}).length > 0;
-  if (upgrade.kind === "taste") return tasteMax(mon) >= upgrade.target;
+  if (upgrade.kind === "taste-open") {
+    if (!Object.keys(mon.taste?.up || {}).length) return false;
+    if (upgrade.liked && !(Number(mon.taste?.up?.[upgrade.liked]) > 0)) return false;
+    if (upgrade.disliked && mon.taste?.h !== upgrade.disliked) return false;
+    return true;
+  }
+  if (upgrade.kind === "taste") {
+    const stat = STAT_BY_FLAVOR[upgrade.flavor];
+    if (stat) {
+      return Number(mon.taste?.up?.[stat] || 0) >= upgrade.target
+        && mon.taste?.h !== stat;
+    }
+    return tasteMax(mon) >= upgrade.target;
+  }
   return false;
 }
 
@@ -196,7 +231,14 @@ function buildPlan(save, routeData = route) {
       name: nameOf(upgrade.id),
       done: upgradeDone(mon, upgrade),
       have: mon
-        ? { level: mon.level, rank: mon.rank, taste: tasteMax(mon), source: mon.source }
+        ? {
+            level: mon.level,
+            rank: mon.rank,
+            taste: tasteMax(mon),
+            liked: tasteLiked(mon),
+            disliked: mon.taste?.h || null,
+            source: mon.source,
+          }
         : null,
     };
   });
@@ -695,7 +737,21 @@ function renderMarkdown(plan) {
     lines.push("### 第 1 章 11 项养成");
     for (const upgrade of ch1.upgrades) {
       const have = upgrade.have
-        ? `当前 Lv${upgrade.have.level} R${upgrade.have.rank}${upgrade.have.taste ? ` · 口味 +${upgrade.have.taste.toFixed(1)}%` : ""}`
+        ? `当前 Lv${upgrade.have.level} R${upgrade.have.rank}${
+            upgrade.have.taste
+              ? ` · 口味 +${upgrade.have.taste.toFixed(1)}%${
+                  upgrade.have.liked
+                    ? `（${TASTE_STAT_NAMES[upgrade.have.liked] || upgrade.have.liked}${
+                        upgrade.have.disliked
+                          ? `；讨厌${
+                              TASTE_STAT_NAMES[upgrade.have.disliked] || upgrade.have.disliked
+                            }`
+                          : ""
+                      }）`
+                    : ""
+                }`
+              : ""
+          }`
         : "未持有";
       lines.push(`- ${upgrade.done ? "✓" : "✗"} ${upgrade.label}（${have}）`);
     }

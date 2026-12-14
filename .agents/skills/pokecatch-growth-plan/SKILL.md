@@ -1,6 +1,6 @@
 ---
 name: pokecatch-growth-plan
-description: Use when the user asks where their PokeCatch box is on the growth route, what to do next, or for a growth plan based on their current save.
+description: Use when the user asks where their PokeCatch box is on the growth route, what to do next, a growth plan from their current save, or which 开口味 draw matches a desired taste pair.
 ---
 
 # PokeCatch Growth Plan
@@ -35,6 +35,40 @@ node .agents/skills/pokecatch-growth-plan/scripts/plan.cjs --json
 `--check` only reports the current client/guide fingerprints. The normal
 report also fetches and compiles the latest route. `--no-check` reuses the
 existing compiled artifact offline.
+
+## Taste draws
+
+Use the taste planner when the user asks how many Rainbow Pokéblocks are
+needed for a desired liked/disliked pair, or which draw gives the guide's
+pair. It reads the same save sources as the plan:
+
+```sh
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --id 382
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --uid mx8uh158unto2l
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡 --want 特攻,物攻
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡 --want spa,atk --json
+node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡 --save /tmp/save.json
+```
+
+The defaults use the guide's `tastePairs` for the species. `--want` adds (or
+overrides with) the user's own pair; both targets are printed when they differ.
+The report gives:
+
+- the next few draws;
+- the first draw whose **liked and disliked** stats both match;
+- the first draw whose **disliked** stat matches; after that draw, feeding the
+  desired liked flavor shifts the liked stat without changing the disliked
+  stat, and the report prints the feed count and final taste;
+- the first draw whose liked stat matches, when useful.
+
+The seed is fixed by the trainer plus the individual's `uid` and taste-draw
+count (`td`). Reloading does not reroll it. Colored Pokéblocks only change the
+liked stat; only a Rainbow Pokéblock redraws liked and disliked.
+
+The first Rainbow draw's liked stat is only the starting liked stat. When the
+disliked stat already matches the target, do not tell the player to reroll:
+report the feed path and the final taste after feeding the desired flavor.
 
 ## Data freshness
 
@@ -94,6 +128,26 @@ The script counts only current owned containers (`mons`, `under.slots`,
 `pension`, and trade containers). The PC grid may show rank chips from
 historical raid or zone teams; those are not treated as owned R5 individuals.
 
+## Term check before output
+
+Before sending any reply, re-read the draft and verify the meaning of every
+species name, stat, flavor, rank, and item term against the script output or
+the exported maps (`nameOf`, `STAT_NAMES`, `FLAVOR_NAMES`). Never translate
+internal keys or raw JSON fields by memory, and never summarize a raw-key
+working script without mapping each key through those maps.
+
+| key | stat | flavor |
+|---|---|---|
+| `atk` | 物攻 | 辣味 (`spicy`) |
+| `def` | 物防 | 酸味 (`sour`) |
+| `spa` | 特攻 | 涩味 (`dry`) |
+| `spd` | 特防 | 苦味 (`bitter`) |
+| `spe` | 速度 | 甜味 (`sweet`) |
+
+`spd` is 特防, not 速度; `spe` is 速度. `dry` is 涩味 and raises 特攻.
+`taste.cjs --json` includes `*Label` fields and `currentLabel`; copy those
+labels or the text output instead of translating raw keys yourself.
+
 ## Output
 
 The default is a short report:
@@ -107,6 +161,7 @@ The default is a short report:
 
 Use `--full` for the complete seven-chapter table, R2+ list, core-54 missing
 list, and chapter 1 upgrade checklist. Use `--json` for structured output.
+The taste planner prints the same numbers in text or `--json`.
 
 ## Guardrails
 
@@ -118,14 +173,19 @@ list, and chapter 1 upgrade checklist. Use `--json` for structured output.
 - Never hand-edit `tmp/growth-route.json`; it is rebuilt from the latest guide.
 - If the guide changes, do not patch data by hand. Re-run the default command
   so the artifact is recompiled, then run the tests below.
+- Before reporting, apply the Term check before output section to every draft.
+  If a draft contains a raw stat/flavor key or an untranslated abbreviation,
+  replace it with the verified Chinese term or rerun the script.
 
 ## Verify
 
 ```sh
-TZ=Asia/Shanghai node --test tests/growth-plan.test.js
+TZ=Asia/Shanghai node --test tests/growth-plan.test.js tests/growth-guide-route.test.js tests/taste-plan.test.js
 ```
 
 The test covers generic ID-to-name resolution through `data.js`,
 per-individual R5 detection, the chapter 1 upgrade count, the Genesect
 cartridge blocker, the brief report shape, and the guide-data fingerprint
-normalization.
+normalization. The taste test covers the fixed draw sequence, perfect vs
+only-disliked draws, Chinese/English pair parsing, and feeding the desired
+flavor without changing the disliked stat.

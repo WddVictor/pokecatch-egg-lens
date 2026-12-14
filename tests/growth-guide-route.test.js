@@ -47,14 +47,18 @@ test("buildRouteFromGuide rebuilds chapters, upgrades, cartridges and block gate
     id: 382,
     kind: "taste-open",
     target: 0,
+    liked: "spa",
+    disliked: "atk",
     label: "盖欧卡 开口味（+特攻）",
   });
   assert.deepEqual(route.ch1Upgrades[1], {
     id: 382,
     kind: "taste",
     target: 20,
+    flavor: "dry",
     label: "盖欧卡 涩味 +20.0%",
   });
+  assert.deepEqual(route.tastePairs, { 382: ["spa", "atk"] });
   assert.deepEqual(route.cartridges, {
     fire: { id: 649, tier: 1 },
     water: { id: 649, tier: 2 },

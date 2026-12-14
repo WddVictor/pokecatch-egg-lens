@@ -45,6 +45,7 @@ function makeGuide({ firstClears = 31, titleSuffix = "" } = {}) {
     },
     stages,
     actions,
+    tastePairs: { 382: ["spa", "atk"] },
     gates: [
       { id: 64903, foeId: 649, tier: 1, nameZh: "盖诺赛克特（火焰卡带）" },
       { id: 64901, foeId: 649, tier: 2, nameZh: "盖诺赛克特（水流卡带）" },

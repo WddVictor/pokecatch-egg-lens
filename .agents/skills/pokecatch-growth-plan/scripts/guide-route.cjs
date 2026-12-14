@@ -66,14 +66,24 @@ function chapterUpgradeLabel(action, target) {
   return `${action.nameZh} ${action.kind}`;
 }
 
-function chapterUpgrade(action) {
+function chapterUpgrade(action, tastePairs = {}) {
   if (action.kind === "taste") {
     const target =
       action.tasteKind === "open" ? 0 : Math.round(numberFromLabel(action.toLabel));
+    const open = action.tasteKind === "open";
+    const pair = tastePairs[String(action.id)] || [];
     return {
       id: action.id,
-      kind: action.tasteKind === "open" ? "taste-open" : "taste",
+      kind: open ? "taste-open" : "taste",
       target,
+      ...(open
+        ? {
+            liked: action.main || pair[0] || null,
+            ...(action.bad || action.disliked || pair[1]
+              ? { disliked: action.bad || action.disliked || pair[1] }
+              : {}),
+          }
+        : { flavor: String(action.ref || "").split("_")[0] || null }),
       label: chapterUpgradeLabel(action, target),
     };
   }
@@ -127,7 +137,7 @@ function buildRouteFromGuide(guide) {
   if (start < 0 || end < start) throw new Error("无法定位第 1 章动作区间");
   const ch1Upgrades = actions
     .slice(start, end + 1)
-    .map(chapterUpgrade)
+    .map((action) => chapterUpgrade(action, guide.tastePairs))
     .filter(Boolean);
   if (ch1Upgrades.length !== 11) {
     throw new Error(`第 1 章养成动作应为 11 项，实际 ${ch1Upgrades.length} 项`);
@@ -192,6 +202,7 @@ function buildRouteFromGuide(guide) {
     chapters,
     ch1Upgrades,
     cartridges,
+    tastePairs: guide.tastePairs || {},
     keyCarries,
     eliteLeagueTotal: Number(guide.baseline.eliteLeagueTotal),
     bloc: {
@@ -217,7 +228,11 @@ function routeSemantics(route) {
       id: upgrade.id,
       kind: upgrade.kind,
       target: upgrade.target,
+      liked: upgrade.liked,
+      disliked: upgrade.disliked,
+      flavor: upgrade.flavor,
     })),
+    tastePairs: route.tastePairs || {},
     cartridges: route.cartridges,
     keyCarries: route.keyCarries,
     eliteLeagueTotal: route.eliteLeagueTotal,

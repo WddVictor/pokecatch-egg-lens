@@ -110,6 +110,29 @@ test("growth plan reports chapter 1 upgrades and chapter 3 Genesect blocker", ()
   assert.equal(plan.core.missing.some((entry) => entry.id === 649), true);
 });
 
+test("taste-open checks the liked stat and taste feed blocks the disliked flavor", () => {
+  const save = syntheticSave();
+  const kyogre = save.mons.find((entry) => entry.id === 382);
+
+  kyogre.taste = { h: "spa", up: { atk: 9.0377 } };
+  let plan = buildPlan(save, ROUTE);
+  assert.equal(plan.chapters[0].upgrades[0].done, false);
+  assert.equal(plan.chapters[0].upgrades[1].done, false);
+
+  kyogre.taste = { h: "atk", up: { spa: 9.0377 } };
+  plan = buildPlan(save, ROUTE);
+  assert.equal(plan.chapters[0].upgrades[0].done, true);
+  assert.equal(plan.chapters[0].upgrades[1].done, false);
+
+  kyogre.taste = { h: "spe", up: { spa: 9.0377 } };
+  plan = buildPlan(save, ROUTE);
+  assert.equal(plan.chapters[0].upgrades[0].done, false);
+
+  kyogre.taste = { h: "atk", up: { spa: 20 } };
+  plan = buildPlan(save, ROUTE);
+  assert.equal(plan.chapters[0].upgrades[1].done, true);
+});
+
 test("growth plan recommends hard gates and renders a brief report", () => {
   const plan = buildPlan(syntheticSave(), ROUTE);
   const titles = plan.nextSteps.map((step) => step.title);
