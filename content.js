@@ -169,6 +169,7 @@
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
     targets: legendModel.targets,
+    matchesRegion: legendModel.matchesRegion,
     evaluationSignature: legendModel.evaluationSignature,
     signature: (save, asOf, rows) => {
       const build = gameBuild();
@@ -3509,7 +3510,7 @@
     signal.throwIfAborted();
     const targets = legendModel.targets(save, asOf).filter(target =>
       target.boss != null && !target.complete
-      && (!settings.region || settings.region === "all" || target.region === settings.region));
+      && legendModel.matchesRegion(target, settings.region));
     const reusable = {};
     const plans = [];
     for (const { zone, nextTier } of targets) {
@@ -3547,6 +3548,7 @@
 
   function teamScopeLabel(settings) {
     const region = settings?.region;
+    if (region === "mega") return "Mega 周本";
     return !region || region === "all" ? "全部地区" : dexRegions[region] || region;
   }
 
@@ -3908,10 +3910,9 @@
     } else if (recommendTab === "legend") {
       legendController.updateSave(save);
       const snapshot = legendController.snapshot();
-      const region = snapshot.settings?.region || "all";
-      model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: dexRegions,
+      model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: { ...dexRegions, mega: "Mega 周本" },
         jobs: teamJobCenter.snapshot().jobs,
-        targets: region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region),
+        targets: snapshot.targets,
         fillState: (target, tier, order) => ({ block: legendModel.legendFillBlock(save, target.zone, tier, order, target) }),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else if (recommendTab === "league") {
@@ -4167,7 +4168,45 @@
     return map;
   }
 
-  async function zoneTeamButton(zone) {
+  function isMegaZone(zone) {
+    return self.PokecatchBattleData?.legendZones?.MEGA_ZONES?.some((entry) => Number(entry.id) === Number(zone)) ?? false;
+  }
+
+  async function openMegaRaidDetails(zone) {
+    requireClosedTeamPicker();
+    const activeRaid = () => document.querySelector("#screen-raid.active");
+    if (!activeRaid()) openGameTab("raid");
+    if (!await waitFor(activeRaid, 2000)) throw new Error("Raid 页面未打开");
+
+    const findDrawer = () => document.querySelector('#screen-raid [data-raid-drawer="mega"]');
+    let drawer = findDrawer();
+    if (!drawer) {
+      const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
+      if (back) {
+        requireClosedTeamPicker();
+        pointerActivate(back);
+      }
+      drawer = await waitFor(findDrawer, 3000);
+    }
+    if (!drawer) throw new Error("Raid 首页的 Mega 周本入口当前不可用");
+    requireClosedTeamPicker();
+    pointerActivate(drawer);
+
+    const teamEntry = await waitFor(() => document.querySelector(`#screen-raid [data-mr-team="${zone}"]`), 5000);
+    if (!teamEntry) throw new Error("该团体战的 Mega 周本面板当前不可用");
+    return teamEntry;
+  }
+
+  async function megaTeamButton(zone, tier) {
+    await openMegaRaidDetails(zone);
+    const selector = `#screen-raid [data-mr-team="${zone}"][data-mr-tier="${tier}"]:not(:disabled):not([hidden], [hidden] *)`;
+    const button = await waitFor(() => document.querySelector(selector), 2000);
+    if (!button) throw new Error("该团体战的选队入口当前不可用");
+    return button;
+  }
+
+  async function zoneTeamButton(zone, tier) {
+    if (isMegaZone(zone)) return megaTeamButton(zone, tier);
     const map = await openZoneTeamDetails(zone);
     const entry = `[data-lz-team="${zone}"]`;
     const available = ":not(:disabled):not([hidden], [hidden] *)";
@@ -4204,8 +4243,25 @@
     if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
     openingRegisteredMap = true;
     try {
-      if (kind.startsWith("zone:")) await openZoneTeamDetails(Number(kind.slice(5)));
-      else if (kind.startsWith("league:")) await openLeagueTeamDetails(kind.slice(7));
+      if (kind.startsWith("zone:")) {
+        const zone = Number(kind.slice(5));
+        if (!isMegaZone(zone)) {
+          await openZoneTeamDetails(zone);
+          return;
+        }
+        const save = readSave();
+        const target = save && legendModel.targets(save, Date.now()).find(row => row.zone === zone);
+        if (target?.open !== true || target.complete !== false) {
+          let message = "该团体战尚未开放";
+          if (target?.complete === true) message = "已捕获异色，无需前往";
+          else if (target?.reason === "missing-base") message = `尚未拥有 ${target.baseName}，无法挑战`;
+          else if (target?.reason === "not-tuesday") message = "今日不是周二，团体战未开放";
+          else if (target?.reason === "not-this-week") message = "本周不是该 Boss，无法前往";
+          showRecommendToast(message, "error");
+          return;
+        }
+        await openMegaRaidDetails(zone);
+      } else if (kind.startsWith("league:")) await openLeagueTeamDetails(kind.slice(7));
     } catch (error) {
       showRecommendToast(error?.message || "无法前往地图", "error");
     } finally {
@@ -4213,19 +4269,25 @@
     }
   }
 
-  async function openTeamPicker(kind, beforeRegisteredOpen) {
+  async function openTeamPicker(kind, beforeRegisteredOpen, tier) {
     const league = kind.startsWith("league:");
     if (kind.startsWith("zone:") || league) {
-      const label = league ? "该联盟" : "该传说区域";
-      const button = league ? await leagueTeamButton(kind.slice(7)) : await zoneTeamButton(Number(kind.slice(5)));
+      const zone = league ? null : Number(kind.slice(5));
+      const isMega = !league && isMegaZone(zone);
+      const label = league ? "该联盟" : isMega ? "该团体战" : "该传说区域";
+      const button = league ? await leagueTeamButton(kind.slice(7)) : await zoneTeamButton(zone, tier);
       if (!button || button.isConnected === false) throw new Error(`${label}的选队入口当前不可用`);
       requireClosedTeamPicker();
       beforeRegisteredOpen?.();
-      button.click();
+      if (isMega) pointerActivate(button);
+      else button.click();
       const dialog = activeTeamPicker();
       if (dialog) return ownZonePicker(dialog);
       const late = await waitFor(activeTeamPicker, 3000);
-      if (late) throw new Error(league ? "无法确认打开的是该联盟的队伍选择器" : "无法确认打开的是该区域的队伍选择器");
+      if (late) {
+        const pickerLabel = league || isMega ? label : "该区域";
+        throw new Error(`无法确认打开的是${pickerLabel}的队伍选择器`);
+      }
       throw new Error(`${label}的队伍选择器未打开`);
     }
     if (activeTeamPicker()) await closeTeamPicker();
@@ -4320,7 +4382,7 @@
   }
 
   async function runTeamFill(kind, result, validate, {
-    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen,
+    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen, tier,
   } = {}) {
     const target = Array.isArray(result.order) ? result.order : [];
     if (!target.length) throw new Error("推荐队伍不可用");
@@ -4352,9 +4414,9 @@
       return cell;
     };
     try {
-      owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen));
+      owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen), tier);
       const savedAfterOpen = registered ? readNativeFillTeam(kind) : null;
-      registrationChangedOnOpen = league && !sameTeamOrder(savedAfterOpen, currentBeforeOpen);
+      registrationChangedOnOpen = registered && !sameTeamOrder(savedAfterOpen, currentBeforeOpen);
       const original = readPicker();
       if (registered && !sameTeamOrder(savedAfterOpen, original)) {
         throw new Error("选择器与游戏内队伍原始顺序不一致");
@@ -4405,11 +4467,12 @@
       if (!verified) throw new Error("游戏队伍与推荐顺序不一致");
       return { ok: true, count: target.length };
     } catch (error) {
+      const teamLabel = league ? "联盟登记队伍" : zone ? "区域登记队伍" : "游戏内队伍";
       if (!started && registrationChangedOnOpen) {
-        throw new Error(`${error.message}。打开选择器时游戏已更改联盟登记队伍，请检查队伍`);
+        const registrationLabel = zone && isMegaZone(Number(kind.slice(5))) ? "Mega 周本登记队伍" : teamLabel;
+        throw new Error(`${error.message}。打开选择器时游戏已更改${registrationLabel}，请检查队伍`);
       }
       if (!started) throw error;
-      const teamLabel = league ? "联盟登记队伍" : zone ? "区域登记队伍" : "游戏内队伍";
       throw new Error(`${error.message}；已清空或部分填入的成员不会自动恢复，请检查${teamLabel}`);
     } finally {
       if ((!league || owner) && document.querySelector("#evt-pick.open")) await closeTeamPicker(owner).catch(() => {});
@@ -4538,12 +4601,14 @@
     const order = entry?.order ?? entry?.team?.map((mon) => mon.uid);
     if (!entry || !order?.length) return null;
     const target = targets?.find((row) => row.zone === zone);
-    const region = target?.region ? (typeof dexRegions !== "undefined" ? dexRegions[target.region] : target.region) : "";
-    const rank = ["I", "II", "III", "IV", "V"][tier - 1] || tier;
+    const mega = target?.region === "mega";
+    const region = mega ? "Mega 周本" : ((typeof dexRegions !== "undefined" && dexRegions[target?.region]) || target?.region || "");
+    const rank = tier === 6 ? "✦" : tier === 7 ? "捕获" : (["I", "II", "III", "IV", "V"][tier - 1] || tier);
+    const tierLabel = tier === 6 || tier === 7 ? rank : `阶 ${rank}`;
     const label = teamKey === "current" ? "当前配队" : `推荐 ${Number(teamKey) + 1}`;
     return {
       entry, order, target, label,
-      title: [region, target?.name || "区域"].filter(Boolean).join(" · ") + ` · 阶 ${rank}`,
+      title: [region, target?.name || (mega ? "Mega 周本" : "区域"), tierLabel].filter(Boolean).join(" · "),
     };
   }
 
@@ -4551,7 +4616,7 @@
     if (kind.startsWith("zone:")) {
       const zone = Number(kind.slice(5));
       return {
-        label: "区域",
+        label: isMegaZone(zone) ? "Mega 周本" : "区域",
         details: (tier, teamKey) => legendFillDetails(zone, tier, teamKey),
         block: (save, tier, order) => legendModel.legendFillBlock(save, zone, tier, order),
         eligible: save => legendModel.eligible(save, zone),
@@ -4655,6 +4720,7 @@
       showRecommendToast(`正在填入${spec.label}队伍…`, "info", 0);
       const byUid = new Map(spec.eligible(readSave()).map(mon => [mon.uid, mon]));
       const outcome = await runTeamFill(kind, { ...entry, order }, validate, {
+        tier,
         capacity: 6,
         allowPartial: true,
         available: new Set(byUid.keys()),

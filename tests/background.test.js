@@ -492,7 +492,10 @@ test("background：传说地区和排序只接受已知设置值", async () => {
   const sender = { tab: { id: 7, url: SITE } };
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "johto" }, sender), { ok: true });
   assert.equal(persisted.legendSettings.region, "johto");
+  assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "mega" }, sender), { ok: true });
+  assert.equal(persisted.legendSettings.region, "mega");
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "region", value: "bad" }, sender), { ok: false });
+  assert.equal(persisted.legendSettings.region, "mega");
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "sort", value: "win-asc" }, sender), { ok: true });
   assert.deepEqual(await manager.handleMessage({ type: "legend:setting", field: "sort", value: "bad" }, sender), { ok: false });
   assert.equal(persisted.legendSettings.sort, "win-asc");

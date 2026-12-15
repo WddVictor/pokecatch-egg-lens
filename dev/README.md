@@ -15,11 +15,11 @@
 - `dev/extract-wild-data.cjs` / `dev/extract-habitat-data.cjs`：生成 `dex-wild-data.js` / `dex-habitat-data.js`。
 - `dev/extract-battle-data.cjs`：生成 `battle-data.js`（活动队伍推荐使用的战斗数据）。
 
-当前生成数据的输入是官方 `v0.6.233` 客户端和同一加载器指定的简体中文包。
+当前生成数据的输入是官方 `v0.6.247` 客户端和同一加载器指定的简体中文包。
 
 ```text
-pokecatch-app.js       b2c3cb2405f4a3fe460ae417908061c1e770ca2077fdbe1ad1e17d421d6a4356
-pokecatch-lang-zh.js   595c3dbd0263abf64a445d130742919fdab97253da83e6cfee84240d04ec4c53
+pokecatch-app.js       f62bce8f3018c1f487ab814b31eec93289ce42dfe7df10678ab6a69c46b8dcaf
+pokecatch-lang-zh.js   d12a720290fef882eb2158fc6ad6dd9f283f8945da795680f16505792cf187a5
 ```
 
 ## 更新游戏数据

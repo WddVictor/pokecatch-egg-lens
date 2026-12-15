@@ -27,6 +27,7 @@ test("legend targets：只列已完成、只到下一阶、时间关闭仍保留
   const hooh = rows.find((row) => row.zone === 250);
   assert.deepEqual(hooh, {
     zone: 250, boss: 250, name: "凤王", region: "johto", maxCleared: 1,
+    reward: "gem", chromaStage: 0,
     nextTier: 2, complete: false, gem: { type: "fire", rarity: 3 }, open: true, reason: null,
   });
   assert.equal(rows.some((row) => row.zone === 250 && row.nextTier > 2), false);
@@ -64,17 +65,20 @@ test("legend currentTeam：登记为空回退冒险，登记存在则归一化�
   assert.deepEqual(empty.team.map((mon) => mon.uid), ["a", "b"]);
 });
 
-test("legend targets：maxCleared >= 5 显示全通，不生成 VI", () => {
+test("legend targets：第 V 阶通关后开放 ✦，捕获后全通", () => {
   const save = {
     mons: [{ uid: "a", id: 250, level: 100 }],
     team: ["a"], eventTeams: {}, dex: { 250: {} },
     elite: { 250: { t: 6 } }, adv: {}, under: { best: 100 },
   };
-  const hooh = model.targets(save, day).find((row) => row.zone === 250);
+  const hooh = model.targets({ ...save, elite: { 250: { t: 6 } } }, day).find((row) => row.zone === 250);
   assert.equal(hooh.maxCleared, 5);
-  assert.equal(hooh.nextTier, 5);
-  assert.equal(hooh.complete, true);
-  assert.equal(hooh.open, false);
+  assert.equal(hooh.nextTier, 6);
+  assert.equal(hooh.complete, false);
+  assert.equal(hooh.reward, "shiny");
+  const caught = model.targets({ ...save, elite: { 250: { t: 6, cx: { caught: 1 } } } }, day).find((row) => row.zone === 250);
+  assert.equal(caught.complete, true);
+  assert.equal(caught.nextTier, 6);
 
   const reset = { ...save, elite: { 250: { t: 6, r: { t: 2 } } } };
   const next = model.targets(reset, day).find((row) => row.zone === 250);
@@ -85,19 +89,15 @@ test("legend targets：maxCleared >= 5 显示全通，不生成 VI", () => {
   assert.equal(model.gemOf(25), null);
 });
 
-for (const flag of ["caught", "won"]) {
-  test(`legend targets：Chroma ${flag} 在阶数重置后仍显示全通`, () => {
-    const save = {
-      mons: [{ uid: "a", id: 250, level: 100 }],
-      dex: { 250: {} },
-      elite: { 250: { t: 5, r: { t: 2 }, cx: { [flag]: 1 } } },
-    };
-    const hooh = model.targets(save, day).find((row) => row.zone === 250);
-    assert.equal(hooh.maxCleared, 2);
-    assert.equal(hooh.complete, true);
-    assert.equal(hooh.nextTier, 5);
-  });
-}
+test("legend targets：Chroma 捕获后即使阶数重置仍全通，仅获胜则继续下一阶", () => {
+  const save = { mons: [{ uid: "a", id: 250, level: 100 }], dex: { 250: {} } };
+  const caught = model.targets({ ...save, elite: { 250: { t: 5, r: { t: 2 }, cx: { caught: 1 } } } }, day).find((row) => row.zone === 250);
+  assert.equal(caught.complete, true);
+  assert.equal(caught.nextTier, 6);
+  const won = model.targets({ ...save, elite: { 250: { t: 5, r: { t: 2 }, cx: { won: 1 } } } }, day).find((row) => row.zone === 250);
+  assert.equal(won.complete, false);
+  assert.equal(won.nextTier, 3);
+});
 
 test("legend targets：显示下一阶实际奖励，专属道具和边框阶没有宝石", () => {
   const save = {
@@ -168,6 +168,42 @@ test("legend targets：精英周形态独立于普通登记，缺少可解析形
   assert.equal(pending.reason, "form-pending");
   assert.equal(pending.open, false);
 });
+
+for (const { name, progress, mons = [], stage } of [
+  { name: "当前形态 cxf 已捕获", progress: { cxf: { 38602: { caught: 1 } } }, stage: 3 },
+  { name: "其他形态 cxf 已捕获时忽略旧 cx", progress: {
+    cxf: { 38603: { caught: 1 } }, cx: { caught: 1, won: Date.parse("2026-12-10T12:00:00Z") },
+  }, stage: 1 },
+  { name: "当前形态 cxf 仅击败", progress: { cxf: { 38602: { won: 1 } } }, stage: 2 },
+  { name: "旧 cx 击败日期属于当前周形态", progress: {
+    cx: { caught: 1, won: Date.parse("2026-12-10T12:00:00Z") },
+  }, stage: 3 },
+  { name: "旧 cx 击败日期属于其他周形态", progress: {
+    cx: { caught: 1, won: Date.parse("2026-12-17T12:00:00Z") },
+  }, stage: 1 },
+  { name: "旧 cx 优先采用 UID 对应的当前形态", progress: {
+    cx: { caught: 1, uid: "caught-form", won: Date.parse("2026-12-17T12:00:00Z") },
+  }, mons: [{ uid: "caught-form", id: 38602, level: 100 }], stage: 3 },
+  { name: "旧 cx 优先采用 UID 对应的其他形态", progress: {
+    cx: { caught: 1, uid: "caught-form", won: Date.parse("2026-12-10T12:00:00Z") },
+  }, mons: [{ uid: "caught-form", id: 38603, level: 100 }], stage: 1 },
+]) {
+  test(`legend targets：代欧奇希斯${name}`, () => {
+    const save = {
+      dex: { 386: {}, 38601: {}, 38602: {}, 38603: {} },
+      items: { auroraticket: 1 },
+      adv: { badges: ["Forêt"] },
+      elite: { 386: { r: { t: 5 }, ...progress } },
+      mons: [{ uid: "team", id: 6, level: 100 }, ...mons],
+    };
+    const [target] = model.targets(save, day).filter(row => row.zone === 386);
+    assert.equal(target.boss, 38602);
+    assert.equal(target.chromaStage, stage);
+    assert.equal(target.complete, stage === 3);
+    assert.equal(target.nextTier, 6);
+    assert.equal(model.legendFillBlock(save, 386, 6, ["team"], target), stage === 3 ? "只能填入当前下一阶" : null);
+  });
+}
 
 test("legend eligible：保留单体合法选项，团队按地区和形态归一化", () => {
   const save = {
@@ -480,4 +516,131 @@ test("legend candidates：圣火的实际威力和命中率共同影响承伤排
   };
   assert.deepEqual(ranked([6, 169]), ["6", "169"]);
   assert.deepEqual(ranked([142, 464]), ["142", "464"]);
+});
+
+function megaSave(extra = {}) {
+  return {
+    mons: [{ uid: "team", id: 250, level: 100 }, { uid: "kyogre", id: 382, level: 100 }],
+    dex: { 250: {}, 382: {} }, elite: {}, eventTeams: {},
+    adv: { badges: ["Forêt", "Maître Kalos"] },
+    ...extra,
+  };
+}
+
+test("legend targets：Mega 周本 8 只全列、轮换、本体与 ✦ 进度", () => {
+  const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
+  const rows = model.targets(megaSave({
+    elite: {
+      71501: { r: { t: 5 }, mc: { caught: 1 } },
+      71502: { r: { t: 5 }, mc: { caught: 1 }, cx: { caught: 1 } },
+    },
+  }), tuesday);
+  const mega = rows.filter((row) => row.region === "mega");
+  assert.deepEqual(mega.map((row) => row.zone), [71501, 73801, 73821, 77191, 71502, 73841, 73811, 73831]);
+  const kyogre = mega.find((row) => row.zone === 73821);
+  assert.equal(kyogre.region, "mega");
+  assert.equal(kyogre.zoneName, "Grotte Origine");
+  assert.equal(kyogre.base, 382);
+  assert.equal(kyogre.ownsBase, true);
+  assert.equal(kyogre.capDone, false);
+  assert.equal(kyogre.maxCleared, 0);
+  assert.equal(kyogre.nextTier, 7);
+  assert.equal(kyogre.chromaStage, 0);
+  assert.equal(kyogre.reward, "capture");
+  assert.equal(kyogre.complete, false);
+  assert.deepEqual(kyogre.rotation, {
+    active: true, nextOpenDate: "2027-02-09", nextOpenAt: Date.parse("2027-02-08T23:00:00Z"),
+  });
+  assert.equal(kyogre.open, true);
+  assert.equal(kyogre.reason, null);
+  const mewtwo = mega.find((row) => row.zone === 71501);
+  assert.equal(mewtwo.ownsBase, false);
+  assert.equal(mewtwo.rotation.active, false);
+  assert.equal(mewtwo.rotation.nextOpenDate, "2027-01-26");
+  assert.equal(mewtwo.reason, "missing-base");
+  assert.equal(mewtwo.capDone, true);
+  assert.equal(mewtwo.maxCleared, 5);
+  assert.equal(mewtwo.nextTier, 6);
+  assert.equal(mewtwo.chromaStage, 2);
+  assert.equal(mewtwo.complete, false);
+  assert.equal(mewtwo.reward, "shiny");
+  const caught = mega.find((row) => row.zone === 71502);
+  assert.equal(caught.capDone, true);
+  assert.equal(caught.complete, true);
+  assert.equal(caught.nextTier, 6);
+  const awaitingElite = model.targets(megaSave({
+    elite: { 73821: { r: { t: 0 }, mc: { caught: 1 } } },
+  }), tuesday).find((row) => row.zone === 73821);
+  assert.equal(awaitingElite.nextTier, 1);
+  assert.equal(awaitingElite.reward, "gem");
+  assert.deepEqual(awaitingElite.gem, { type: "water", rarity: 4 });
+  assert.equal(rows.some((row) => row.region === "kalos" && row.zone === 71501), false);
+  assert.deepEqual(model.targets(megaSave({ adv: { badges: ["Forêt"] } }), tuesday).filter((row) => row.region === "mega"), []);
+});
+
+test("legend targets：Mega 周本按 Europe/Paris 周二边界轮换", () => {
+  const beforeMidnightParis = Date.parse("2026-12-14T23:30:00Z"); // Tue 00:30 Paris
+  const afterMidnightParis = Date.parse("2026-12-15T23:30:00Z");  // Wed 00:30 Paris
+  const allBases = [150, 380, 381, 382, 383, 384, 719];
+  const owned = megaSave({
+    mons: allBases.map((id) => ({ uid: `base-${id}`, id, level: 100 })),
+    dex: Object.fromEntries(allBases.map((id) => [id, {}])),
+  });
+  const openRows = model.targets(owned, beforeMidnightParis).filter((row) => row.region === "mega");
+  assert.equal(openRows.find((row) => row.zone === 73821).rotation.active, true);
+  assert.equal(openRows.find((row) => row.zone === 73821).open, true);
+  const closedRows = model.targets(owned, afterMidnightParis).filter((row) => row.region === "mega");
+  assert.ok(closedRows.every((row) => row.open === false));
+  assert.ok(closedRows.every((row) => row.reason === "not-tuesday"));
+  assert.equal(closedRows.find((row) => row.zone === 77191).rotation.nextOpenDate, "2026-12-22");
+});
+
+test("legend targets：Mega 宝石奖励与普通区 ✦ 奖励", () => {
+  const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
+  const rows = model.targets(megaSave({
+    elite: {
+      71501: { r: { t: 4 }, mc: { caught: 1 } },
+      73801: { r: { t: 2 }, got: { 1: "capture" } },
+      250: { r: { t: 5 } },
+    },
+  }), tuesday);
+  const mewtwo = rows.find((row) => row.zone === 71501);
+  assert.deepEqual(mewtwo.gem, { type: "fighting", rarity: 4 });
+  assert.equal(mewtwo.reward, "gem");
+  const latias = rows.find((row) => row.zone === 73801);
+  assert.equal(latias.capDone, true);
+  assert.equal(latias.nextTier, 3);
+  assert.equal(latias.reward, "frame");
+  assert.equal(latias.gem, null);
+  const hooh = rows.find((row) => row.zone === 250);
+  assert.equal(hooh.nextTier, 6);
+  assert.equal(hooh.gem, null);
+  assert.equal(hooh.reward, "shiny");
+});
+
+test("legend matchesRegion：all 与 mega 互斥", () => {
+  assert.equal(model.matchesRegion({ region: "johto" }, "all"), true);
+  assert.equal(model.matchesRegion({ region: "mega" }, "all"), false);
+  assert.equal(model.matchesRegion({ region: "mega" }, "mega"), true);
+  assert.equal(model.matchesRegion({ region: "johto" }, "mega"), false);
+  assert.equal(model.matchesRegion({ region: "johto" }, "johto"), true);
+});
+
+test("legend candidates：Mega 目标和第 6/7 档使用有效战斗阶与队伍限制", () => {
+  const mons = [
+    { uid: "a", id: 71501, level: 100, rank: 5 },
+    { uid: "b", id: 70061, level: 100, rank: 5 },
+    { uid: "c", id: 382, level: 100, rank: 5 },
+    { uid: "d", id: 6, level: 100, rank: 5 },
+  ];
+  const megaTeams = model.candidates({ mons }, 71501, 1, 1);
+  assert.ok(megaTeams.length > 0);
+  assert.ok(megaTeams[0].team.filter((mon) => [71501, 70061].includes(mon.id)).length <= 1);
+  const captureTeams = model.candidates({ mons }, 71501, 7, 1);
+  assert.ok(captureTeams.length > 0);
+  assert.ok(captureTeams[0].team.filter((mon) => [71501, 70061].includes(mon.id)).length <= 1);
+  assert.deepEqual(captureTeams, megaTeams);
+  const chromaTeams = model.candidates({ mons }, 250, 6, 1);
+  assert.ok(chromaTeams.length > 0);
+  assert.ok(chromaTeams[0].team.filter((mon) => [71501, 70061].includes(mon.id)).length <= 1);
 });

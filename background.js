@@ -10,7 +10,7 @@
   const CANCELLED = { ok: false, code: "cancelled" };
   const LEGEND_SETTINGS = "legendSettings";
   const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };
-  const LEGEND_REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
+  const LEGEND_REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos", "mega"]);
   const LEGEND_SORTS = new Set(["region", "win-desc", "win-asc"]);
   const MESSAGE = Object.freeze({
     GET: "bg-tab:get",

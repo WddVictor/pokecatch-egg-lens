@@ -1256,8 +1256,8 @@
       }).map(({ target }) => target);
     }
 
-    function registeredMapButton(kind) {
-      return `<button class="rec-fill" type="button" data-registered-map="${kind}">前往地图</button>`;
+    function registeredMapButton(kind, label = "前往地图") {
+      return `<button class="rec-fill" type="button" data-registered-map="${kind}">${esc(label)}</button>`;
     }
 
     function registeredTeamButton(mode, key, tier, teamKey, disabled, state) {
@@ -1276,9 +1276,13 @@
       const sort = teamSortMode(settings);
       const resultOf = target => rankedResultOf(target.zone, target.nextTier, model);
       const regionChoices = [
-        ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
+        ["all", "全部地区"], ["mega", "Mega 周本"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
         ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
       ];
+      const legendRankLabel = tier => tier === 6 ? "✦" : tier === 7 ? "捕获" : LEGEND_RANKS[tier - 1];
+      const legendRewardLabel = gem => gem ? `${gem.rarity === 4 ? "至尊" : ""}${TYPE_NAMES[gem.type] || gem.type}宝石` : "";
+      const megaStatus = (target, tier) => target.complete ? "已捕获 ✦" : !target.capDone ? "待捕获"
+        : tier !== target.nextTier ? `下一阶 ${legendRankLabel(target.nextTier)}` : target.nextTier === 6 ? "✦ 待捕获" : "";
       const seedChoices = [...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right);
       const options = (choices, selected, label) => choices.map(choice =>
         `<option value="${esc(choice)}"${choice === selected ? " selected" : ""}>${label(choice)}</option>`).join("");
@@ -1291,10 +1295,17 @@
       const row = target => {
         const { zone, boss, name, nextTier, complete, open, gem, reason } = target;
         const { tier, result } = resultOf(target);
-        const gemLabel = gem ? `${TYPE_NAMES[gem.type] || gem.type}宝石` : "";
+        const mega = target.region === "mega";
+        const gemLabel = legendRewardLabel(gem);
+        const progressStatus = mega ? megaStatus(target, tier) : complete ? "已全通"
+          : tier !== nextTier ? `下一阶 ${legendRankLabel(nextTier)}`
+          : nextTier === 6 ? (target.chromaStage === 2 ? "✦ 待捕获" : "✦ 异色") : "";
+        const rewardLabel = mega ? { capture: "捕获", frame: "边框" }[target.reward] : "";
+        const rotationLabel = mega && !complete ? target.rotation?.active ? "今日开放"
+          : target.rotation?.nextOpenDate ? `下次开放 ${target.rotation.nextOpenDate.slice(5)}` : "未开放" : "";
         const teams = (result?.teams || []).slice(0, candidateLimit);
         const zoneKey = esc(zone);
-        const tierChoices = LEGEND_RANKS.slice(0, nextTier).map((rank, index) => index + 1);
+        const tierChoices = Array.from({ length: nextTier }, (_, index) => index + 1);
         const canFill = !complete && tier === nextTier;
         const teamHtml = (entry, key, label) => {
           const members = entry.team || [];
@@ -1309,9 +1320,9 @@
         };
         const current = result?.current;
         const source = { zone: " · 区域登记", adventure: " · 冒险队伍" }[current?.source] || "";
-        const mapLink = registeredMapButton(`zone:${zoneKey}`);
+        const mapLink = registeredMapButton(`zone:${zoneKey}`, mega ? "前往团体战" : "前往地图");
         const controls = boss == null ? mapLink : `<div class="legend-controls">`
-            + `<select aria-label="${esc(name)}目标阶" data-legend-rank="${zoneKey}"${disabled}>${options(tierChoices, tier, value => `阶 ${LEGEND_RANKS[value - 1]}`)}</select>`
+            + `<select aria-label="${esc(name)}目标阶" data-legend-rank="${zoneKey}"${disabled}>${options(tierChoices, tier, value => value <= 5 ? `阶 ${legendRankLabel(value)}` : legendRankLabel(value))}</select>`
             + `<button type="button" data-legend-recommend="${zoneKey}"${disabled}>计算推荐</button>${mapLink}</div>`;
         const recommendations = teams.length
           ? teams.map((team, index) => teamHtml(team, index, teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
@@ -1329,10 +1340,14 @@
         });
         return `<section class="legend-row" data-rec-target data-legend-zone="${zoneKey}"><div class="rec-target-header">`
           + `<span class="legend-boss-label"><strong>${esc(name)}</strong>`
-          + (sort !== "region" && groups.size > 1 ? `<span>${esc(regionNames[target.region || "kanto"] || target.region || "kanto")}</span>` : "")
-          + (complete ? "<span>已全通</span>" : tier !== nextTier ? `<span>下一阶 ${esc(LEGEND_RANKS[nextTier - 1])}</span>` : "")
+          + (mega && target.zoneName ? `<span>${esc(target.zoneName)}</span>` : "")
+          + (!mega && sort !== "region" && groups.size > 1 ? `<span>${esc(regionNames[target.region || "kanto"] || target.region || "kanto")}</span>` : "")
+          + (progressStatus ? `<span>${esc(progressStatus)}</span>` : "")
           + (!complete && gem ? `<img class="legend-gem" src="${esc(assetUrl("item", `gem-${gem.type}`))}" alt="${esc(gemLabel)}" title="${esc(gemLabel)}">` : "")
-          + (open === false && reason !== "form-pending" ? `<small class="legend-closed">${reason === "elite-locked" ? "精英挑战尚未解锁"
+          + (rewardLabel ? `<span>${esc(rewardLabel)}</span>` : "")
+          + (mega && !complete && !target.ownsBase ? `<small class="legend-closed">需拥有${esc(target.baseName)}</small>` : "")
+          + (rotationLabel ? `<small class="legend-closed">${esc(rotationLabel)}</small>` : "")
+          + (!mega && open === false && reason !== "form-pending" ? `<small class="legend-closed">${reason === "elite-locked" ? "精英挑战尚未解锁"
             : reason === "time-window" ? "当前时段无法挑战" : "游戏内未开放"}</small>` : "")
           + (teams.length && staleTeamsByTier[zone]?.[tier] ? '<small class="legend-closed">评分已过期</small>' : "")
           + `</span>${controls}</div>`
@@ -1353,7 +1368,7 @@
         + "</div></div>"
         + (busy ? legendProgress(progress) : "")
         + (groups.size ? (sort === "region" ? [...groups].map(([region, rows]) => `<section class="rec-section"><h3>${esc(regionNames[region] || region)}</h3>${rows.map(row).join("")}</section>`).join("") : rankedList())
-          : status === "error" || busy ? "" : '<p class="rec-state">暂无传说区域</p>')
+          : status === "error" || busy ? "" : `<p class="rec-state">${region === "mega" ? "通关卡洛斯联盟后开放" : "暂无传说区域"}</p>`)
         + "</section>";
       return teamPanel({
         tab: "legend",

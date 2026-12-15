@@ -2,18 +2,34 @@ import { rankedBattleContext, rankedCandidates, rankedRuns } from "./team-cache.
 
 const STEP_LIMIT = 20_000;
 
-function prepareZone({ Game, Adventure, CONFIG }, zone, tier, order) {
+function prepareZone({ Game, Adventure, CONFIG, LegendZones }, zone, tier, order) {
   const save = Game.S;
   const adventure = Adventure.ensure();
   const badge = CONFIG.UNDERGROUND.OPEN_BADGE;
   if (!adventure.badges.includes(badge)) adventure.badges.push(badge);
   const record = (save.elite ??= {})[zone.id] ??= {};
-  record.t = tier - 1;
+  record.t = tier === 7 ? 0 : tier - 1;
   if (record.r) record.r.t = record.t;
+  if (tier === 6 || tier === 7) delete record.cx;
+  if (tier === 6 && zone.forms && record.cxf) {
+    delete record.cxf[LegendZones.eliteFoe(zone)];
+  }
+  if (zone.mega) {
+    if (tier === 7) {
+      delete record.mc;
+      if (record.got?.[1] === "capture") delete record.got[1];
+    } else {
+      record.mc = { caught: 1 };
+    }
+    (save.megaRaid ??= {}).ignoreLock = true;
+    if (!Game.owns(zone.base)) {
+      save.mons.push({ id: zone.base, uid: `legend-owned-${zone.base}`, level: 1 });
+    }
+  }
   for (const id of zone.forms ?? [zone.id]) {
     save.dex[id] ??= { caught: 1, n: 1 };
   }
-  if (!zone.forms && !Game.owns(zone.id)) {
+  if (!zone.mega && !zone.forms && !Game.owns(zone.id)) {
     save.mons.push({ id: zone.id, uid: `legend-owned-${zone.id}`, level: 1 });
   }
   if (zone.forms && zone.cond?.kind === "item" && !Game.keyHeld(zone.cond.item)) {
@@ -33,6 +49,23 @@ function enterZone({ Adventure, LegendZones }, zone, tier) {
   }
 }
 
+function withMegaGate(game, entry, fn) {
+  if (!entry.mega) return fn();
+  const { MegaRaid } = game;
+  if (!MegaRaid) throw new Error("游戏脚本缺少 MegaRaid");
+  const { open, isBoss, gone } = MegaRaid;
+  try {
+    MegaRaid.open = () => true;
+    MegaRaid.isBoss = () => true;
+    if (typeof gone === "function") MegaRaid.gone = () => false;
+    return fn();
+  } finally {
+    MegaRaid.open = open;
+    MegaRaid.isBoss = isBoss;
+    if (typeof gone === "function") MegaRaid.gone = gone;
+  }
+}
+
 function fight(game, zone, tier, order, seed) {
   const { Game, Adventure } = game;
   const window = {};
@@ -42,28 +75,30 @@ function fight(game, zone, tier, order, seed) {
   try {
     prepareZone(game, zone, tier, order);
     for (const key of Object.keys(window)) delete zone[key];
-    enterZone(game, zone, tier);
-    const party = Game.teamMons();
-    if (!party.length || party.length !== order.length || party.some((mon, index) => mon.uid !== order[index])) {
-      throw new Error(`BLOCKED: zone=${zone.id}, requested=${JSON.stringify(order)}, active=${JSON.stringify(Game.activeTeam())}`);
-    }
-    const maxHp = party.reduce((sum, mon) => sum + Game.maxHp(mon), 0);
-    for (let step = 0; step < STEP_LIMIT; step++) {
-      const battle = Game.S.adv.battle;
-      const events = Adventure.step();
-      const outcome = events.find(event => event.type === "victory" || event.type === "defeat"
-        || (event.type === "fled" && event.lost === true));
-      if (outcome) {
-        const remaining = party.reduce((sum, mon) => sum
-          + (outcome.type === "defeat" ? outcome.before[mon.uid] : Game.curHp(mon)), 0);
-        return { win: outcome.type === "victory", hp: remaining / maxHp, turns: battle.turn + 1 };
+    return withMegaGate(game, zone, () => {
+      enterZone(game, zone, tier);
+      const party = Game.teamMons();
+      if (!party.length || party.length !== order.length || party.some((mon, index) => mon.uid !== order[index])) {
+        throw new Error(`BLOCKED: zone=${zone.id}, requested=${JSON.stringify(order)}, active=${JSON.stringify(Game.activeTeam())}`);
       }
-      if (!Game.S.adv.zone || (battle && !Game.S.adv.battle)) {
-        const { type, lost } = events.at(-1) ?? {};
-        throw new Error(`BLOCKED: zone=${zone.id}, tier=${tier}, seed=${seed}, terminal=${JSON.stringify({ type, lost })}`);
+      const maxHp = party.reduce((sum, mon) => sum + Game.maxHp(mon), 0);
+      for (let step = 0; step < STEP_LIMIT; step++) {
+        const battle = Game.S.adv.battle;
+        const events = Adventure.step();
+        const outcome = events.find(event => event.type === "victory" || event.type === "defeat"
+          || (event.type === "fled" && event.lost === true));
+        if (outcome) {
+          const remaining = party.reduce((sum, mon) => sum
+            + (outcome.type === "defeat" ? outcome.before[mon.uid] : Game.curHp(mon)), 0);
+          return { win: outcome.type === "victory", hp: remaining / maxHp, turns: battle.turn + 1 };
+        }
+        if (!Game.S.adv.zone || (battle && !Game.S.adv.battle)) {
+          const { type, lost } = events.at(-1) ?? {};
+          throw new Error(`BLOCKED: zone=${zone.id}, tier=${tier}, seed=${seed}, terminal=${JSON.stringify({ type, lost })}`);
+        }
       }
-    }
-    throw new Error(`BLOCKED: zone=${zone.id}, tier=${tier}, seed=${seed} exceeded ${STEP_LIMIT} Adventure.step calls`);
+      throw new Error(`BLOCKED: zone=${zone.id}, tier=${tier}, seed=${seed} exceeded ${STEP_LIMIT} Adventure.step calls`);
+    });
   } finally {
     Object.assign(zone, window);
   }
@@ -71,9 +106,12 @@ function fight(game, zone, tier, order, seed) {
 
 function validateLegendZone(game, { zone, tier, teams }) {
   const { LegendZones, CONFIG } = game;
-  if (!CONFIG.ELITE.TIERS.includes(tier)) throw new Error(`tier 必须是 ${CONFIG.ELITE.TIERS.join("、")} 之一`);
   const entry = LegendZones.get(zone);
   if (!entry) throw new Error(`BLOCKED: LegendZones.get(${zone}) returned undefined`);
+  const maxTier = entry.mega ? 7 : CONFIG.ELITE.CHROMA?.ON ? 6 : 5;
+  if (!Number.isInteger(tier) || tier < 1 || tier > maxTier) {
+    throw new Error(`tier 必须是 1–${maxTier} 之间的整数`);
+  }
   if (!Array.isArray(teams)) throw new Error("teams 必须是数组");
   return { zone, tier, teams, entry };
 }
@@ -140,13 +178,19 @@ export async function simulateLegendBatch(engine, request, onProgress) {
     const entry = validateLegendZone(loaded.game, zone);
     const generate = zone.generate ?? request.generate;
     const candidates = Math.max(1, Math.min(6, Math.trunc(Number(zone.candidates ?? request.candidates) || 1)));
-    const boss = { id: LegendZones.eliteFoe?.(entry.entry), level: 100, boss: true, elite: zone.tier };
+    const effectiveTier = zone.tier === 7 ? 1 : Math.min(zone.tier, 5);
+    const nativeRank = Boolean(entry.entry.mega || zone.tier === 6);
+    const boss = {
+      id: LegendZones.eliteFoe?.(entry.entry), level: 100, boss: true,
+      ...(nativeRank ? { rank: effectiveTier } : {}), elite: effectiveTier,
+    };
     entry.opponent = ["legend", zone.zone, zone.tier, boss.id];
     if (!entry.teams.length && generate === "client") {
       const eligible = Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid &&
         Number(mon.level) === 100 && !Game.can?.(mon, "zone", zone.zone))
         .sort((left, right) => left.uid.localeCompare(right.uid));
-      entry.teams = rankedCandidates(loaded, entry.opponent, candidates, eligible,
+      const candidateKey = nativeRank ? [...entry.opponent, "counter-rank-v1"] : entry.opponent;
+      entry.teams = rankedCandidates(loaded, candidateKey, candidates, eligible,
         (roster, count) => clientTeams(loaded.game, boss, roster, count));
     }
     return entry;

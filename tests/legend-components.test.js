@@ -167,3 +167,135 @@ test("legend panel：扫描进度、取消、过期和错误状态", () => {
   assert.doesNotMatch(failed, /data-legend-cancel/);
   assert.match(components.legendPanel({ status: "idle" }), /class="rec-state"[^>]*>暂无传说区域/);
 });
+
+test("legend panel：Mega 周本地区、状态、捕获/✦ 阶与前往团体战", () => {
+  const html = components.legendPanel({
+    tab: "legend", status: "ready", settings: { region: "mega", seeds: 10 },
+    regionNames: { mega: "Mega 周本" },
+    targets: [
+      {
+        zone: 71501, boss: 71501, name: "超级超梦X", zoneName: "Caverne Azurée",
+        region: "mega", base: 150, baseName: "超梦", ownsBase: false,
+        capDone: false, maxCleared: 0, nextTier: 7, complete: false, chromaStage: 0,
+        reward: "capture", gem: null, rotation: { active: false, nextOpenDate: "2027-01-26" },
+        open: false, reason: "missing-base",
+      },
+      {
+        zone: 73821, boss: 73821, name: "原始盖欧卡", zoneName: "Grotte Origine",
+        region: "mega", base: 382, baseName: "盖欧卡", ownsBase: true,
+        capDone: true, maxCleared: 5, nextTier: 6, complete: false, chromaStage: 2,
+        reward: "shiny", gem: null, rotation: { active: true, nextOpenDate: "2027-02-09" },
+        open: true, reason: null,
+      },
+    ],
+    results: { 73821: { teams: [{ order: ["team"], team: [{ uid: "team", id: 250, level: 100 }], wins: 9, seeds: 10, worstHp: 0.3 }] } },
+  });
+  assert.match(html, /value="mega" selected>Mega 周本/);
+  assert.match(html, /data-rec-refresh[^>]*>扫描Mega 周本<\/button>/);
+  assert.match(html, /超级超梦X[\s\S]*Caverne Azurée[\s\S]*待捕获[\s\S]*捕获[\s\S]*需拥有超梦[\s\S]*下次开放 01-26/);
+  assert.match(html, /原始盖欧卡[\s\S]*✦ 待捕获[\s\S]*今日开放/);
+  assert.match(html, /data-legend-rank="71501"[^>]*>[\s\S]*<option value="7" selected>捕获<\/option>/);
+  assert.match(html, /data-legend-rank="73821"[^>]*>[\s\S]*<option value="6" selected>✦<\/option>/);
+  assert.match(html, /data-registered-map="zone:73821"[^>]*>前往团体战/);
+  assert.match(html, /data-legend-fill="73821"/);
+});
+
+test("legend panel：普通区域第 6 阶显示 ✦ 且不再显示宝石", () => {
+  const html = components.legendPanel({
+    tab: "legend", status: "ready", settings: { seeds: 10 },
+    targets: [{
+      zone: 250, boss: 250, name: "凤王", region: "johto", maxCleared: 5,
+      nextTier: 6, complete: false, chromaStage: 1, reward: "shiny", gem: null, open: true,
+    }],
+  });
+  assert.match(html, /✦ 异色/);
+  assert.match(html, /<option value="6" selected>✦<\/option>/);
+  assert.doesNotMatch(html, /items\/gem-fire\.png/);
+});
+
+test("legend panel：选择 Mega 周本但未解锁时给出空状态", () => {
+  const html = components.legendPanel({ tab: "legend", status: "idle", settings: { region: "mega" } });
+  assert.match(html, /通关卡洛斯联盟后开放/);
+});
+
+test("legend panel：Mega 进度、奖励、本体与轮换徽标保持独立和顺序", () => {
+  const target = {
+    zone: 71501, boss: 71501, name: "超级超梦X", zoneName: "Caverne <Azurée>",
+    region: "mega", baseName: "超梦", ownsBase: false, capDone: true,
+    nextTier: 3, complete: false, reward: "frame", gem: { type: "psychic", rarity: 4 },
+    rotation: { active: false, nextOpenDate: "2027-01-26" }, open: false, reason: "missing-base",
+  };
+  const render = (overrides = {}, tiers = {}) => components.legendPanel({
+    settings: { region: "mega" }, targets: [{ ...target, ...overrides }], tiers,
+  });
+  const historical = render({}, { 71501: 1 });
+  assert.match(historical, /超级超梦X<\/strong><span>Caverne &lt;Azurée&gt;<\/span><span>下一阶 III<\/span><img[^>]*alt="至尊超能宝石"[^>]*><span>边框<\/span>[\s\S]*需拥有超梦[\s\S]*下次开放 01-26/);
+  assert.doesNotMatch(historical, /游戏内未开放|当前时段无法挑战/);
+  assert.match(historical, /value="all">全部地区<\/option><option value="mega" selected>Mega 周本/);
+  const current = render({ ownsBase: true, gem: null });
+  assert.doesNotMatch(current, /下一阶|待捕获|需拥有/);
+  assert.match(render({ nextTier: 6, ownsBase: true }, { 71501: 5 }), /下一阶 ✦/);
+  assert.match(render({ rotation: null, gem: null }), /未开放/);
+  const complete = render({ complete: true, nextTier: 6, rotation: { active: true } });
+  assert.match(complete, /已捕获 ✦/);
+  assert.doesNotMatch(complete, /已全通|需拥有|今日开放|下次开放|未开放|class="legend-gem"/);
+});
+
+test("legend panel：普通 ✦ 阶区分历史阶、待捕获和已完成状态", () => {
+  const target = {
+    zone: 250, boss: 250, name: "凤王", region: "johto", nextTier: 6,
+    complete: false, chromaStage: 2, open: false, reason: "time-window",
+  };
+  const render = (overrides = {}, tiers = {}) => components.legendPanel({ targets: [{ ...target, ...overrides }], tiers });
+  const pending = render();
+  assert.match(pending, /✦ 待捕获/);
+  assert.match(pending, /当前时段无法挑战/);
+  assert.match(pending, /data-registered-map="zone:250"[^>]*>前往地图/);
+  const historical = render({}, { 250: 5 });
+  assert.match(historical, /下一阶 ✦/);
+  assert.doesNotMatch(historical, /✦ 待捕获|✦ 异色/);
+  const complete = render({ complete: true });
+  assert.match(complete, /已全通/);
+  assert.doesNotMatch(complete, /下一阶|✦ 待捕获|✦ 异色/);
+});
+
+test("legend panel：Mega 空状态不覆盖计算中或错误提示", () => {
+  const computing = components.legendPanel({ settings: { region: "mega" }, status: "computing" });
+  assert.match(computing, /正在准备模拟/);
+  assert.doesNotMatch(computing, /通关卡洛斯联盟后开放/);
+  const failed = components.legendPanel({ settings: { region: "mega" }, status: "error", error: "模拟失败" });
+  assert.match(failed, /模拟失败/);
+  assert.doesNotMatch(failed, /通关卡洛斯联盟后开放/);
+});
+
+test("league panel：保留精英 I–V 阶和前往地图", () => {
+  const html = components.leaguePanel({
+    settings: { region: "all" }, tiers: { johto: 1 },
+    targets: [{ region: "johto", nextTier: 5, complete: false, members: [] }],
+  });
+  assert.match(html, /下一阶 精英 V/);
+  assert.match(html, /<option value="1" selected>精英 I<\/option>/);
+  assert.match(html, /<option value="5">精英 V<\/option>/);
+  assert.match(html, /data-registered-map="league:johto"[^>]*>前往地图/);
+  assert.doesNotMatch(html, /✦|捕获|value="mega"|value="6"|value="7"/);
+});
+
+test("legend panel：按模型的 Europe/Paris 周二边界显示轮换状态", () => {
+  const data = require("../battle-data.js");
+  const model = require("../legend-model.js").create({ data });
+  const save = {
+    adv: { badges: ["Forêt", "Maître Kalos"] },
+    mons: [{ uid: "kyogre", id: 382, level: 100 }, { uid: "diancie", id: 719, level: 100 }],
+    dex: { 382: {}, 719: {} }, elite: {}, eventTeams: {},
+  };
+  const render = (asOf, zone) => components.legendPanel({
+    settings: { region: "mega" },
+    targets: model.targets(save, Date.parse(asOf)).filter(target => target.zone === zone),
+  });
+  const tuesday = render("2026-12-14T23:30:00Z", 73821);
+  assert.match(tuesday, /待捕获[\s\S]*今日开放/);
+  assert.doesNotMatch(tuesday, /下次开放|游戏内未开放/);
+  const wednesday = render("2026-12-15T23:30:00Z", 77191);
+  assert.match(wednesday, /待捕获[\s\S]*下次开放 12-22/);
+  assert.doesNotMatch(wednesday, /今日开放|游戏内未开放/);
+});

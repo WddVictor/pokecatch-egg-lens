@@ -377,6 +377,78 @@ test("client Optimiser keeps the higher-scoring shiny variant of one species", a
   assert.ok(!results[250][0].order.includes("normal"));
 });
 
+for (const [tier, effectiveTier] of [[7, 1], [6, 5]]) {
+  test(`client Optimiser scores Mega tier ${tier} bosses at their native battle ranks`, options, async () => {
+    const { loadEngine } = await import("../underground-predictor/engine.mjs");
+    const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+    const request = { ...makeRequest(71501, [464, 369, 526, 248, 409, 377]), tier, seeds: 1, teams: [], generate: "client" };
+    const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+    const { Adventure } = engine.game;
+    const counterParts = Adventure.counterParts;
+    const seen = [];
+    Adventure.counterParts = (mon, boss) => {
+      seen.push([boss.id, boss.rank, boss.elite]);
+      return counterParts(mon, boss);
+    };
+    const { results } = await simulateLegend(engine, request);
+    assert.equal(results[0].source, "client");
+    assert.deepEqual(seen, request.save.mons.map(() => [71501, effectiveTier, effectiveTier]));
+  });
+}
+
+test("client Optimiser keeps ordinary tier V without rank and scores ordinary ✦ at rank 5", options, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const source = fs.readFileSync(bundle, "utf8");
+  for (const [tier, expectedRank, expectedOrder] of [
+    [5, undefined, ["mon-369", "mon-464", "mon-248", "mon-526", "mon-377", "mon-409"]],
+    [6, 5, null],
+  ]) {
+    const request = {
+      ...makeRequest(250, [464, 369, 526, 248, 409, 377]),
+      tier, seeds: 1, teams: [], generate: "client",
+    };
+    const engine = loadEngine(source, request);
+    const { Adventure } = engine.game;
+    const counterParts = Adventure.counterParts;
+    const seen = [];
+    Adventure.counterParts = (mon, boss) => {
+      seen.push({ rank: boss.rank, elite: boss.elite });
+      return counterParts(mon, boss);
+    };
+    const { results: [row] } = await simulateLegend(engine, request);
+    assert.equal(row.source, "client");
+    assert.deepEqual(seen[0], { rank: expectedRank, elite: 5 });
+    if (expectedOrder) assert.deepEqual([...row.order], expectedOrder);
+  }
+});
+
+test("Mega Optimiser ignores pre-fix candidate cache while preserving battle reuse", options, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { createTeamCache, candidateRosterKey } = await import("../underground-predictor/team-cache.mjs");
+  const source = fs.readFileSync(bundle, "utf8");
+  const request = {
+    ...makeRequest(71501, [464, 369, 526, 248, 409, 377]),
+    tier: 6, seeds: 1, teams: [], generate: "client",
+  };
+  const engine = loadEngine(source, request);
+  const { Game } = engine.game;
+  const eligible = Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid
+    && Number(mon.level) === 100 && !Game.can?.(mon, "zone", 71501))
+    .sort((left, right) => left.uid.localeCompare(right.uid));
+  const cache = createTeamCache();
+  cache.select([engine.hash, ["legend", 71501, 6, 71501], 1, candidateRosterKey(engine.game, eligible)],
+    () => [["pre-fix"]]);
+  const first = await simulateLegend({ ...engine, teamCache: cache }, request);
+  assert.equal(first.results[0].source, "client");
+  assert.equal([...first.results[0].order].includes("pre-fix"), false);
+  const second = await simulateLegend({ ...loadEngine(source, request), teamCache: cache }, request);
+  assert.deepEqual(JSON.parse(JSON.stringify(second)), JSON.parse(JSON.stringify(first)));
+  assert.equal(cache.stats.candidatesReused, 1);
+  assert.equal(cache.stats.battlesReused, 1);
+});
+
 test("本地模拟器隔离进程接收 legend 请求", { skip: options.skip || process.platform !== "darwin" }, () => {
   const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
   const host = path.join(__dirname, "..", "underground-predictor", "predict.mjs");
@@ -458,17 +530,6 @@ test("拒绝入场时返回客户端门槛状态", options, async () => {
   await assert.rejects(simulateLegend(engine, request), /BLOCKED: Adventure\.startZone\(64901, 1\): returned false, .*eliteShown=false/);
 });
 
-test("第 VI 阶异色战及更高阶数在修改沙箱进度前被拒绝", options, async () => {
-  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
-  const { loadEngine } = await import("../underground-predictor/engine.mjs");
-  const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
-  const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
-  engine.game.Game.sandbox = () => assert.fail("invalid tier reached the sandbox");
-  for (const tier of [6, 7]) {
-    await assert.rejects(simulateLegend(engine, { ...request, tier }), /tier.*1.*5/);
-  }
-});
-
 test("同一引擎拒绝另一周或原地修改后的请求存档", options, async () => {
   const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
@@ -489,4 +550,177 @@ test("精英模拟保留参与 awayDice 派生的训练师数据", options, asyn
   const roll = () => game.Game.awayDice("legend|250|1|sample|0")();
   const expected = game.Game.sandbox(structuredClone(request.save), roll);
   assert.equal(roll(), expected);
+});
+
+test("第 6 档进入客户端异色战并对普通区域应用 ELITE_CHROMA", options, async () => {
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = fs.readFileSync(bundle, "utf8");
+  const capture = async (tier) => {
+    const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
+    request.tier = tier;
+    request.seeds = 1;
+    request.save.elite = { 250: { r: { t: 5 } } };
+    const engine = loadEngine(source, request);
+    const { Adventure, Game } = engine.game;
+    const step = Adventure.step;
+    let observed = null;
+    Adventure.step = () => {
+      const events = step();
+      if (events.some((event) => event.type === "battleStart")) {
+        const enemy = Game.S.adv.battle.enemies[0];
+        observed = {
+          zone: structuredClone(Game.S.adv.zone),
+          enemyHp: enemy.hp,
+          enemyShiny: enemy.shiny,
+        };
+      }
+      return events;
+    };
+    const { results: [row] } = await simulateLegend(engine, request);
+    assert.equal(row.runs.length, 1);
+    return observed;
+  };
+  const five = await capture(5);
+  const six = await capture(6);
+  assert.equal(six.zone.elite, 5);
+  assert.equal(six.zone.chroma, 1);
+  assert.equal(six.enemyShiny, true);
+  assert.notEqual(six.enemyHp, five.enemyHp);
+});
+
+for (const progress of ["caught", "won"]) {
+  test(`Deoxys tier 6 rewinds active form ${progress} progress in the sandbox`, options, async () => {
+    const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+    const { loadEngine } = await import("../underground-predictor/engine.mjs");
+    const request = makeRequest(386, [248, 625, 491, 635, 589, 461]);
+    request.asOf = Date.parse("2026-12-17T12:00:00Z");
+    request.tier = 6;
+    request.seeds = 1;
+    request.save.aurora = { id: 38601, week: "2026-12-14" };
+    request.save.items = { auroraticket: 1 };
+    request.save.dex = { 386: {}, 38601: {}, 38602: {}, 38603: {} };
+    request.save.elite = { 386: { r: { t: 5 }, cxf: { 38602: { caught: 1 }, 38603: { [progress]: 1 } } } };
+    const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+    const { Adventure, Game, LegendZones } = engine.game;
+    assert.equal(LegendZones.chromaStage(386), progress === "caught" ? 3 : 2);
+    const snapshot = JSON.stringify([request.save, Game.S]);
+    const step = Adventure.step;
+    const starts = [];
+    Adventure.step = () => {
+      const events = step();
+      if (events.some(event => event.type === "battleStart")) {
+        const { zone, battle } = Game.S.adv;
+        const [enemy] = battle.enemies;
+        starts.push([zone.elite, zone.chroma, enemy.id, enemy.shiny, LegendZones.chromaStage(386, 38602)]);
+      }
+      return events;
+    };
+    await simulateLegend(engine, request);
+    assert.deepEqual(starts, [[5, 1, 38603, true, 3]]);
+    assert.equal(JSON.stringify([request.save, Game.S]), snapshot);
+  });
+}
+
+test("Mega 周本非周二/非当前 Boss/未拥有本体仍进入真实战斗并恢复门槛", options, async () => {
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const request = makeRequest(71501, [464, 369, 526, 248, 409, 377]);
+  request.asOf = Date.parse("2026-12-16T12:00:00+08:00");
+  request.seeds = 1;
+  const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+  const { Adventure, Game, MegaRaid } = engine.game;
+  const originalOpen = MegaRaid.open;
+  const originalIsBoss = MegaRaid.isBoss;
+  const originalGone = MegaRaid.gone;
+  const snapshot = JSON.stringify([request, Game.S]);
+  const step = Adventure.step;
+  const seen = [];
+  Adventure.step = () => {
+    const events = step();
+    if (events.some((event) => event.type === "battleStart")) {
+      seen.push({
+        zone: structuredClone(Game.S.adv.zone),
+        enemy: {
+          id: Game.S.adv.battle.enemies[0].id,
+          level: Game.S.adv.battle.enemies[0].level,
+          shiny: Game.S.adv.battle.enemies[0].shiny,
+        },
+      });
+    }
+    return events;
+  };
+  const capture = await simulateLegend(engine, { ...request, tier: 7 });
+  const chroma = await simulateLegend(engine, { ...request, tier: 6 });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].zone.id, 71501);
+  assert.equal(seen[0].zone.mcap, true);
+  assert.equal(seen[0].zone.elite, 1);
+  assert.equal(seen[0].enemy.id, 71501);
+  assert.equal(seen[0].enemy.level, 100);
+  assert.equal(seen[0].enemy.shiny, false);
+  assert.equal(seen[1].zone.chroma, 2);
+  assert.equal(seen[1].zone.elite, 5);
+  assert.equal(seen[1].enemy.shiny, true);
+  assert.equal(MegaRaid.open, originalOpen);
+  assert.equal(MegaRaid.isBoss, originalIsBoss);
+  assert.equal(MegaRaid.gone, originalGone);
+  assert.equal(JSON.stringify([request, Game.S]), snapshot);
+  assert.equal(capture.results[0].runs.length, 1);
+  assert.equal(chroma.results[0].runs.length, 1);
+});
+
+test("非法阶数与关闭异色配置时拒绝第 6/7 档", options, async () => {
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
+  const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+  engine.game.Game.sandbox = () => assert.fail("invalid tier reached the sandbox");
+  await assert.rejects(simulateLegend(engine, { ...request, tier: 8 }), /tier/);
+  await assert.rejects(simulateLegend(engine, { ...request, tier: 7 }), /tier/);
+  engine.game.CONFIG.ELITE.CHROMA.ON = false;
+  await assert.rejects(simulateLegend(engine, { ...request, tier: 6 }), /tier/);
+});
+
+test("Mega 沙箱回退旧版进度，战斗抛错后仍恢复存档与门槛", options, async () => {
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const zone = 73801;
+  const request = makeRequest(zone, [464, 369, 526, 248, 409, 377]);
+  request.asOf = Date.parse("2026-12-16T12:00:00+08:00");
+  request.seeds = 1;
+  request.save.elite = { [zone]: { t: 5, r: { t: 5 }, got: { 1: "capture" }, cx: { caught: 1 } } };
+  const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+  const { Adventure, Game, LegendZones, MegaRaid } = engine.game;
+  const { open, isBoss, gone } = MegaRaid;
+  const step = Adventure.step;
+  const snapshot = JSON.stringify(Game.S);
+  const chroma = JSON.stringify(LegendZones.ELITE_CHROMA);
+  const stop = new Error("stop after battleStart");
+  let seen;
+  Adventure.step = () => {
+    const events = step();
+    if (events.some(event => event.type === "battleStart")) {
+      const record = Game.S.elite[zone];
+      seen = { elite: Game.S.adv.zone.elite, t: record.t, nestedTier: record.r.t,
+        capDone: MegaRaid.capDone(zone), cx: structuredClone(record.cx), time: Game.time() };
+      throw stop;
+    }
+    return events;
+  };
+  for (const [tier, elite, t, capDone, cx] of [
+    [7, 1, 0, false, undefined],
+    [3, 3, 2, true, { caught: 1 }],
+    [6, 5, 5, true, undefined],
+  ]) {
+    await assert.rejects(simulateLegend(engine, { ...request, tier }), error => error === stop);
+    assert.deepEqual(seen, {
+      elite, t, nestedTier: t, capDone, cx, time: request.asOf,
+    });
+    assert.equal(MegaRaid.open, open);
+    assert.equal(MegaRaid.isBoss, isBoss);
+    assert.equal(MegaRaid.gone, gone);
+    assert.equal(JSON.stringify(Game.S), snapshot);
+    assert.equal(JSON.stringify(LegendZones.ELITE_CHROMA), chroma);
+  }
 });

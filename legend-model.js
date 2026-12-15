@@ -53,17 +53,31 @@
     return region === "kanto2" ? "johto" : region || "kanto";
   }
 
+  function matchesRegion(target, region) {
+    return region === "all" ? target?.region !== "mega" : target?.region === region;
+  }
+
   function create({ data, battle, weatherSlotMs = WEATHER_SLOT_MS }) {
     const dex = data.pokemon;
     const forms = data.forms || {};
     const species = Object.values(dex);
-    const { ZONES, ROAM_ZONES, ELITE } = data.legendZones;
-    const zones = new Map([...ROAM_ZONES, ...ZONES].map((zone) => [zone.id, zone]));
+    const { ZONES, ROAM_ZONES, ELITE, MEGA_ZONES = [], MEGA_RAID } = data.legendZones;
+    const megaById = new Map(MEGA_ZONES.map((zone) => [zone.id, zone]));
+    const zones = new Map([...ROAM_ZONES, ...ZONES, ...MEGA_ZONES].map((zone) => [zone.id, zone]));
+    const chromaOn = Boolean(ELITE.CHROMA_CONFIG?.ON);
+    const megaCalendar = MEGA_RAID && new Intl.DateTimeFormat("en-CA", {
+      timeZone: MEGA_RAID.TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+    });
     const itemRewards = new Set(Object.values(ELITE.ITEMS).map(([id, tier]) => `${id}:${tier}`));
     const regions = new Map((data.dailyRegions || []).map((region) => [region.key, region]));
     const teamRulesOf = teamRules.create({ data, distinguishShiny: false });
     const saveSignature = saveSignatureModule.create({ data });
     const stable = value => JSON.stringify(value, saveSignature.sortKeys);
+
+    function regionDone(save, key) {
+      const region = regions.get(key);
+      return Boolean(region && (save.adv?.unlocked > region.chapter || list(save.adv?.badges).includes(region.badge)));
+    }
 
     function ownedIds(save) {
       const pension = list(save.pension?.mons).map((slot) => slot?.mon);
@@ -84,10 +98,8 @@
         case "item":
         case "items":
           return (Number(save.items?.[item]) || 0) + (Number(save.link?.stash?.items?.[item]) || 0) >= (need ?? 1);
-        case "league": {
-          const region = regions.get(condition.region);
-          return Boolean(region && (save.adv?.unlocked > region.chapter || badges.includes(region.badge)));
-        }
+        case "league":
+          return regionDone(save, condition.region);
         case "door":
           return Boolean(save.zoneDoors?.[key]);
         case "tally":
@@ -155,6 +167,17 @@
       return dex[form] ? form : null;
     }
 
+    function zoneChroma(save, zone, boss) {
+      const { cx, cxf } = save.elite?.[zone.id] ?? {};
+      if (!zone.forms) return cx;
+      if (boss == null) return undefined;
+      if (cxf) return cxf[boss];
+      if (!cx) return undefined;
+      const mon = cx.uid && list(save.mons).find(mon => mon?.uid === cx.uid);
+      const legacyBoss = zone.forms.includes(mon?.id) ? mon.id : cx.won ? bossOf(zone, weekStart(cx.won)) : null;
+      return legacyBoss === boss ? cx : undefined;
+    }
+
     function gemFor(boss, tier, rarity) {
       const types = dex[boss]?.types;
       const useSecond = tier === 3 || (tier === 5 && rarity === 4);
@@ -167,6 +190,89 @@
       return entry ? gemFor(entry.boss ?? entry.id, 1, entry.mega ? 4 : 3) : null;
     }
 
+    function megaLocalDate(time) {
+      const { year, month, day } = Object.fromEntries(
+        megaCalendar.formatToParts(time).map(({ type, value }) => [type, value]),
+      );
+      return `${year}-${month}-${day}`;
+    }
+
+    function megaLocalMidnight(date) {
+      const utcMidnight = Date.parse(date);
+      // Bracket local midnight to account for the time zone's changing UTC offset.
+      let low = utcMidnight - DAY_MS;
+      let high = utcMidnight + DAY_MS;
+      while (low < high) {
+        const middle = low + Math.floor((high - low) / 2);
+        if (megaLocalDate(middle) < date) low = middle + 1;
+        else high = middle;
+      }
+      return low;
+    }
+
+    function megaBossFor(week) {
+      const { ANCHOR, BOSSES } = MEGA_RAID;
+      const index = Math.round((week - Date.parse(ANCHOR)) / WEEK_MS);
+      return BOSSES[((index % BOSSES.length) + BOSSES.length) % BOSSES.length];
+    }
+
+    function nextMegaOpen(zone, week) {
+      for (let offset = 1; offset <= MEGA_RAID.BOSSES.length; offset++) {
+        const candidate = week + offset * WEEK_MS;
+        if (megaBossFor(candidate) !== zone) continue;
+        const nextOpenDate = new Date(candidate).toISOString().slice(0, 10);
+        return { nextOpenDate, nextOpenAt: megaLocalMidnight(nextOpenDate) };
+      }
+      return { nextOpenDate: null, nextOpenAt: null };
+    }
+
+    function megaTargets(save, time, owned) {
+      if (!MEGA_RAID?.ON || !megaById.size || !(regionDone(save, "kalos") || save.megaRaid?.ignoreLock)) return [];
+
+      const localDate = Number.isFinite(time) ? Date.parse(megaLocalDate(time)) : NaN;
+      const daysSinceOpen = (new Date(localDate).getUTCDay() - MEGA_RAID.WEEKDAY + 7) % 7;
+      const week = localDate - daysSinceOpen * DAY_MS;
+      const activeBoss = megaBossFor(week);
+      return MEGA_RAID.BOSSES.flatMap((id) => {
+        const zone = megaById.get(id);
+        if (!zone) return [];
+        const record = save.elite?.[id];
+        const maxCleared = Math.min(clearedTier(save, id), MAX_TIER);
+        const capDone = Boolean(record?.mc?.caught || record?.got?.[1] === "capture");
+        const caught = Boolean(record?.cx?.caught);
+        const complete = capDone && maxCleared >= MAX_TIER && caught;
+        const nextTier = !capDone ? 7 : complete ? 6 : Math.min(maxCleared + 1, 6);
+        const reward = !capDone ? "capture" : nextTier === 6 ? "shiny" : MEGA_RAID.REWARDS[nextTier] ?? null;
+        const ownsBase = owned.has(zone.base);
+        const active = daysSinceOpen === 0 && activeBoss === id;
+        let reason = null;
+        if (complete) reason = "done";
+        else if (!ownsBase) reason = "missing-base";
+        else if (daysSinceOpen !== 0) reason = "not-tuesday";
+        else if (!active) reason = "not-this-week";
+        return [{
+          zone: id,
+          boss: id,
+          name: dex[id]?.name ?? zone.zone,
+          zoneName: zone.zone,
+          region: "mega",
+          base: zone.base,
+          baseName: dex[zone.base]?.name ?? String(zone.base),
+          ownsBase,
+          capDone,
+          maxCleared,
+          nextTier,
+          complete,
+          gem: reward === "gem" ? gemFor(id, nextTier, 4) : null,
+          reward,
+          chromaStage: caught ? 3 : maxCleared >= MAX_TIER ? 2 : 0,
+          rotation: { active, ...nextMegaOpen(id, week) },
+          open: reason === null,
+          reason,
+        }];
+      });
+    }
+
     function targets(save = {}, asOf = Date.now()) {
       const time = new Date(asOf).getTime();
       const week = weekStart(time);
@@ -177,9 +283,12 @@
         if (zoneState(save, zone, owned, time, week) !== "done") continue;
         const boss = bossOf(zone, week);
         const maxCleared = Math.min(clearedTier(save, zone.id), MAX_TIER);
-        const chroma = save.elite?.[zone.id]?.cx;
-        const complete = maxCleared >= MAX_TIER || Boolean(chroma?.won || chroma?.caught);
-        const nextTier = complete ? MAX_TIER : maxCleared + 1;
+        const cx = zoneChroma(save, zone, boss);
+        const chromaStage = chromaOn ? (cx?.caught ? 3 : cx?.won ? 2 : maxCleared >= MAX_TIER ? 1 : 0) : 0;
+        const complete = Boolean(cx?.caught) || (!chromaOn && maxCleared >= MAX_TIER);
+        const finalTier = chromaOn ? 6 : MAX_TIER;
+        const nextTier = complete ? finalTier : Math.min(maxCleared + 1, finalTier);
+        const reward = ELITE.REWARDS[nextTier] ?? (nextTier === 6 ? "shiny" : null);
         const gemReward = ELITE.REWARDS[nextTier] === "gem" && !itemRewards.has(`${zone.id}:${nextTier}`);
         let reason = null;
         if (boss == null) reason = "form-pending";
@@ -194,11 +303,13 @@
           nextTier,
           complete,
           gem: gemReward ? gemFor(boss, nextTier, 3) : null,
+          reward,
+          chromaStage,
           open: reason === null,
           reason,
         });
       }
-      return rows;
+      return rows.concat(megaTargets(save, time, owned));
     }
 
     function usable(mon) {
@@ -218,6 +329,12 @@
     function legendFillBlock(save, zone, tier, order, target = save && targets(save).find(row => row.zone === Number(zone))) {
       if (!target) return "该传说区域尚未通关或不可用";
       if (target.complete || tier !== target.nextTier) return "只能填入当前下一阶";
+      if (target.region === "mega" && !target.open) {
+        if (target.reason === "missing-base") return `尚未拥有 ${target.baseName}，无法挑战`;
+        if (target.reason === "not-tuesday") return "今日不是周二，团体战未开放";
+        if (target.reason === "not-this-week") return "本周不是该 Boss，无法前往";
+        return "该团体战尚未开放";
+      }
       if (!Array.isArray(order) || order.length === 0) return "没有可填入的队伍";
       if (order.length > TEAM_SIZE) return `区域队伍最多 ${TEAM_SIZE} 只`;
       if (new Set(order).size !== order.length) return "队伍有重复成员";
@@ -250,14 +367,16 @@
 
     function scoreCandidates(save, zone, boss, tier) {
       const rules = data.legendZone;
-      const enemy = { id: boss, level: data.config.maxLevel, rank: tier };
+      const effectiveTier = tier === 7 ? 1 : Math.min(tier, MAX_TIER);
+      const enemy = { id: boss, level: data.config.maxLevel, rank: effectiveTier };
       const enemyTypes = dex[boss].types;
       const enemyStats = battle.statsOf(enemy);
-      const [hpAdj, powerAdj] = (ELITE.ADJ[boss] ?? ELITE.ADJ[zone.id])?.[tier - 1] ?? [1, 1];
-      const overrides = zone.elite?.[boss]?.[tier] ?? zone.elite?.[tier];
-      const hpScale = overrides?.hp ?? (ELITE.BASE.hp ?? rules.HP) * hpAdj * ELITE.HP[tier];
-      const power = overrides?.power ?? (ELITE.BASE.power ?? rules.POWER) * powerAdj * ELITE.POWER[tier];
-      enemy.hpMult = hpScale * (1 + data.config.enemyHpPerAlly * (TEAM_SIZE - 1));
+      const [hpAdj, powerAdj] = (ELITE.ADJ[boss] ?? ELITE.ADJ[zone.id])?.[effectiveTier - 1] ?? [1, 1];
+      const overrides = zone.elite?.[boss]?.[effectiveTier] ?? zone.elite?.[effectiveTier];
+      const [chromaHp, chromaPower] = tier === 6 ? ELITE.CHROMA?.[boss] ?? ELITE.CHROMA?.[zone.id] ?? [1, 1] : [1, 1];
+      const hpScale = overrides?.hp ?? (ELITE.BASE.hp ?? rules.HP) * hpAdj * ELITE.HP[effectiveTier];
+      const power = (overrides?.power ?? (ELITE.BASE.power ?? rules.POWER) * powerAdj * ELITE.POWER[effectiveTier]) * chromaPower;
+      enemy.hpMult = hpScale * chromaHp * (1 + data.config.enemyHpPerAlly * (TEAM_SIZE - 1));
       const enemyHp = Math.max(1, battle.maxHp(enemy, undefined, { hpBoost: 1 }));
       const counter = configuredMove(zone.counter, enemy);
       const burst = configuredMove(zone.burst, enemy);
@@ -267,7 +386,7 @@
         const entry = dex[mon.id];
         const shinyBonus = shinyBonusOf?.(mon);
         const rank = Math.max(0, Math.min(data.config.rankMax, Math.trunc(mon.rank) || 0));
-        const context = { rank: Math.min(rank, tier) + Math.max(0, rank - tier) * ELITE.OVER, hpBoost: 1 };
+        const context = { rank: Math.min(rank, effectiveTier) + Math.max(0, rank - effectiveTier) * ELITE.OVER, hpBoost: 1 };
         const stats = battle.statsOf(mon, shinyBonus, context);
         const hp = Math.max(1, battle.maxHp(mon, shinyBonus, context));
         const attack = battle.bestMoveAgainst(mon, enemyTypes);
@@ -290,10 +409,12 @@
     function candidates(save = {}, zone, tier, count = 3, asOf = Date.now()) {
       const entry = zones.get(Number(zone));
       const limit = Math.trunc(count);
-      if (!entry || !Number.isFinite(limit) || limit < 1 || !ELITE.TIERS.includes(Number(tier))) return [];
+      if (!entry || !Number.isFinite(limit) || limit < 1) return [];
+      const step = Number(tier);
+      if (!ELITE.TIERS.includes(step) && !(step === 6 && (entry.mega || chromaOn)) && !(step === 7 && entry.mega)) return [];
       const boss = bossOf(entry, weekStart(asOf));
       if (!dex[boss]) return [];
-      const ranked = scoreCandidates(save, entry, boss, Number(tier));
+      const ranked = scoreCandidates(save, entry, boss, step);
 
       function completeTeam(prefix, start) {
         const members = prefix.slice();
@@ -459,14 +580,14 @@
     }
 
     return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, evaluationSignature, signatureParts, rotationKey,
-      simulationSignature, simulationParts, legendFillBlock };
+      simulationSignature, simulationParts, legendFillBlock, matchesRegion };
   }
 
   let defaultModel;
-  function legendFillBlock(save, zone, tier, order) {
+  function legendFillBlock(save, zone, tier, order, target) {
     defaultModel ??= create({ data: defaultData });
-    return defaultModel.legendFillBlock(save, zone, tier, order);
+    return defaultModel.legendFillBlock(save, zone, tier, order, target);
   }
 
-  return { create, legendFillBlock };
+  return { create, legendFillBlock, matchesRegion };
 });

@@ -35,9 +35,9 @@ test("battle-data：基础、形态、招式与配置完整", () => {
   assert.ok(data.blocBoss.STEPS.length >= 5);
 });
 
-test("battle-data: the pinned v0.6.233 inputs provide Kalos forms and Mega learnsets", () => {
-  assert.equal(data.generated.sha256.client, "b2c3cb2405f4a3fe460ae417908061c1e770ca2077fdbe1ad1e17d421d6a4356");
-  assert.equal(data.generated.sha256.language, "595c3dbd0263abf64a445d130742919fdab97253da83e6cfee84240d04ec4c53");
+test("battle-data: the pinned v0.6.247 inputs provide Kalos forms and Mega learnsets", () => {
+  assert.equal(data.generated.sha256.client, "f62bce8f3018c1f487ab814b31eec93289ce42dfe7df10678ab6a69c46b8dcaf");
+  assert.equal(data.generated.sha256.language, "d12a720290fef882eb2158fc6ad6dd9f283f8945da795680f16505792cf187a5");
   assert.equal(data.pokemon[658].name, "甲贺忍蛙");
   assert.equal(data.pokemon[721].id, 721);
   assert.deepEqual(data.pokemon[68101].types, ["steel", "ghost"]);
@@ -54,6 +54,28 @@ test("battle-data: the pinned v0.6.233 inputs provide Kalos forms and Mega learn
     ["confusion", "incinerate", "work-up", "flame-burst", "psybeam", "extrasensory",
       "uproar", "flamethrower", "psychic", "fire-blast", "focus-blast"],
   );
+});
+
+test("battle-data：Mega 周本、轮换与异色配置完整", () => {
+  const mega = data.legendZones.MEGA_ZONES || [];
+  assert.deepEqual(
+    mega.map(({ id }) => id).sort((left, right) => left - right),
+    [71501, 71502, 73801, 73811, 73821, 73831, 73841, 77191],
+  );
+  const mewtwo = mega.find((zone) => zone.id === 71501);
+  assert.equal(mewtwo.mega, true);
+  assert.equal(mewtwo.base, 150);
+  assert.equal(mewtwo.zone, "Caverne Azurée");
+  assert.equal(mewtwo.region, "kalos");
+  assert.equal(mewtwo.level, 100);
+  assert.equal(mewtwo.burst, "psystrike");
+  assert.deepEqual(data.legendZones.MEGA_RAID.BOSSES, [71501, 73801, 73821, 77191, 71502, 73841, 73811, 73831]);
+  assert.deepEqual(data.legendZones.MEGA_RAID.REWARDS, { 1: "gem", 2: "gem", 3: "frame", 4: "gem", 5: "gem" });
+  assert.equal(data.legendZones.MEGA_RAID.ON, true);
+  assert.equal(data.legendZones.MEGA_RAID.WEEKDAY, 2);
+  assert.equal(data.legendZones.MEGA_RAID.TIME_ZONE, "Europe/Paris");
+  assert.equal(data.legendZones.MEGA_RAID.ANCHOR, "2026-12-01");
+  assert.deepEqual(data.legendZones.ELITE.CHROMA_CONFIG, { ON: true, CATCH: 0.01 });
 });
 
 test("battle-data：区域传说与精英阶常量完整", () => {

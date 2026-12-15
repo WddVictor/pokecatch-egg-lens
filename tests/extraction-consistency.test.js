@@ -16,7 +16,7 @@ test("battle-data 覆盖 data.js 的全部基础种且名称一致", () => {
       assert.deepEqual(other[field], mon[field], `${id} 的 ${field} 不一致`);
     }
   }
-  assert.equal(Object.keys(battle.pokemon).length, 881);
+  assert.equal(Object.keys(battle.pokemon).length, 882);
 });
 
 test("battle-data 覆盖 data.js 的全部形态且名称一致", () => {
@@ -28,7 +28,7 @@ test("battle-data 覆盖 data.js 的全部形态且名称一致", () => {
     assert.ok(mon.name.length > 0);
     assert.doesNotMatch(mon.name, /undefined/);
   }
-  assert.equal(Object.keys(battle.forms).length, 158);
+  assert.equal(Object.keys(battle.forms).length, 159);
 });
 
 test("共享命名保留洛托姆、Mega 和战斗专属个体", () => {

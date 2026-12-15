@@ -4,7 +4,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const SETTINGS_KEY = "legendSettings";
   const limits = { seeds: [10, 60, 10], candidates: [1, 6, 1] };
-  const REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]);
+  const REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos", "mega"]);
   const SORTS = new Set(["region", "win-desc", "win-asc"]);
 
   function bounded(name, value, fallback = limits[name][2]) {
@@ -20,14 +20,15 @@
   }
 
   function create({ computeScan, computeZone, signature, evaluationSignature, targets = () => [], now = Date.now,
+    matchesRegion = (target, region) => region === "all" ? target?.region !== "mega" : target?.region === region,
     storage, cache, onChange, retainHistory = false }) {
     let save = null;
     let saveKey = null;
     let saveParts = null;
     let targetRows = [];
     let results = {};
-    let scanKey = null;
     let scanParts = null;
+    const scanCoverage = new Map();
     const tierCache = new Map();
     let settings = { seeds: 10, candidates: 1, region: "all", sort: "region" };
     let status = "idle";
@@ -152,7 +153,6 @@
         applied = true;
       }
       if (!applied) return;
-      scanKey = key;
       scanParts = storedCache.parts && typeof storedCache.parts === "object" ? storedCache.parts : null;
       at = Number.isFinite(storedCache.at) ? storedCache.at : now();
       if (!active) status = "ready";
@@ -201,12 +201,17 @@
       };
     }
 
+    function scannablePairs(rows) {
+      return JSON.stringify(rows.filter(row => !row.complete && row.boss != null)
+        .map(({ zone, nextTier }) => [zone, nextTier]).sort());
+    }
+
     function snapshot() {
       const key = contextKey();
-      let stale = scanKey !== null && scanKey !== key;
-      const staleParts = stale ? diffParts(scanParts, contextParts()) : [];
-      const scanTiers = new Map(targetRows.filter(row => !row.complete &&
-        (settings.region === "all" || row.region === settings.region)).map(row => [String(row.zone), row.nextTier]));
+      const coverage = scanCoverage.get(settings.region);
+      const targets = targetRows.filter(row => matchesRegion(row, settings.region));
+      let stale = !!coverage && (coverage.key !== key || coverage.pairs !== scannablePairs(targets));
+      const scanTiers = new Map(targets.filter(row => !row.complete).map(row => [String(row.zone), row.nextTier]));
       const resultsByTier = {};
       const staleTeamsByTier = {};
       const assign = (zone, tier, result) => {
@@ -234,7 +239,8 @@
           const entry = tierCache.get(`${zone}/${resultTier(zone, result, targetRows)}`);
           return [zone, displayResult(currentResult({ zone, evaluationKey: entry?.evaluationKey, result }))];
         }));
-      return { status, targets: targetRows, results: { ...normalized, ...partial }, resultsByTier,
+      const staleParts = stale ? diffParts(coverage?.parts ?? scanParts, contextParts()) : [];
+      return { status, targets, results: { ...normalized, ...partial }, resultsByTier,
         staleTeamsByTier, progress, at, stale, staleParts, error, settings };
     }
 
@@ -354,6 +360,7 @@
         runState.key = key;
         let computed = true;
         if (action === "scan") {
+          const region = settings.region;
           const cached = {};
           for (const { zone, nextTier } of runState.rows) {
             const entry = tierCache.get(`${zone}/${nextTier}`);
@@ -368,8 +375,12 @@
           const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached, ...(force && { force }) });
           if (active !== runState) return snapshot();
           results = { ...cached, ...runState.partial, ...scanned };
-          scanKey = key;
           scanParts = runState.parts;
+          const coveredRegions = region === "all" ? [...REGIONS].filter(value => value !== "mega") : [region];
+          for (const coveredRegion of coveredRegions) {
+            const rows = runState.rows.filter(row => matchesRegion(row, coveredRegion));
+            scanCoverage.set(coveredRegion, { key, parts: runState.parts, pairs: scannablePairs(rows) });
+          }
           forceCompute = false;
           for (const [zoneKey, entry] of tierCache) {
             if (entry.key !== key && !isHistorical(entry)) tierCache.delete(zoneKey);

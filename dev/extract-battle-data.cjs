@@ -86,12 +86,13 @@ const legendStart = client.lastIndexOf("function(){const t=()=>a.Game,", legendE
 if (legendExport < 0 || legendStart < 0) throw new Error("Missing LegendZones data module");
 const legendSource = client.slice(legendStart, legendExport);
 const legendExportSource = client.slice(legendExport, legendExport + 2400);
-const legendName = (key) => new RegExp(`${key}:(\\w+)`).exec(legendExportSource)?.[1];
+const legendName = (key) => new RegExp(`${key}:([A-Za-z_$][\\w$]*)`).exec(legendExportSource)?.[1];
 const zonesName = legendName("ZONES");
 const roamName = legendName("ROAM_ZONES");
+const megaZonesName = legendName("MEGA_ZONES");
 const adjName = legendName("ELITE_ADJ");
 const chromaName = legendName("ELITE_CHROMA");
-if (!zonesName || !roamName || !adjName || !chromaName) {
+if (!zonesName || !roamName || !megaZonesName || !adjName || !chromaName) {
   throw new Error("Missing LegendZones export members");
 }
 const doorHelperMatch = /(?:[,;]|const )([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)=>(?=\(?\{\s*cond:\{\s*kind:"door"\s*,\s*key:\2\s*\})/
@@ -110,16 +111,51 @@ const legendBindings = {
   ...conditionBindings,
   [doorHelperName]: doorHelper,
 };
+const escapedMegaZonesName = megaZonesName.replace(/\$/g, "\\$");
+const megaZones = evaluateNode(
+  extractNode(legendSource, new RegExp(`(?:[,;]|const )${escapedMegaZonesName}=(?=\\[\\{mega:!0)`)),
+  legendSource,
+  legendBindings,
+);
+const megaRaidConfig = literal(property(clientConfig, "MEGA_RAID"), client);
+const eliteChromaConfig = literal(property(eliteConfig, "CHROMA"), client);
+const megaRaidStart = client.indexOf("a.MegaRaid=function");
+const megaRaidEnd = client.indexOf("a.Noel=function", megaRaidStart);
+if (megaRaidStart < 0 || megaRaidEnd < 0) throw new Error("Missing MegaRaid data module");
+const megaRaidSource = client.slice(megaRaidStart, megaRaidEnd);
+const megaBossesName = /BOSSES:([A-Za-z_$][\w$]*)/.exec(megaRaidSource)?.[1];
+if (!megaBossesName) throw new Error("Missing MegaRaid.BOSSES export");
+const escapedBossesName = megaBossesName.replace(/\$/g, "\\$");
+const megaRaidBosses = literal(
+  extractNode(megaRaidSource, new RegExp(`,${escapedBossesName}=`)),
+  megaRaidSource,
+);
+const megaRaidWeekdayMatch = /,([A-Za-z_$][\w$]*)=(\d+),([A-Za-z_$][\w$]*)=new Intl\.DateTimeFormat\("en-CA",\{timeZone:"([^"]+)"/.exec(megaRaidSource);
+const megaRaidAnchorMatch = /Date\.parse\("(\d{4}-\d{2}-\d{2})"\)/.exec(megaRaidSource);
+if (!Array.isArray(megaRaidBosses) || megaRaidBosses.length !== megaZones.length
+  || !megaRaidWeekdayMatch || !megaRaidAnchorMatch) {
+  throw new Error("Missing MegaRaid rotation constants");
+}
+const megaRaid = {
+  ...megaRaidConfig,
+  BOSSES: megaRaidBosses,
+  WEEKDAY: Number(megaRaidWeekdayMatch[2]),
+  TIME_ZONE: megaRaidWeekdayMatch[4],
+  ANCHOR: megaRaidAnchorMatch[1],
+};
 const legendZones = {
   ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${zonesName}=(?=\\[\\{id:)`)),
     legendSource, legendBindings),
   ROAM_ZONES: evaluateNode(extractNode(legendSource, new RegExp(`(?:[,;]|const )${roamName}=(?=\\[\\{roam:)`)),
     legendSource, legendBindings),
+  MEGA_ZONES: megaZones,
+  MEGA_RAID: megaRaid,
   ELITE: {
     ...Object.fromEntries(["TIERS", "REWARDS", "HURT", "RESIST", "OVER", "BASE", "HP", "POWER", "LEGENDS", "ITEMS", "LEAGUE"]
       .map((key) => [key, literal(property(eliteConfig, key), client)])),
     ADJ: extract(legendSource, new RegExp(`(?:[,;]|const )${adjName}=(?=\\{\\d+:\\[\\[)`)),
     CHROMA: extract(legendSource, new RegExp(`(?:[,;]|const )${chromaName}=(?=\\{\\d+:\\[)`)),
+    CHROMA_CONFIG: eliteChromaConfig,
   },
 };
 const legendZone = Object.fromEntries(["RAGE", "BURST", "COUNTER", "HP", "POWER"]

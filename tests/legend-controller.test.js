@@ -167,6 +167,113 @@ test("legend-controller：空扫描成功后新增目标会标旧，直到手动
   assert.deepEqual(refreshed.results, { 250: initialResults[250] });
 });
 
+test("legend-controller：保留的联盟一阶过期推荐不会让新鲜二阶扫描标旧", async () => {
+  const save = { eliteLeague: { unova: { t: 0 } } };
+  const controller = create({
+    retainHistory: true,
+    signature: next => ({ key: String(next.eliteLeague.unova.t), parts: { "进度": String(next.eliteLeague.unova.t) } }),
+    targets: next => [{ zone: "unova", region: "unova", nextTier: next.eliteLeague.unova.t + 1 }],
+    computeScan: async next => ({ unova: { tier: next.eliteLeague.unova.t + 1, teams: [{ order: ["league"], seeds: 10 }] } }),
+    now: () => 1,
+  });
+  controller.updateSave(save);
+  controller.setRegion("unova");
+  assert.equal((await controller.scan()).stale, false);
+  assert.equal(controller.updateSave({ eliteLeague: { unova: { t: 1 } } }).stale, true);
+  for (let scan = 0; scan < 2; scan++) {
+    const refreshed = await controller.scan();
+    assert.equal(refreshed.resultsByTier.unova[1].tier, 1);
+    assert.equal(refreshed.staleTeamsByTier.unova[1], true);
+    assert.equal(refreshed.resultsByTier.unova[2].tier, 2);
+    assert.equal(refreshed.staleTeamsByTier.unova[2], undefined);
+    assert.equal(refreshed.stale, false);
+    assert.deepEqual(refreshed.staleParts, []);
+  }
+});
+
+test("legend-controller：空扫描覆盖和过期原因按地区保留", async () => {
+  const controller = makeController({
+    signature: save => ({ key: String(save.adv.chapter), parts: { "进度": String(save.adv.chapter) } }),
+    targets: save => save.adv.chapter > 1 ? [{ zone: 250, region: "johto", nextTier: 2 }] : [],
+    computeScan: async () => ({}),
+  });
+  controller.updateSave(firstSave);
+  controller.setRegion("johto");
+  await controller.scan();
+  controller.setRegion("mega");
+  controller.updateSave(laterSave);
+  await controller.scan();
+  const unscanned = controller.setRegion("all");
+  assert.equal(unscanned.stale, false);
+  assert.deepEqual(unscanned.staleParts, []);
+  const covered = controller.setRegion("johto");
+  assert.equal(covered.stale, true);
+  assert.deepEqual(covered.staleParts, ["进度"]);
+  assert.equal(covered.at, 1);
+  assert.deepEqual(covered.results, {});
+  assert.equal((await controller.scan()).stale, false);
+  assert.deepEqual(controller.snapshot().staleParts, []);
+});
+
+test("legend-controller：全部地区扫描刷新已有城都扫描覆盖和推荐", async () => {
+  const scans = [];
+  const controller = makeController({
+    signature: () => ({ key: "sig", parts: { "盒子": "box" } }),
+    targets: () => [
+      { zone: 250, region: "johto", nextTier: 2 },
+      { zone: 144, region: "kanto", nextTier: 1 },
+    ],
+    computeScan: async (_save, { region, candidates }) => {
+      scans.push([region, candidates]);
+      const result = { 250: { tier: 2, teams: [{ order: [`johto-${candidates}`], seeds: 10 }] } };
+      return region === "all" ? { ...result, 144: { tier: 1, teams: [{ order: ["kanto"], seeds: 10 }] } } : result;
+    },
+  });
+  controller.updateSave(firstSave);
+  controller.setRegion("johto");
+  await controller.scan();
+  assert.deepEqual(controller.snapshot().resultsByTier[250][2].teams[0].order, ["johto-1"]);
+  assert.equal(controller.setCandidates(2).stale, true);
+  controller.setRegion("all");
+  assert.equal((await controller.scan()).stale, false);
+  const refreshed = controller.setRegion("johto");
+  assert.equal(refreshed.stale, false);
+  assert.deepEqual(refreshed.staleParts, []);
+  assert.deepEqual(refreshed.resultsByTier[250][2].teams[0].order, ["johto-2"]);
+  assert.deepEqual(refreshed.results[250].teams[0].order, ["johto-2"]);
+  assert.equal(refreshed.staleTeamsByTier[250], undefined);
+  assert.deepEqual(refreshed.targets.map(target => target.zone), [250]);
+  assert.deepEqual(scans, [["johto", 1], ["all", 2]]);
+});
+
+test("legend-controller：全部地区空扫描覆盖六个普通地区且不刷新 Mega 覆盖", async () => {
+  const controller = makeController({
+    signature: save => ({ key: String(save.adv.chapter), parts: { "进度": String(save.adv.chapter) } }),
+    targets: save => save.adv.chapter > 1 ? [{ zone: 250, region: "johto", nextTier: 2 }] : [],
+    computeScan: async () => ({}),
+  });
+  controller.updateSave(firstSave);
+  controller.setRegion("mega");
+  await controller.scan();
+  controller.setCandidates(2);
+  controller.setRegion("all");
+  await controller.scan();
+  for (const region of ["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]) {
+    const refreshed = controller.setRegion(region);
+    assert.equal(refreshed.stale, false, region);
+    assert.deepEqual(refreshed.staleParts, [], region);
+  }
+  const mega = controller.setRegion("mega");
+  assert.equal(mega.stale, true);
+  assert.deepEqual(mega.staleParts, ["推荐队数（1→2）"]);
+  controller.updateSave(laterSave);
+  for (const region of ["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos"]) {
+    const changed = controller.setRegion(region);
+    assert.equal(changed.stale, true, region);
+    assert.deepEqual(changed.staleParts, ["进度"], region);
+  }
+});
+
 test("legend-controller：单区命中缓存，同阶合并字段并隔离其他区", async () => {
   const calls = [];
   const current = { wins: 8 };
@@ -398,6 +505,153 @@ test("legend-controller：地区设置参与扫描上下文并拒绝未知地区
   assert.deepEqual(scans[0], { seeds: 10, candidates: 1, region: "johto", sort: "region" });
   assert.equal(controller.setRegion("bad").settings.region, "johto");
   assert.equal(controller.setRegion("all").settings.region, "all");
+});
+
+test("legend-controller：Mega 周本地区与全部地区互斥", async () => {
+  const controller = makeController({
+    targets: () => [
+      { zone: 250, name: "凤王", region: "johto", nextTier: 2 },
+      { zone: 71501, name: "超级超梦X", region: "mega", nextTier: 1 },
+    ],
+  });
+  controller.updateSave(firstSave);
+  assert.deepEqual(controller.snapshot().targets.map((row) => row.zone), [250]);
+  controller.setRegion("mega");
+  assert.equal(controller.snapshot().settings.region, "mega");
+  assert.deepEqual(controller.snapshot().targets.map((row) => row.zone), [71501]);
+  assert.equal(controller.setRegion("bad").settings.region, "mega");
+  controller.setRegion("all");
+  assert.deepEqual(controller.snapshot().targets.map((row) => row.zone), [250]);
+});
+
+test("legend-controller：切换到 Mega 周本后扫描使用 mega 设置并保留结果", async () => {
+  const seen = [];
+  const controller = makeController({
+    targets: () => [{ zone: 71501, region: "mega", nextTier: 1 }],
+    computeScan: async (_save, settings) => {
+      seen.push(settings.region);
+      return { 71501: { tier: 1, teams: [] } };
+    },
+  });
+  controller.updateSave(firstSave);
+  controller.setRegion("mega");
+  const result = await controller.scan();
+  assert.deepEqual(seen, ["mega"]);
+  assert.equal(result.results[71501].tier, 1);
+});
+
+test("legend-controller：Mega 下一阶从 V 推进到 ✦ 后同一时段的扫描标旧", async () => {
+  const data = require("../battle-data.js");
+  const { targets, simulationSignature, rotationKey } = require("../legend-model.js").create({ data });
+  const tierFive = { tier: 5, teams: [{ order: ["mega-v"], seeds: 10 }] };
+  const tierSix = { tier: 6, teams: [{ order: ["mega-chroma"], seeds: 10 }] };
+  const before = { adv: { badges: ["Maître Kalos"] }, elite: { 71501: { mc: { caught: 1 }, r: { t: 4 } } } };
+  const after = { ...before, elite: { 71501: { mc: { caught: 1 }, r: { t: 5 } } } };
+  const asOf = Date.parse("2026-12-01T10:00:00+08:00");
+  const signature = (save, time, rows) => simulationSignature(save, time) + rotationKey(rows);
+  assert.equal(signature(before, asOf, targets(before, asOf)), signature(after, asOf, targets(after, asOf)));
+  const controller = makeController({
+    targets, signature, now: () => asOf,
+    computeScan: async save => ({ 71501: save.elite[71501].r.t === 4 ? tierFive : tierSix }),
+  });
+  controller.updateSave(before);
+  controller.setRegion("mega");
+  const scanned = await controller.scan();
+  assert.equal(scanned.stale, false);
+  assert.deepEqual(scanned.resultsByTier[71501], { 5: tierFive });
+
+  const advanced = controller.updateSave(after);
+  assert.equal(advanced.targets.find(row => row.zone === 71501).nextTier, 6);
+  assert.equal(advanced.stale, true);
+  assert.deepEqual(advanced.resultsByTier[71501], { 5: tierFive });
+
+  const rescanned = await controller.scan();
+  assert.equal(rescanned.stale, false);
+  assert.deepEqual(rescanned.resultsByTier[71501], { 5: tierFive, 6: tierSix });
+});
+
+test("legend-controller：全部地区扫描按地区记录可扫描目标和阶数", async () => {
+  const hooh = { zone: 250, boss: 250, region: "johto", nextTier: 5 };
+  const lugia = { zone: 249, boss: 249, region: "johto", nextTier: 2 };
+  const articuno = { zone: 144, boss: 144, region: "kanto", nextTier: 1 };
+  const pending = { zone: 386, boss: null, region: "hoenn", nextTier: 5 };
+  const controller = makeController({
+    signature: () => "same-context",
+    targets: save => save.rows,
+    computeScan: async () => ({}),
+  });
+  controller.updateSave({ rows: [hooh, lugia, articuno, pending] });
+  assert.equal((await controller.scan()).stale, false);
+  assert.equal(controller.updateSave({ rows: [{ ...pending, nextTier: 6 }, articuno, lugia, hooh] }).stale, false);
+  assert.equal(controller.setRegion("johto").stale, false);
+
+  const advanced = controller.updateSave({ rows: [{ ...hooh, nextTier: 6 }, lugia, articuno, pending] });
+  assert.equal(advanced.stale, true);
+  assert.equal(controller.setRegion("kanto").stale, false);
+  assert.equal(controller.setRegion("hoenn").stale, false);
+  assert.equal(controller.setRegion("all").stale, true);
+});
+
+for (const [setting, value, staleParts] of [
+  ["setCandidates", 2, ["推荐队数（1→2）"]],
+  ["setSeeds", 20, []],
+]) {
+  test(`legend-controller：仅扫描 Mega 后切换全部地区并 ${setting} 不显示隐藏推荐的过期提示`, async () => {
+    const controller = makeController({
+      signature: () => ({ key: "sig", parts: { "盒子": "box" } }),
+      targets: () => [
+        { zone: 250, region: "johto", nextTier: 2 },
+        { zone: 71501, region: "mega", nextTier: 1 },
+      ],
+      computeScan: async () => ({ 71501: { tier: 1, teams: [{ order: ["mega"], seeds: 10 }] } }),
+    });
+    controller.updateSave(firstSave);
+    controller.setRegion("mega");
+    await controller.scan();
+    controller.setRegion("all");
+    const changed = controller[setting](value);
+    assert.equal(changed.staleTeamsByTier[71501][1], true);
+    assert.equal(changed.stale, false);
+    assert.deepEqual(changed.staleParts, []);
+    const visible = controller.setRegion("mega");
+    assert.equal(visible.stale, true);
+    assert.deepEqual(visible.staleParts, staleParts);
+    const hidden = controller.setRegion("all");
+    assert.equal(hidden.stale, false);
+    assert.deepEqual(hidden.staleParts, []);
+  });
+}
+
+test("legend-controller：目标过滤使用传入的 matchesRegion", () => {
+  const seen = [];
+  const controller = makeController({
+    targets: () => [{ zone: 250, region: "johto" }, { zone: 71501, region: "mega" }],
+    matchesRegion: (target, region) => {
+      seen.push([target.zone, region]);
+      return target.zone === 71501;
+    },
+  });
+  assert.deepEqual(controller.updateSave(firstSave).targets.map(row => row.zone), [71501]);
+  assert.deepEqual(seen, [[250, "all"], [71501, "all"]]);
+});
+
+test("legend-controller：Mega 推荐过期只影响 Mega 地区扫描", async () => {
+  const controller = makeController({
+    targets: () => [
+      { zone: 250, region: "johto", nextTier: 2 },
+      { zone: 71501, region: "mega", nextTier: 1 },
+    ],
+    computeZone: async () => ({ teams: [{ seeds: 10 }] }),
+    computeScan: async () => ({ 250: { tier: 2, teams: [{ seeds: 20 }] } }),
+  });
+  controller.updateSave(firstSave);
+  await controller.recommend(71501, 1);
+  controller.setSeeds(20);
+  const result = await controller.scan();
+  assert.equal(result.staleTeamsByTier[71501][1], true);
+  assert.equal(result.stale, false);
+  assert.equal(controller.setRegion("mega").stale, true);
+  assert.equal(controller.setRegion("all").stale, false);
 });
 
 test("legend-controller：加载持久化缓存并恢复结果", async () => {

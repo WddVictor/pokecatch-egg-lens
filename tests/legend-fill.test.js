@@ -57,10 +57,13 @@ test("legend fill：拒绝缺失的 UID 和重复成员", () => {
   assert.match(model.legendFillBlock(save, 250, 2, ["b", "b"]), /重复/);
 });
 
-test("legend fill：全通时即使界面阶数封顶也无下一阶可填", () => {
+test("legend fill：普通区域第 V 阶之后可填 ✦，捕获后即无下一阶可填", () => {
   const save = makeSave();
   save.elite[250] = { t: 5 };
   assert.match(model.legendFillBlock(save, 250, 5, ["b"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 250, 6, ["b"]), null);
+  save.elite[250].cx = { caught: 1 };
+  assert.match(model.legendFillBlock(save, 250, 6, ["b"]), /下一阶/);
 });
 
 test("legend fill：拒绝同物种的普通和异色个体、同组形态及互斥组合", () => {
@@ -88,9 +91,11 @@ test("legend fill：登记队伍有多余成员或顺序不符时允许覆盖填
 });
 
 function nativeFill({
-  entryAvailable = true, confirm = true, original = [], order = ["b", "a"],
+  mega = false, megaBase = true, megaStartsOffHome = false, fixedNow,
+  entryAvailable = true, confirm = true, original = [], order = mega ? ["m1", "m2", "m3"] : ["b", "a"],
   closeStuck = false, failAddition = false, replacePicker = false, replaceBeforeEdit = false,
   changeOnNavigation = false, badFinalOrder = false, unreadableAfterEdit = false, hiddenUid = null, virtualUid = null,
+  dedupeOnOpen = false,
 } = {}) {
   const save = makeSave();
   save.mons.push(
@@ -99,13 +104,29 @@ function nativeFill({
     { uid: "blastoise", id: 9, level: 100 },
     { uid: "pidgeot", id: 18, level: 100 },
   );
-  const key = "zone:250";
+  if (mega) {
+    save.mons = [
+      { uid: "m1", id: 6, level: 100 },
+      { uid: "m2", id: 9, level: 100 },
+      { uid: "m3", id: 3, level: 100 },
+    ];
+    if (megaBase) save.mons.push({ uid: "mewtwo", id: 150, level: 100 });
+    save.adv = { badges: ["Forêt", "Maître Kalos"] };
+    save.elite = { 71501: { r: { t: 0 } } };
+  }
+  if (original.includes("duplicate")) {
+    const duplicate = save.mons.find(mon => mon.uid === (mega ? "m1" : "a"));
+    save.mons.push({ ...duplicate, uid: "duplicate" });
+  }
+  const key = mega ? "zone:71501" : "zone:250";
   save.team = ["a", "d"];
   save.eventTeams = { [key]: [...original], candy: ["c"] };
   const clicks = [];
   const edits = [];
   const messages = [];
-  let screen = "raid";
+  let screen = mega ? "adventure" : "raid";
+  let raidHome = !megaStartsOffHome;
+  let megaOpen = false;
   let region = "kanto";
   let detail = false;
   let picker = null;
@@ -121,6 +142,10 @@ function nativeFill({
     for (const observer of observers) observer.records.push({ oldValue: picker ? "evt-pick-back open" : "evt-pick-back" });
     picker = kind;
     query = "";
+  };
+  const openPicker = () => {
+    if (dedupeOnOpen) save.eventTeams[key] = save.eventTeams[key].filter(uid => uid !== "duplicate");
+    setPicker(key);
   };
   const switchPicker = () => {
     setPicker(null);
@@ -171,27 +196,45 @@ function nativeFill({
     });
     if (selector.startsWith('[data-lz-team="250"]') && detail && entryAvailable) {
       const label = selector.includes("[data-lz-tier]") ? "elite team" : "base team";
-      return button(label, () => setPicker(key));
+      return button(label, openPicker);
     }
     return null;
   } };
   const document = { querySelector(selector) {
+    if (mega && screen === "raid") {
+      if (selector === "#screen-raid.active") return {};
+      if (selector === '#screen-raid .rh-back[data-raid-page="home"]' && !raidHome) {
+        return button("raid back", () => { raidHome = true; });
+      }
+      if (selector === '#screen-raid [data-raid-drawer="mega"]' && raidHome) {
+        return button("mega banner", () => { raidHome = false; megaOpen = true; });
+      }
+      const megaEntry = '#screen-raid [data-mr-team="71501"]';
+      const megaTierEntry = `${megaEntry}[data-mr-tier="7"]:not(:disabled):not([hidden], [hidden] *)`;
+      if (megaOpen && (selector === megaEntry || (entryAvailable && selector === megaTierEntry))) {
+        return button("mega team", openPicker);
+      }
+    }
     if (selector === "#screen-adventure.active" && screen === "adventure") return {};
     if (selector === "#chapter-btn" && screen === "adventure") return button("map", () => { screen = "map"; });
     if (selector === "#screen-map.active" && screen === "map") return map;
     if (selector === "#evt-pick.open") return picker ? dialog : null;
     return picker ? dialog.querySelector(selector) : null;
   }, querySelectorAll: slots };
-  const result = { tier: 2, teams: [{ order }] };
+  const result = { tier: mega ? 7 : 2, teams: [{ order }] };
+  const legendModel = model.create({ data });
+  const megaTarget = mega && legendModel.targets(save, fixedNow).find(row => row.zone === 71501);
   const context = vm.createContext({
     self: { PokecatchBattleData: data, PokecatchTeamFill: require("../team-fill.js") },
-    document, readSave: () => unreadable ? null : save, legendModel: model.create({ data }),
-    legendController: { snapshot: () => ({ results: {}, resultsByTier: { 250: { 2: result } } }) },
+    document, readSave: () => unreadable ? null : save, legendModel,
+    legendController: { snapshot: () => mega
+      ? { results: {}, targets: [megaTarget], resultsByTier: { 71501: { 7: result } } }
+      : { results: {}, resultsByTier: { 250: { 2: result } } } },
     undergroundPlanStatus: "idle", fillStatus: null, renderLegendIfOpen() {},
     window: { confirm(message) { messages.push(message); return confirm; } },
     showRecommendToast: message => messages.push(message),
     openGameTab(name) { clicks.push(name); screen = name; },
-    waitFor: async find => find(), delay: async () => {}, pointerActivate: node => node.click(), Event,
+    waitFor: async find => find(), delay: async () => {}, pointerActivate: node => node.click(), Date, Event,
     MutationObserver: class {
       records = [];
       observe() { observers.add(this); }
@@ -203,8 +246,99 @@ function nativeFill({
   const start = content.indexOf("  function pickerTeam(");
   const end = content.indexOf("  async function refreshRecommend(", start);
   vm.runInContext(content.slice(start, end), context);
-  return { save, clicks, edits, messages, active: () => picker, fill: () => context.fillLegendTeam(250, 2, "0") };
+  return {
+    save, clicks, edits, messages, active: () => picker,
+    fill: () => context.fillLegendTeam(250, 2, "0"),
+    fillMega: () => context.fillLegendTeam(71501, 7, "0"),
+    navigateMega: () => context.goToRegisteredMap("zone:71501"),
+    megaTitle: () => context.legendFillDetails(71501, 7, "0").title,
+  };
 }
+
+test("legend fill：Mega 周本经 Raid 首页团体战面板打开原生选队器", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-01T10:00:00+08:00"));
+  const fixture = nativeFill({
+    mega: true, order: ["m1", "m2", "m3"],
+  });
+  await fixture.fillMega();
+  assert.ok(fixture.clicks.includes("raid"));
+  assert.ok(fixture.clicks.includes("mega banner"));
+  assert.ok(fixture.clicks.includes("mega team"));
+  assert.equal(fixture.clicks.includes("map"), false);
+  assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m1", "m2", "m3"]);
+  assert.match(fixture.messages.at(-1), /已填入Mega 周本队伍 3 只/);
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "mega team", "close picker"]);
+});
+
+test("legend fill：Mega 周本未满足门槛时不打开任何面板", async (context) => {
+  let now = Date.parse("2026-12-01T10:00:00+08:00");
+  context.mock.method(Date, "now", () => now);
+  const missingBase = nativeFill({
+    mega: true, megaBase: false,
+  });
+  await missingBase.fillMega();
+  assert.deepEqual(missingBase.clicks, []);
+  assert.match(missingBase.messages.at(-1), /拥有/);
+
+  now = Date.parse("2026-12-02T10:00:00+08:00");
+  const closedDay = nativeFill({
+    mega: true,
+  });
+  await closedDay.fillMega();
+  assert.deepEqual(closedDay.clicks, []);
+  assert.match(closedDay.messages.at(-1), /周二/);
+});
+
+for (const { label, date, megaBase, setup, message } of [
+  {
+    label: "缺少本体", date: "2026-12-01", megaBase: false,
+    message: "尚未拥有 超梦，无法挑战",
+  },
+  {
+    label: "周三关闭", date: "2026-12-02",
+    message: "今日不是周二，团体战未开放",
+  },
+  {
+    label: "不是本周 Boss", date: "2026-12-08",
+    message: "本周不是该 Boss，无法前往",
+  },
+  {
+    label: "已捕获异色", date: "2026-12-01",
+    setup(save) { save.elite[71501] = { r: { t: 5 }, mc: { caught: 1 }, cx: { caught: 1 } }; },
+    message: "已捕获异色，无需前往",
+  },
+  {
+    label: "实时目标不存在", date: "2026-12-01",
+    setup(save) { save.adv = {}; },
+    message: "该团体战尚未开放",
+  },
+]) {
+  test(`legend fill：前往团体战在${label}时不点击任何入口`, async (context) => {
+    context.mock.method(Date, "now", () => Date.parse(`${date}T10:00:00+08:00`));
+    const fixture = nativeFill({ mega: true, megaBase, fixedNow: Date.parse("2026-12-01T10:00:00+08:00") });
+    setup?.(fixture.save);
+    await fixture.navigateMega();
+    assert.deepEqual(fixture.clicks, []);
+    assert.equal(fixture.messages.at(-1), message);
+  });
+}
+
+test("legend fill：前往团体战被拦截后仍可从 Raid 子页返回首页并打开 Mega 面板", async (context) => {
+  const openDay = Date.parse("2026-12-01T10:00:00+08:00");
+  let now = Date.parse("2026-12-02T10:00:00+08:00");
+  context.mock.method(Date, "now", () => now);
+  const fixture = nativeFill({
+    mega: true, megaStartsOffHome: true, fixedNow: openDay,
+  });
+  await fixture.navigateMega();
+  assert.deepEqual(fixture.clicks, []);
+
+  now = openDay;
+  await fixture.navigateMega();
+  assert.deepEqual(fixture.clicks, ["raid", "raid back", "mega banner"]);
+  assert.equal(fixture.active(), null);
+  assert.match(fixture.megaTitle(), /^Mega 周本 · .+ · 捕获$/);
+});
 
 test("legend fill：空登记队伍经地图精英入口追加至六只，保留其他登记", async () => {
   const order = ["b", "a", "d", "pikachu", "blastoise", "pidgeot"];
@@ -258,6 +392,31 @@ test("legend fill：找不到精确 UID 时不会点选同物种的其他个体"
   assert.deepEqual(fixture.edits, []);
   assert.match(fixture.messages.at(-1), /未改动队伍/);
 });
+
+for (const { mega, key, label, retained, hiddenUid } of [
+  { mega: false, key: "zone:250", label: "区域", retained: "a", hiddenUid: "b" },
+  { mega: true, key: "zone:71501", label: "Mega 周本", retained: "m1", hiddenUid: "m2" },
+]) {
+  test(`legend fill：${label}选择器去重后预检失败时说明登记变更`, async (context) => {
+    context.mock.method(Date, "now", () => Date.parse("2026-12-01T10:00:00+08:00"));
+    const original = [retained, "duplicate"];
+    for (const dedupeOnOpen of [true, false]) {
+      const fixture = nativeFill({ mega, original, order: [retained, hiddenUid], dedupeOnOpen, hiddenUid });
+      await (mega ? fixture.fillMega() : fixture.fill());
+      assert.deepEqual(fixture.edits, []);
+      assert.equal(fixture.clicks.at(-1), "close picker");
+      assert.deepEqual(fixture.save.eventTeams[key], dedupeOnOpen ? [retained] : original);
+      const message = fixture.messages.at(-1);
+      assert.ok(message.includes(`找不到 ${hiddenUid}`));
+      if (dedupeOnOpen) {
+        assert.ok(message.includes(`打开选择器时游戏已更改${label}登记队伍，请检查队伍`), message);
+        assert.doesNotMatch(message, /未改动队伍/);
+      } else {
+        assert.match(message, /未改动队伍/);
+      }
+    }
+  });
+}
 
 test("legend fill：取消确认不打开地图，队伍入口不可用时说明原因", async () => {
   const canceled = nativeFill({ confirm: false });
@@ -347,4 +506,43 @@ test("legend fill：存档不可读时保留部分结果并提示检查", async 
   await fixture.fill();
   assertRegistration(fixture, ["b"]);
   assert.match(fixture.messages.at(-1), /不会自动恢复/);
+});
+
+function makeMegaFillSave(extra = {}) {
+  return {
+    mons: [{ uid: "team", id: 250, level: 100 }, { uid: "kyogre", id: 382, level: 100 }],
+    dex: { 250: {}, 382: {} }, elite: {}, eventTeams: {},
+    adv: { badges: ["Forêt", "Maître Kalos"] },
+    ...extra,
+  };
+}
+
+test("legend fill：Mega 周本需周二、当前 Boss、本体和下一阶", (context) => {
+  const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
+  const wednesday = Date.parse("2026-12-16T10:00:00+08:00");
+  let now = tuesday;
+  context.mock.method(Date, "now", () => now);
+  const save = makeMegaFillSave({ elite: { 73821: { r: { t: 0 } } } });
+  assert.match(model.legendFillBlock(save, 73821, 1, ["team"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 73821, 7, ["team"]), null);
+  const captured = {
+    ...save, elite: { 73821: { r: { t: 0 }, mc: { caught: 1 } } },
+  };
+  assert.equal(model.legendFillBlock(captured, 73821, 1, ["team"]), null);
+  assert.match(model.legendFillBlock(captured, 73821, 7, ["team"]), /下一阶/);
+  const cleared = {
+    ...save, elite: { 73821: { r: { t: 5 }, mc: { caught: 1 } } },
+  };
+  assert.equal(model.legendFillBlock(cleared, 73821, 6, ["team"]), null);
+  const caught = {
+    ...save, elite: { 73821: { r: { t: 5 }, mc: { caught: 1 }, cx: { caught: 1 } } },
+  };
+  assert.match(model.legendFillBlock(caught, 73821, 6, ["team"]), /下一阶/);
+  now = wednesday;
+  assert.match(model.legendFillBlock(save, 73821, 7, ["team"]), /周二/);
+  now = tuesday;
+  const noBase = { ...save, mons: [{ uid: "team", id: 250, level: 100 }] };
+  assert.match(model.legendFillBlock(noBase, 73821, 7, ["team"]), /拥有/);
+  const wrongBoss = { ...save, mons: [...save.mons, { uid: "mewtwo", id: 150, level: 100 }] };
+  assert.match(model.legendFillBlock(wrongBoss, 71501, 7, ["team"]), /本周/);
 });

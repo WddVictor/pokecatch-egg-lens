@@ -64,7 +64,8 @@ test("legend batch：同一快照的多区结果与单区一致，并按请求�
   const request = { mode: "legend", save, asOf, seeds: 2, zones: [
     { zone: 382, tier: 1, teams: [forward, reverse] },
     { zone: 249, tier: 1, teams: [] },
-    { zone: 250, tier: 2, teams: [forward] },
+    { zone: 250, tier: 6, teams: [forward] },
+    { zone: 71501, tier: 7, teams: [forward] },
   ] };
   const progress = [];
   let loads = 0;
@@ -79,11 +80,12 @@ test("legend batch：同一快照的多区结果与单区一致，并按请求�
   }
   assert.deepEqual(progress.map(({ stage, zone, tier, teamIndex, teamTotal, done, total }) =>
     [stage, zone, tier, teamIndex, teamTotal, done, total]), [
-    ["legend", 382, 1, 0, 2, 1, 3],
-    ["legend", 382, 1, 1, 2, 2, 3],
-    ["legend", 250, 2, 0, 1, 3, 3],
+    ["legend", 382, 1, 0, 2, 1, 4],
+    ["legend", 382, 1, 1, 2, 2, 4],
+    ["legend", 250, 6, 0, 1, 3, 4],
+    ["legend", 71501, 7, 0, 1, 4, 4],
   ]);
-  assert.deepEqual(progress.map(event => event.result), [...batch.results[382], ...batch.results[250]]);
+  assert.deepEqual(progress.map(event => event.result), [...batch.results[382], ...batch.results[250], ...batch.results[71501]]);
 });
 
 for (const cancellation of ["disconnect", "SIGTERM", "SIGKILL"]) {

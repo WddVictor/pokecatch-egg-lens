@@ -1027,6 +1027,8 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
     crypto: { randomUUID: () => "native-run" },
     atob, Blob, DecompressionStream, Response,
     legendModel: {
+      matchesRegion: (target, region) => !region || region === "all"
+        ? target?.region !== "mega" : target?.region === region,
       targets: () => [
         { zone: 250, nextTier: 2, boss: 250, open: false, reason: "time-window" },
         { zone: 249, nextTier: 1, boss: 249, open: false, reason: "elite-locked" },
@@ -1104,6 +1106,8 @@ test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果�
     simulationClientOf: () => require("../simulation-client.js").create({ send: message => context.sendBgMessage(message) }),
     crypto: { randomUUID: () => `native-run-${requests.length}` },
     legendModel: {
+      matchesRegion: (target, region) => !region || region === "all"
+        ? target?.region !== "mega" : target?.region === region,
       targets: () => [250, 249].map(zone => ({ zone, nextTier: 1, boss: zone })),
       currentTeam: () => ({ team: [{ uid: "starter" }], source: "zone", warnings: [] }),
       candidates: () => [],
@@ -1137,6 +1141,11 @@ test("wiring：传说批次失败直接报错，取消后屏蔽晚到的结果�
 });
 
 function legendScanContext(overrides) {
+  const legendModel = {
+    matchesRegion: (target, region) => !region || region === "all"
+      ? target?.region !== "mega" : target?.region === region,
+    ...(overrides.legendModel || {}),
+  };
   const context = vm.createContext({
     legendRunId: null,
     onLegendProgress: null,
@@ -1150,6 +1159,7 @@ function legendScanContext(overrides) {
     setTimeout,
     applyUndergroundResponse: () => {},
     ...overrides,
+    legendModel,
   });
   vm.runInContext(content.slice(content.indexOf("function delay("), content.indexOf("async function waitFor("))
     + content.slice(content.indexOf("function gameBuild()"), content.indexOf("async function refreshLegend()")), context);
@@ -1226,6 +1236,70 @@ test("wiring：传说扫描按地区筛选目标", async () => {
   await context.computeLegendScan({}, { seeds: 10, candidates: 1, region: "johto" }, () => {},
     { asOf: 1, signal: new AbortController().signal });
   assert.deepEqual(Array.from(requests[0].request.zones, ({ zone }) => zone), [250]);
+});
+
+test("wiring：传说扫描的 Mega 周本与其他地区互斥", async () => {
+  const requests = [];
+  const context = legendScanContext({
+    legendModel: {
+      targets: () => [
+        { zone: 250, nextTier: 2, boss: 250, region: "johto" },
+        { zone: 71501, nextTier: 1, boss: 71501, region: "mega" },
+      ],
+    },
+    sendBgMessage: async (message) => {
+      requests.push(message);
+      const results = Object.fromEntries(message.request.zones.map(({ zone }) => [zone, []]));
+      return { ok: true, result: { results } };
+    },
+  });
+  for (const region of ["all", "mega"]) {
+    await context.computeLegendScan({}, { seeds: 10, candidates: 1, region }, () => {},
+      { asOf: 1, signal: new AbortController().signal });
+  }
+  assert.deepEqual(requests.map(({ request }) => Array.from(request.zones, ({ zone }) => zone)), [[250], [71501]]);
+});
+
+test("wiring：传说 controller 接收模型的地区过滤谓词", () => {
+  const matchesRegion = require("../legend-model.js").matchesRegion;
+  let options;
+  const context = vm.createContext({
+    self: { PokecatchLegendController: { create: value => { options = value; } } },
+    legendModel: { matchesRegion }, computeLegendScan() {}, computeLegendZone() {}, renderLegendIfOpen() {},
+  });
+  vm.runInContext(content.slice(content.indexOf("  const legendStorage"), content.indexOf("  const EGG_ART")), context);
+  assert.equal(options.matchesRegion, matchesRegion);
+});
+
+test("wiring：Mega 周本任务使用中文地区标签", () => {
+  const context = vm.createContext({ dexRegions: { johto: "城都" } });
+  vm.runInContext(content.slice(content.indexOf("  function teamScopeLabel("),
+    content.indexOf("  async function runRankedTeamCalculation(")), context);
+  assert.equal(context.teamScopeLabel({ region: "mega" }), "Mega 周本");
+  assert.equal(context.teamScopeLabel({ region: "all" }), "全部地区");
+  assert.equal(context.teamScopeLabel({ region: "johto" }), "城都");
+});
+
+test("wiring：传说渲染使用已过滤目标并显示 Mega 周本地区选项", () => {
+  const targets = [{ zone: 71501, region: "mega" }];
+  let model;
+  const context = vm.createContext({
+    shadow: { querySelector: () => ({ hidden: false }) },
+    recommendTab: "legend",
+    legendController: { updateSave() {}, snapshot: () => ({ targets, settings: { region: "mega" } }) },
+    legendTiers: {}, dexRegions: { johto: "城都" },
+    teamJobCenter: { snapshot: () => ({ jobs: [] }) },
+    components: { recommendPanel: value => { model = value; return ""; } },
+    lastRecommendHtml: "", stopRecommendSpinner() {},
+    undergroundRunning: false, undergroundPlanStatus: "idle",
+    updateTeamActivity() {},
+  });
+  const start = content.indexOf("  function renderRecommend(");
+  vm.runInContext(content.slice(start, content.indexOf("\n  function ", start + 1)), context);
+  context.renderRecommend({});
+  assert.equal(model.targets, targets);
+  assert.equal(model.regionNames.mega, "Mega 周本");
+  assert.equal(model.regionNames.johto, "城都");
 });
 
 test("wiring：只评估过当前队的传说区域仍会扫描并保留当前队", async () => {
