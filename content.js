@@ -4197,16 +4197,16 @@
     return teamEntry;
   }
 
-  async function megaTeamButton(zone, tier) {
+  async function megaTeamButton(zone) {
     await openMegaRaidDetails(zone);
-    const selector = `#screen-raid [data-mr-team="${zone}"][data-mr-tier="${tier}"]:not(:disabled):not([hidden], [hidden] *)`;
+    const selector = `#screen-raid [data-mr-team="${zone}"]:not(:disabled):not([hidden], [hidden] *)`;
     const button = await waitFor(() => document.querySelector(selector), 2000);
     if (!button) throw new Error("该团体战的选队入口当前不可用");
     return button;
   }
 
-  async function zoneTeamButton(zone, tier) {
-    if (isMegaZone(zone)) return megaTeamButton(zone, tier);
+  async function zoneTeamButton(zone) {
+    if (isMegaZone(zone)) return megaTeamButton(zone);
     const map = await openZoneTeamDetails(zone);
     const entry = `[data-lz-team="${zone}"]`;
     const available = ":not(:disabled):not([hidden], [hidden] *)";
@@ -4269,13 +4269,13 @@
     }
   }
 
-  async function openTeamPicker(kind, beforeRegisteredOpen, tier) {
+  async function openTeamPicker(kind, beforeRegisteredOpen) {
     const league = kind.startsWith("league:");
     if (kind.startsWith("zone:") || league) {
       const zone = league ? null : Number(kind.slice(5));
       const isMega = !league && isMegaZone(zone);
       const label = league ? "该联盟" : isMega ? "该团体战" : "该传说区域";
-      const button = league ? await leagueTeamButton(kind.slice(7)) : await zoneTeamButton(zone, tier);
+      const button = league ? await leagueTeamButton(kind.slice(7)) : await zoneTeamButton(zone);
       if (!button || button.isConnected === false) throw new Error(`${label}的选队入口当前不可用`);
       requireClosedTeamPicker();
       beforeRegisteredOpen?.();
@@ -4382,7 +4382,7 @@
   }
 
   async function runTeamFill(kind, result, validate, {
-    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen, tier,
+    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen,
   } = {}) {
     const target = Array.isArray(result.order) ? result.order : [];
     if (!target.length) throw new Error("推荐队伍不可用");
@@ -4414,7 +4414,7 @@
       return cell;
     };
     try {
-      owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen), tier);
+      owner = await openTeamPicker(kind, () => beforeOpen?.(currentBeforeOpen));
       const savedAfterOpen = registered ? readNativeFillTeam(kind) : null;
       registrationChangedOnOpen = registered && !sameTeamOrder(savedAfterOpen, currentBeforeOpen);
       const original = readPicker();
@@ -4720,7 +4720,6 @@
       showRecommendToast(`正在填入${spec.label}队伍…`, "info", 0);
       const byUid = new Map(spec.eligible(readSave()).map(mon => [mon.uid, mon]));
       const outcome = await runTeamFill(kind, { ...entry, order }, validate, {
-        tier,
         capacity: 6,
         allowPartial: true,
         available: new Set(byUid.keys()),

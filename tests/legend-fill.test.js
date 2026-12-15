@@ -32,10 +32,10 @@ test("legend fill：夜间区域在白天也可填入", () => {
   assert.equal(model.legendFillBlock(save, 484, 1, ["b"]), null);
 });
 
-test("legend fill：只允许下一阶，禁止填入已通关阶和更高阶", () => {
+test("legend fill：不限制填写阶段，历史阶和更高阶都可填入", () => {
   const save = makeSave();
-  assert.match(model.legendFillBlock(save, 250, 1, ["a", "b"]), /下一阶/);
-  assert.match(model.legendFillBlock(save, 250, 3, ["a", "b"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 250, 1, ["a", "b"]), null);
+  assert.equal(model.legendFillBlock(save, 250, 3, ["a", "b"]), null);
 });
 
 test("legend fill：禁止填入尚未通关的区域", () => {
@@ -57,13 +57,13 @@ test("legend fill：拒绝缺失的 UID 和重复成员", () => {
   assert.match(model.legendFillBlock(save, 250, 2, ["b", "b"]), /重复/);
 });
 
-test("legend fill：普通区域第 V 阶之后可填 ✦，捕获后即无下一阶可填", () => {
+test("legend fill：普通区域第 V 阶后的 ✦ 及捕获后仍可填入", () => {
   const save = makeSave();
   save.elite[250] = { t: 5 };
-  assert.match(model.legendFillBlock(save, 250, 5, ["b"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 250, 5, ["b"]), null);
   assert.equal(model.legendFillBlock(save, 250, 6, ["b"]), null);
   save.elite[250].cx = { caught: 1 };
-  assert.match(model.legendFillBlock(save, 250, 6, ["b"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 250, 6, ["b"]), null);
 });
 
 test("legend fill：拒绝同物种的普通和异色个体、同组形态及互斥组合", () => {
@@ -91,7 +91,7 @@ test("legend fill：登记队伍有多余成员或顺序不符时允许覆盖填
 });
 
 function nativeFill({
-  mega = false, megaBase = true, megaStartsOffHome = false, fixedNow,
+  mega = false, megaBase = true, megaStartsOffHome = false, fixedNow, megaTier = 7,
   entryAvailable = true, confirm = true, original = [], order = mega ? ["m1", "m2", "m3"] : ["b", "a"],
   closeStuck = false, failAddition = false, replacePicker = false, replaceBeforeEdit = false,
   changeOnNavigation = false, badFinalOrder = false, unreadableAfterEdit = false, hiddenUid = null, virtualUid = null,
@@ -210,8 +210,9 @@ function nativeFill({
         return button("mega banner", () => { raidHome = false; megaOpen = true; });
       }
       const megaEntry = '#screen-raid [data-mr-team="71501"]';
-      const megaTierEntry = `${megaEntry}[data-mr-tier="7"]:not(:disabled):not([hidden], [hidden] *)`;
-      if (megaOpen && (selector === megaEntry || (entryAvailable && selector === megaTierEntry))) {
+      const megaButton = `${megaEntry}:not(:disabled):not([hidden], [hidden] *)`;
+      if (megaOpen && selector === megaEntry) return {};
+      if (megaOpen && entryAvailable && selector === megaButton) {
         return button("mega team", openPicker);
       }
     }
@@ -221,14 +222,14 @@ function nativeFill({
     if (selector === "#evt-pick.open") return picker ? dialog : null;
     return picker ? dialog.querySelector(selector) : null;
   }, querySelectorAll: slots };
-  const result = { tier: mega ? 7 : 2, teams: [{ order }] };
+  const result = { tier: mega ? megaTier : 2, teams: [{ order }] };
   const legendModel = model.create({ data });
   const megaTarget = mega && legendModel.targets(save, fixedNow).find(row => row.zone === 71501);
   const context = vm.createContext({
     self: { PokecatchBattleData: data, PokecatchTeamFill: require("../team-fill.js") },
     document, readSave: () => unreadable ? null : save, legendModel,
     legendController: { snapshot: () => mega
-      ? { results: {}, targets: [megaTarget], resultsByTier: { 71501: { 7: result } } }
+      ? { results: {}, targets: [megaTarget], resultsByTier: { 71501: { [megaTier]: result } } }
       : { results: {}, resultsByTier: { 250: { 2: result } } } },
     undergroundPlanStatus: "idle", fillStatus: null, renderLegendIfOpen() {},
     window: { confirm(message) { messages.push(message); return confirm; } },
@@ -249,9 +250,9 @@ function nativeFill({
   return {
     save, clicks, edits, messages, active: () => picker,
     fill: () => context.fillLegendTeam(250, 2, "0"),
-    fillMega: () => context.fillLegendTeam(71501, 7, "0"),
+    fillMega: () => context.fillLegendTeam(71501, megaTier, "0"),
     navigateMega: () => context.goToRegisteredMap("zone:71501"),
-    megaTitle: () => context.legendFillDetails(71501, 7, "0").title,
+    megaTitle: () => context.legendFillDetails(71501, megaTier, "0").title,
   };
 }
 
@@ -268,6 +269,17 @@ test("legend fill：Mega 周本经 Raid 首页团体战面板打开原生选队�
   assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m1", "m2", "m3"]);
   assert.match(fixture.messages.at(-1), /已填入Mega 周本队伍 3 只/);
   assert.deepEqual(fixture.clicks, ["raid", "mega banner", "mega team", "close picker"]);
+});
+
+test("legend fill：Mega 周本选择历史阶时仍可填入当前游戏队伍", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-01T10:00:00+08:00"));
+  const fixture = nativeFill({
+    mega: true, megaTier: 5, order: ["m1", "m2", "m3"],
+  });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m1", "m2", "m3"]);
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "mega team", "close picker"]);
+  assert.match(fixture.messages.at(-1), /已填入Mega 周本队伍 3 只/);
 });
 
 test("legend fill：Mega 周本未满足门槛时不打开任何面板", async (context) => {
@@ -517,19 +529,19 @@ function makeMegaFillSave(extra = {}) {
   };
 }
 
-test("legend fill：Mega 周本需周二、当前 Boss、本体和下一阶", (context) => {
+test("legend fill：Mega 周本不限制阶段，但仍需周二、当前 Boss 和本体", (context) => {
   const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
   const wednesday = Date.parse("2026-12-16T10:00:00+08:00");
   let now = tuesday;
   context.mock.method(Date, "now", () => now);
   const save = makeMegaFillSave({ elite: { 73821: { r: { t: 0 } } } });
-  assert.match(model.legendFillBlock(save, 73821, 1, ["team"]), /下一阶/);
+  assert.equal(model.legendFillBlock(save, 73821, 1, ["team"]), null);
   assert.equal(model.legendFillBlock(save, 73821, 7, ["team"]), null);
   const captured = {
     ...save, elite: { 73821: { r: { t: 0 }, mc: { caught: 1 } } },
   };
   assert.equal(model.legendFillBlock(captured, 73821, 1, ["team"]), null);
-  assert.match(model.legendFillBlock(captured, 73821, 7, ["team"]), /下一阶/);
+  assert.equal(model.legendFillBlock(captured, 73821, 7, ["team"]), null);
   const cleared = {
     ...save, elite: { 73821: { r: { t: 5 }, mc: { caught: 1 } } },
   };
@@ -537,9 +549,10 @@ test("legend fill：Mega 周本需周二、当前 Boss、本体和下一阶", (c
   const caught = {
     ...save, elite: { 73821: { r: { t: 5 }, mc: { caught: 1 }, cx: { caught: 1 } } },
   };
-  assert.match(model.legendFillBlock(caught, 73821, 6, ["team"]), /下一阶/);
+  assert.equal(model.legendFillBlock(caught, 73821, 6, ["team"]), null);
   now = wednesday;
   assert.match(model.legendFillBlock(save, 73821, 7, ["team"]), /周二/);
+  assert.match(model.legendFillBlock(save, 73821, 1, ["team"]), /周二/);
   now = tuesday;
   const noBase = { ...save, mons: [{ uid: "team", id: 250, level: 100 }] };
   assert.match(model.legendFillBlock(noBase, 73821, 7, ["team"]), /拥有/);

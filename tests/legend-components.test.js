@@ -213,6 +213,31 @@ test("legend panel：普通区域第 6 阶显示 ✦ 且不再显示宝石", () 
   assert.doesNotMatch(html, /items\/gem-fire\.png/);
 });
 
+test("legend panel：历史阶和已完成目标仍可填入并前往", () => {
+  const target = {
+    zone: 73821, boss: 73821, name: "原始盖欧卡", zoneName: "Grotte Origine",
+    region: "mega", base: 382, baseName: "盖欧卡", ownsBase: true,
+    capDone: false, maxCleared: 0, nextTier: 7, complete: false, chromaStage: 0,
+    reward: "capture", gem: null, rotation: { active: true, nextOpenDate: "2027-02-09" },
+    open: true, reason: null,
+  };
+  const result = {
+    tier: 5,
+    teams: [{ order: ["team"], team: [{ uid: "team", id: 250, level: 100 }], wins: 9, seeds: 10, worstHp: 0.3 }],
+  };
+  const historical = components.legendPanel({
+    settings: { region: "mega" }, targets: [target], tiers: { 73821: 5 },
+    resultsByTier: { 73821: { 5: result } },
+  });
+  assert.match(historical, /data-legend-fill="73821"/);
+  const complete = components.legendPanel({
+    settings: { region: "mega" },
+    targets: [{ ...target, complete: true, capDone: true, nextTier: 6, chromaStage: 3 }],
+    tiers: { 73821: 6 }, resultsByTier: { 73821: { 6: { ...result, tier: 6 } } },
+  });
+  assert.match(complete, /data-legend-fill="73821"/);
+});
+
 test("legend panel：选择 Mega 周本但未解锁时给出空状态", () => {
   const html = components.legendPanel({ tab: "legend", status: "idle", settings: { region: "mega" } });
   assert.match(html, /通关卡洛斯联盟后开放/);

@@ -1306,13 +1306,12 @@
         const teams = (result?.teams || []).slice(0, candidateLimit);
         const zoneKey = esc(zone);
         const tierChoices = Array.from({ length: nextTier }, (_, index) => index + 1);
-        const canFill = !complete && tier === nextTier;
         const teamHtml = (entry, key, label) => {
           const members = entry.team || [];
           const byUid = new Map(members.map(mon => [mon.uid, mon]));
           const ordered = entry.order ? entry.order.map(uid => byUid.get(uid)).filter(Boolean) : members;
           const count = `${ordered.length}/6`;
-          const showFill = canFill && ordered.length && (key !== "current" || entry.source === "adventure");
+          const showFill = Boolean(ordered.length) && (key !== "current" || entry.source === "adventure");
           const state = showFill ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
           return `<div class="legend-team"${key !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${legendMetrics(entry)}</span><em>${count}</em>`
             + (showFill ? teamActionGroup([registeredTeamButton("legend", zoneKey, tier, key, disabled, state)]) : "")

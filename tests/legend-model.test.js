@@ -201,7 +201,7 @@ for (const { name, progress, mons = [], stage } of [
     assert.equal(target.chromaStage, stage);
     assert.equal(target.complete, stage === 3);
     assert.equal(target.nextTier, 6);
-    assert.equal(model.legendFillBlock(save, 386, 6, ["team"], target), stage === 3 ? "只能填入当前下一阶" : null);
+    assert.equal(model.legendFillBlock(save, 386, 6, ["team"], target), null);
   });
 }
 

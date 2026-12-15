@@ -104,7 +104,7 @@
 ### 4. Mega 周本的填入
 
 1. **复用原生选队器，新增 Raid 首页团体战导航（已选）**
-   - 填入前校验开放状态、本体、当前阶和队伍规则；通过后打开 `#evt-pick`，复用 `runTeamFill` 的校验与恢复逻辑。
+   - 填入前校验 Mega 开放状态、本体和队伍规则，不限制所选阶段或完成度；通过后打开 `#evt-pick`，复用 `runTeamFill` 的校验与恢复逻辑。
    - 代价是 `content.js` 需要多一条导航路径，且要在打开面板前给出明确失败原因。
 2. 第一版只展示推荐，不提供填入
    - 范围小，但用户明确要求「要的」。
@@ -117,6 +117,7 @@
 - Mega 周本 8 只全部列出，任意一只都可以模拟。
 - 普通传说区做 I–V + ✦；Mega 周本做捕获（步骤 7）+ I–V + ✦。
 - Mega 周本支持「填入并前往」，走 Raid 首页的传说超级团体战原生选队器。
+- 「填入并前往」不要求所选阶等于当前下一阶，任意已算出的队伍都可填入区域共享登记队伍；Mega 仍要求周二、当前轮换 Boss 且已拥有本体。
 - 扩展不联网取 `mega_week`，按客户端本地轮换公式推算开放状态，并在界面中给出提示/说明。
 
 ## 客户端机制与数据
@@ -293,13 +294,12 @@ reward      = !capDone ? "capture" : nextTier === 6 ? "shiny" : MEGA_RAID.REWARD
 
 - `currentTeam` 对 Mega ID 使用 `eventTeams["zone:<id>"]`，回退冒险队伍；沿用 `teamRules` 与 `ELITE.LEGENDS`。
 - `legendFillBlock`：
-  - 普通区域：仅允许 `tier === target.nextTier` 且 `!target.complete`；因此 `nextTier = 6` 时允许填入 ✦，`cx.caught` 后拒绝。
-  - Mega 区域：`!capDone` 时只能填入 `tier === 7`（捕获步骤）；捕获后才允许 I–V/✦；除上述外，如果 `target.open === false`，按 `reason` 返回明确原因：
+  - 传说与 Mega 区域都不限制所选阶段或完成度；任何已算出的队伍都可填入区域共享队伍。
+  - Mega 区域仍要求在周二、当前轮换 Boss 且已拥有本体；不满足时按 `reason` 返回明确原因：
     - `not-tuesday`：今日不是周二，团体战未开放；
     - `not-this-week`：本周不是该 Boss，无法前往；
     - `missing-base`：尚未拥有 `<baseName>`，无法挑战；
     - `locked`：通关卡洛斯联盟后开放；
-    - `done`：已捕获异色。
   - 队伍规则不变：最多 6 只、去重、互斥、最多 1 只传说/幻兽、最多 1 只 Mega。
 - 继续导出 `legendFillBlock(save, zone, tier, order)` 兼容现有调用。
 

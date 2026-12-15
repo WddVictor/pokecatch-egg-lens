@@ -328,12 +328,16 @@
 
     function legendFillBlock(save, zone, tier, order, target = save && targets(save).find(row => row.zone === Number(zone))) {
       if (!target) return "该传说区域尚未通关或不可用";
-      if (target.complete || tier !== target.nextTier) return "只能填入当前下一阶";
-      if (target.region === "mega" && !target.open) {
-        if (target.reason === "missing-base") return `尚未拥有 ${target.baseName}，无法挑战`;
-        if (target.reason === "not-tuesday") return "今日不是周二，团体战未开放";
-        if (target.reason === "not-this-week") return "本周不是该 Boss，无法前往";
-        return "该团体战尚未开放";
+      if (target.region === "mega") {
+        if (target.reason === "done") {
+          if (!target.ownsBase) return `尚未拥有 ${target.baseName}，无法挑战`;
+          if (!target.rotation?.active) return "该团体战尚未开放";
+        } else if (!target.open) {
+          if (target.reason === "missing-base") return `尚未拥有 ${target.baseName}，无法挑战`;
+          if (target.reason === "not-tuesday") return "今日不是周二，团体战未开放";
+          if (target.reason === "not-this-week") return "本周不是该 Boss，无法前往";
+          return "该团体战尚未开放";
+        }
       }
       if (!Array.isArray(order) || order.length === 0) return "没有可填入的队伍";
       if (order.length > TEAM_SIZE) return `区域队伍最多 ${TEAM_SIZE} 只`;
