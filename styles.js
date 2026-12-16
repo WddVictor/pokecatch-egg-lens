@@ -236,11 +236,7 @@ progress.dex-progress::-webkit-progress-value{background:var(--gold);border-radi
 .dex-route-detail{grid-column:2 / -1;color:var(--muted);font-size:10px;line-height:1.4;overflow-wrap:anywhere}
 .dex-empty{margin:14px 0;color:var(--muted)}
 
-.action{flex:none}
 .laid-slot,.egg-guide{flex:none}
-.banner{margin:10px 14px 0;padding:8px 11px;border-radius:9px;font-size:11.5px;color:#ecd6a2;
-  background:rgba(255,194,71,.07);border:1px solid rgba(255,194,71,.22);font-variant-numeric:tabular-nums}
-.banner span{color:var(--muted)}
 
 .view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 

@@ -95,48 +95,6 @@ test("eggCell：转义名称，不使用内联事件或样式", () => {
   assert.doesNotMatch(html, /style=/);
 });
 
-// ---------- actionBar ----------
-
-test("actionBar：没有存档 / 没有亲本", () => {
-  assert.match(comp.actionBar({ kind: "no-save" }), /没有找到存档/);
-  assert.match(
-    comp.actionBar({ kind: "no-parents" }),
-    /没有可产蛋的亲本组合 · 需要百变怪 \+ 1 只可产蛋宝可梦/,
-  );
-});
-
-test("actionBar：蛋槽已满用最近孵化时间", () => {
-  const html = comp.actionBar({ kind: "paused", firstHatchAt: BASE + 8 * 3600e3 });
-  assert.match(html, /蛋槽已满 · 等 周三 05:14 后继续/);
-});
-
-test("actionBar：喂果文案带窗口", () => {
-  const html = comp.actionBar({
-    kind: "feed", k: 36, at: row.layAt, windowStart: BASE, windowEnd: row.layAt, stock: 3,
-  });
-  assert.match(html, /喂 1 个靛莓果/);
-  assert.match(html, /21:14–01:14/);
-  assert.match(html, /→ 01:14 这颗会闪/);
-});
-
-test("actionBar：待用果，仅在确会闪时追加时间", () => {
-  const quiet = comp.actionBar({ kind: "pending", n: 2, max: 4, at: row.layAt, shiny: false });
-  assert.match(quiet, /下一颗已吃靛莓果 · 待用 2\/4/);
-  assert.doesNotMatch(quiet, /会闪/);
-
-  const shiny = comp.actionBar({ kind: "pending", n: 2, max: 4, at: row.layAt, shiny: true });
-  assert.match(shiny, /待用 2\/4/);
-  assert.match(shiny, /→ 01:14 会闪/);
-});
-
-test("actionBar：库存为零与扫描无机会", () => {
-  const empty = comp.actionBar({ kind: "no-berries", at: Date.UTC(2026, 11, 3, 6, 2) });
-  assert.match(empty, /靛莓果用完 · 最近一次机会 12\/03 14:02（需要 1 个）/);
-
-  const none = comp.actionBar({ kind: "no-opportunity", scanCount: 60, stock: 3 });
-  assert.match(none, /未来 60 颗内没有喂果机会 · 靛莓果 3/);
-});
-
 // ---------- tooltip ----------
 
 const ratedRow = {
@@ -242,7 +200,6 @@ test("legend：两色 + 两种果标", () => {
 
 test("所有构建器都不输出内联事件或内联样式", () => {
   const outputs = [
-    comp.actionBar({ kind: "feed", at: row.layAt, windowStart: BASE, windowEnd: row.layAt }),
     comp.eggCell(row),
     comp.tooltip(ratedRow),
     comp.laidStrip([{ speciesName: "伊布", hatchAt: BASE + 60e3 }], BASE),

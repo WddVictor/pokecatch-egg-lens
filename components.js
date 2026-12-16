@@ -25,14 +25,6 @@
     event: '<path d="m12 3 2.4 6 6.6.5-5 4.3 1.6 6.4-5.6-3.5-5.6 3.5L8 13.8 3 9.5 9.6 9 12 3Z"/>',
     way: '<path d="M4 19v-7a8 8 0 0 1 16 0v7M9 19v-7a3 3 0 0 1 6 0v7"/>',
   };
-  const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (char) => ({
       "&": "&amp;",
@@ -122,11 +114,6 @@
     return rows.join("");
   }
 
-  function dateTime(ms) {
-    if (ms == null || !Number.isFinite(+ms)) return "—";
-    return dateTimeFormat.format(new Date(+ms));
-  }
-
   function parentOf(row) {
     const variants = [row.effective, row.natural, row.berry].filter(Boolean);
     let mon = null;
@@ -152,49 +139,6 @@
     const clockOf = (ms) => (ms == null || !Number.isFinite(+ms) ? "—" : view.formatClock(+ms));
     const weekdayOf = (ms) =>
       (ms == null || !Number.isFinite(+ms) ? "—" : view.formatWeekdayTime(+ms));
-    function actionBar(state) {
-      const s = state || { kind: "no-save" };
-      let body;
-      switch (s.kind) {
-        case "no-save":
-          body = "没有找到存档";
-          break;
-        case "no-parents":
-          body = "没有可产蛋的亲本组合 · 需要百变怪 + 1 只可产蛋宝可梦";
-          break;
-        case "paused": {
-          const when = s.firstHatchAt == null || !Number.isFinite(+s.firstHatchAt)
-            ? ""
-            : weekdayOf(s.firstHatchAt);
-          body = when ? `蛋槽已满 · 等 ${esc(when)} 后继续` : "蛋槽已满 · 等孵化后继续";
-          break;
-        }
-        case "feed":
-          body = `${esc(clockOf(s.windowStart))}–${esc(clockOf(s.windowEnd))} 喂 1 个靛莓果`
-            + ` <span>→ ${esc(clockOf(s.at))} 这颗会闪</span>`;
-          break;
-        case "pending": {
-          const n = s.n == null ? 0 : s.n;
-          const max = s.max == null ? PENDING_MAX : s.max;
-          body = `下一颗已吃靛莓果 · 待用 ${esc(n)}/${esc(max)}`;
-          if (s.shiny) body += ` <span>→ ${esc(clockOf(s.at))} 会闪</span>`;
-          break;
-        }
-        case "no-berries":
-          body = `靛莓果用完 · 最近一次机会 ${esc(dateTime(s.at))}（需要 1 个）`;
-          break;
-        case "no-opportunity": {
-          const scanCount = s.scanCount == null ? 0 : s.scanCount;
-          const stock = s.stock == null ? 0 : s.stock;
-          body = `未来 ${esc(scanCount)} 颗内没有喂果机会 · 靛莓果 ${esc(stock)}`;
-          break;
-        }
-        default:
-          return "";
-      }
-      return `<div class="banner">${body}</div>`;
-    }
-
     function eggCell(row) {
       const cls = view.classify(row);
       const colorClass = cls.color ? ` g-${cls.color}` : "";
@@ -1663,7 +1607,6 @@
     }
 
     return {
-      actionBar,
       eggCell,
       tooltip,
       laidStrip,

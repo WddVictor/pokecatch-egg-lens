@@ -34,54 +34,6 @@ test("classify：普通蛋无颜色", () => {
   assert.deepEqual(r, { color: null, needsFeed: false, appliedByPending: false });
 });
 
-test("actionState：七种状态", () => {
-  assert.equal(view.actionState(null, 0).kind, "no-save");
-  assert.equal(view.actionState({ parents: [] }, 0).kind, "no-parents");
-  assert.equal(view.actionState({ ditto: false, parents: [1] }, 0).kind, "no-parents");
-
-  const paused = view.actionState({ parents: [1], paused: true, currentEggs: [{ hatchAt: 5 }, { hatchAt: 3 }] }, 0);
-  assert.equal(paused.kind, "paused");
-  assert.equal(paused.firstHatchAt, 3);
-  assert.equal(view.actionState({ parents: [1], paused: true }, 0).firstHatchAt, null);
-
-  assert.equal(view.actionState({ parents: [1], berryPlan: [{ k: 36, layAt: 9, windowStart: 5, windowEnd: 9 }], berryCount: 2 }, 0).kind, "feed");
-
-  assert.equal(view.actionState({ parents: [1], berryPlan: [], pendingBx: 1, timeline: [{ effective: sim(true, true), layAt: 9 }] }, 0).kind, "pending");
-
-  assert.equal(view.actionState({ parents: [1], berryPlan: [{ k: 9, layAt: 9 }], berryCount: 0 }, 0).kind, "no-berries");
-  assert.equal(view.actionState({ parents: [1], berryPlan: [], pendingBx: 0, timeline: [{ k: 1 }, { k: 2 }], berryCount: 0 }, 0).kind, "no-opportunity");
-});
-
-test("actionState：各状态携带字段", () => {
-  assert.deepEqual(view.actionState({ error: "存档损坏" }, 0), { kind: "no-save" });
-  assert.deepEqual(view.actionState({ parents: [] }, 0), { kind: "no-parents" });
-
-  const feed = view.actionState({
-    parents: [1],
-    berryPlan: [{ k: 36, layAt: 9, windowStart: 5, windowEnd: 9 }],
-    berryCount: 2,
-  }, 0);
-  assert.deepEqual(feed, { kind: "feed", k: 36, at: 9, windowStart: 5, windowEnd: 9, stock: 2 });
-
-  const pending = view.actionState({
-    parents: [1],
-    berryPlan: [],
-    pendingBx: 2,
-    timeline: [{ effective: sim(true, false), layAt: 9 }],
-  }, 0);
-  assert.deepEqual(pending, { kind: "pending", n: 2, max: 4, at: 9, shiny: true });
-
-  assert.deepEqual(
-    view.actionState({ parents: [1], berryPlan: [{ k: 9, windowEnd: 9 }], berryCount: 0 }, 0),
-    { kind: "no-berries", at: 9 },
-  );
-
-  assert.deepEqual(
-    view.actionState({ parents: [1], berryPlan: [], pendingBx: 0, timeline: [{ k: 1 }, { k: 2 }], berryCount: 3 }, 0),
-    { kind: "no-opportunity", scanCount: 2, stock: 3 },
-  );
-});
-
 test("formatWeekdayTime / formatClock（Asia/Shanghai）", () => {
   assert.equal(view.formatClock(NOW), "21:14");
   assert.equal(view.formatWeekdayTime(NOW), "周二 21:14");

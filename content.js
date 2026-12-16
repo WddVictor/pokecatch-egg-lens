@@ -763,13 +763,11 @@
     const rows = analysis ? timelineRows(analysis) : [];
     renderRows = new Map(rows.map((row) => [String(row.k), row]));
     incubatingEggs = analysis && Array.isArray(analysis.currentEggs) ? analysis.currentEggs : [];
-    const actionEl = shadow.querySelector(".action");
     const laidEl = shadow.querySelector(".laid-slot");
     const viewEl = shadow.querySelector(".view");
     const legendEl = shadow.querySelector(".legend-slot");
     const scrollTop = viewEl?.scrollTop ?? 0;
 
-    if (actionEl) actionEl.innerHTML = components.actionBar(view.actionState(analysis, now));
     if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now, analysis.capacity) : "";
     if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
     shadow.querySelector(".egg-guide").hidden = !rows.length;
@@ -5130,7 +5128,6 @@
           </button>
         </div>
         <div class="egg-view" hidden>
-          <div class="action"></div>
           <div class="laid-slot"></div>
           <div class="view"></div>
           <details class="egg-guide" hidden><summary>图标说明</summary><div class="legend-slot"></div></details>
