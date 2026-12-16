@@ -1,8 +1,18 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+
+import changelogUtils from "./changelog.cjs";
+
+const {
+  chooseAnchor,
+  normalizeVersion,
+  parseChangelog,
+  changelogEntriesSince,
+} = changelogUtils;
 
 const ORIGIN = "https://pokecatch-online.app";
 const APP_RE = /bundle\/app\.([a-f0-9]{10})\.js/;
@@ -17,6 +27,61 @@ function sha256(bytes) {
 
 function versionOf(source) {
   return /CHANGELOG=\[\{[^}]{0,600}?title:"[^"]*?v(\d+(?:\.\d+)+)/.exec(source)?.[1] ?? null;
+}
+
+function gitShow(root, spec) {
+  try {
+    return execFileSync("git", ["show", spec], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function gitHeadCommit(root) {
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function diffChangelog(liveSource, anchor) {
+  if (!anchor.version) {
+    return {
+      anchor: null,
+      matched: false,
+      count: 0,
+      entries: [],
+      warning: "没有可用锚点版本，未对比 changelog；可用 --since vX.Y.Z 指定",
+    };
+  }
+  try {
+    const changelog = parseChangelog(liveSource);
+    const { matched, entries } = changelogEntriesSince(changelog, anchor.version);
+    return {
+      anchor: anchor.version,
+      matched,
+      count: entries.length,
+      entries,
+      warning: matched ? null : `锚点 v${anchor.version} 不在 CHANGELOG 中，无法确定对比范围；可用 --since 指定`,
+    };
+  } catch (error) {
+    return {
+      anchor: anchor.version,
+      matched: false,
+      count: 0,
+      entries: [],
+      warning: `无法解析客户端 CHANGELOG：${error.message}`,
+    };
+  }
 }
 
 async function fetchBytes(url) {
@@ -55,10 +120,15 @@ async function main() {
       write: { type: "boolean" },
       root: { type: "string", default: process.cwd() },
       origin: { type: "string", default: ORIGIN },
+      since: { type: "string" },
     },
   });
   const root = resolve(values.root);
   const origin = values.origin.replace(/\/+$/, "");
+  const since = values.since === undefined ? null : normalizeVersion(values.since);
+  if (values.since !== undefined && !since) {
+    throw new Error("--since 需要形如 v0.6.251 的版本号");
+  }
   const boot = Buffer.from(await fetchBytes(`${origin}/boot.js`)).toString("utf8");
   const build = APP_RE.exec(boot)?.[1];
   const langBuild = LANG_RE.exec(boot)?.[2];
@@ -77,22 +147,41 @@ async function main() {
 
   const localAppPath = join(root, "dev", "local", APP_FILE);
   const localLangPath = join(root, "dev", "local", LANG_FILE);
-  const [localAppBytes, localLangBytes] = await Promise.all([
+  const [localAppBytes, localLangBytes, workingReadmeBytes, workingDevReadmeBytes] = await Promise.all([
     readOptional(localAppPath),
     readOptional(localLangPath),
+    readOptional(join(root, "README.md")),
+    readOptional(join(root, "dev", "README.md")),
   ]);
   const localAppSha = localAppBytes ? sha256(localAppBytes) : null;
   const localLangSha = localLangBytes ? sha256(localLangBytes) : null;
-  const liveVersion = versionOf(Buffer.from(liveAppBytes).toString("utf8"));
+  const liveSource = Buffer.from(liveAppBytes).toString("utf8");
+  const liveVersion = versionOf(liveSource);
   const localVersion = localAppBytes ? versionOf(localAppBytes.toString("utf8")) : null;
   const status = !localAppBytes ? "missing-local"
     : localAppSha === liveAppSha && localLangSha === liveLangSha ? "up-to-date"
       : "update-available";
 
+  const commit = gitHeadCommit(root);
+  let anchor;
+  if (since) {
+    anchor = { version: since, source: "--since", commit, warning: null };
+  } else {
+    anchor = chooseAnchor({
+      headReadme: gitShow(root, "HEAD:README.md"),
+      headDevReadme: gitShow(root, "HEAD:dev/README.md"),
+      workingReadme: workingReadmeBytes?.toString("utf8") ?? null,
+      workingDevReadme: workingDevReadmeBytes?.toString("utf8") ?? null,
+      commit,
+    });
+  }
+  const changelog = diffChangelog(liveSource, anchor);
+
   const report = {
     status,
     origin,
     build,
+    anchor,
     live: {
       version: liveVersion,
       appSha256: liveAppSha,
@@ -107,6 +196,7 @@ async function main() {
       appBytes: localAppBytes?.length ?? null,
       languageBytes: localLangBytes?.length ?? null,
     },
+    changelog,
   };
 
   if (values.write && status === "update-available") {
@@ -124,9 +214,21 @@ async function main() {
       `status: ${report.status}\n`
       + `local:  v${localVersion ?? "?"} app=${localAppSha ?? "missing"}\n`
       + `live:   v${liveVersion ?? "?"} app=${liveAppSha}\n`
-      + `language: local=${localLangSha ?? "missing"} live=${liveLangSha}\n`,
+      + `language: local=${localLangSha ?? "missing"} live=${liveLangSha}\n`
+      + `anchor: ${anchor.version ? `v${anchor.version} (${anchor.source}${anchor.commit ? ` @ ${anchor.commit}` : ""})` : "unknown"}\n`,
     );
-    if (status === "update-available") {
+    if (anchor.warning) process.stdout.write(`anchor warning: ${anchor.warning}\n`);
+    if (changelog.warning) process.stdout.write(`changelog warning: ${changelog.warning}\n`);
+    else {
+      process.stdout.write(
+        `changelog: ${changelog.count} new ${changelog.count === 1 ? "entry" : "entries"} since v${anchor.version}\n`,
+      );
+      for (const entry of changelog.entries) {
+        const version = entry.version ? ` v${entry.version}` : "";
+        process.stdout.write(`- ${entry.date ?? "?"}${version} | ${entry.titleEn}\n`);
+      }
+    }
+    if (status === "update-available" && !values.write) {
       process.stdout.write("run with --write to update dev/local, then regenerate generated data.\n");
     }
   }

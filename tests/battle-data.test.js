@@ -35,8 +35,8 @@ test("battle-data：基础、形态、招式与配置完整", () => {
   assert.ok(data.blocBoss.STEPS.length >= 5);
 });
 
-test("battle-data: the pinned v0.6.251 inputs provide Kalos forms and Mega learnsets", () => {
-  assert.equal(data.generated.sha256.client, "c76e4027d8cb338bccb1cdd32c827f92c14a15c3e44d2c3799656d0db03f99ac");
+test("battle-data: the pinned v0.6.252 inputs provide Kalos forms and Mega learnsets", () => {
+  assert.equal(data.generated.sha256.client, "4fd8e4e847eae23cf04ca4d854475bc92ec3e96cc3a123debaaf6334573f11c5");
   assert.equal(data.generated.sha256.language, "0c72ec696ea0fc1c4aedeaa71718114cd754a20e54748cc7687337fdba937abe");
   assert.equal(data.pokemon[658].name, "甲贺忍蛙");
   assert.equal(data.pokemon[721].id, 721);
@@ -54,6 +54,48 @@ test("battle-data: the pinned v0.6.251 inputs provide Kalos forms and Mega learn
     ["confusion", "incinerate", "work-up", "flame-burst", "psybeam", "extrasensory",
       "uproar", "flamethrower", "psychic", "fire-blast", "focus-blast"],
   );
+});
+
+test("battle-data：v0.6.252 形态招式继承与客户端一致", () => {
+  const family = (baseId) => Object.values(data.pokemon).filter((mon) => mon.base === baseId && !mon.mega);
+  const moves = (entry) => entry.learn.map(([, key]) => key);
+  const learnAllMoves = (entry) => entry.learnAll.map(([, key]) => key);
+
+  for (const baseId of [669, 670, 671]) {
+    const entries = family(baseId);
+    assert.ok(entries.length > 1, `应包含 ${baseId} 的形态`);
+    for (const entry of entries) {
+      assert.deepEqual(moves(entry), moves(entries[0]), `${entry.id} 的学会招式应与基础形态一致`);
+      assert.deepEqual(
+        [...new Set(learnAllMoves(entry))].sort(),
+        [...new Set(learnAllMoves(entries[0]))].sort(),
+        `${entry.id} 的 learnAll 招式集合应与基础形态一致`,
+      );
+    }
+  }
+
+  for (const entry of family(669)) {
+    assert.ok(moves(entry).includes("giga-drain"), `${entry.id} 应学习 giga-drain`);
+    assert.ok(moves(entry).includes("energy-ball"), `${entry.id} 应学习 energy-ball`);
+  }
+  for (const entry of family(671)) {
+    assert.ok(!moves(entry).includes("moonblast"), `${entry.id} 的直接招式不应包含 moonblast`);
+    assert.ok(learnAllMoves(entry).includes("moonblast"), `${entry.id} 应从花叶蒂继承 moonblast`);
+  }
+
+  const vivillon = family(666);
+  assert.ok(vivillon.length > 1);
+  for (const entry of vivillon) {
+    for (const key of ["tackle", "string-shot", "stun-spore", "protect", "bug-bite", "struggle-bug"]) {
+      assert.ok(learnAllMoves(entry).includes(key), `${entry.id} 应继承 ${key}`);
+    }
+  }
+  for (const key of ["growl", "leer", "quick-attack", "aerial-ace"]) {
+    assert.ok(learnAllMoves(data.pokemon[52101]).includes(key), `52101 应继承 ${key}`);
+  }
+  for (const key of ["tackle", "leer", "ember", "work-up"]) {
+    assert.ok(learnAllMoves(data.pokemon[66801]).includes(key), `66801 应继承 ${key}`);
+  }
 });
 
 test("battle-data：Mega 周本、轮换与异色配置完整", () => {

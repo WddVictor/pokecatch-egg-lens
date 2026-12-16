@@ -267,6 +267,23 @@ for (const special of specials) {
   });
 }
 
+function familyEntries(baseId) {
+  return [
+    pokemon.get(baseId),
+    ...forms
+      .filter((form) => form.base === baseId && !form.mega)
+      .map((form) => pokemon.get(form.id)),
+  ].filter(Boolean);
+}
+
+for (const entry of familyEntries(671)) {
+  entry.learn = (entry.learn || []).filter(([, key]) => key !== "moonblast");
+}
+for (const entry of familyEntries(669)) {
+  entry.learn = [...(entry.learn || []), [36, "giga-drain"], [54, "energy-ball"]]
+    .filter(([, key]) => moves[key]);
+}
+
 function movePower(key, mon) {
   if (config.signaturePower[key] != null && !mon?.learn) return config.signaturePower[key];
   if (config.movePowerOverrides[key] != null) return config.movePowerOverrides[key];
@@ -292,14 +309,27 @@ for (const [from, entries] of Object.entries({ 137: [233], 233: [474] })) {
   for (const to of entries) prevo[to] ??= { from: Number(from), family: true };
 }
 
-function firstLevel(id) {
-  const entry = prevo[id];
-  if (!entry) return 0;
-  return entry.level > 1 ? entry.level : Math.max(20, firstLevel(entry.from) + 10);
-}
-
 function baseOf(id) {
   return pokemon.get(id)?.base ?? id;
+}
+
+const formsById = new Map(forms.map((form) => [form.id, form]));
+
+function formBaseOf(id) {
+  return formsById.get(id)?.base ?? id;
+}
+
+function prevoOf(id) {
+  if (prevo[id]) return prevo[id];
+  const form = formsById.get(id);
+  if (form && !form.mega) return prevo[form.base] ?? null;
+  return null;
+}
+
+function firstLevel(id) {
+  const entry = prevoOf(id);
+  if (!entry) return 0;
+  return entry.level > 1 ? entry.level : Math.max(20, firstLevel(entry.from) + 10);
 }
 
 function moveLevel(key) {
@@ -322,7 +352,10 @@ for (const entry of pokemon.values()) {
     .filter(([, key]) => !({ 475: ["feint", "fury-cutter", "false-swipe"] })[entry.id]?.includes(key))
     .map(([level, key]) => [level, key, entry.id]);
   const seen = new Set((entry.learn || []).map(([, key]) => key));
-  for (let id = entry.mega ? entry.base : entry.id, parent; (parent = prevo[id]) && pokemon.has(parent.from); id = parent.from) {
+  const inheritFromBase = entry.mega || (!prevo[entry.id] && !formLearn[entry.id]);
+  for (let id = inheritFromBase ? formBaseOf(entry.id) : entry.id, parent;
+    (parent = prevo[id]) && pokemon.has(parent.from);
+    id = parent.from) {
     for (const [level, key] of pokemon.get(parent.from).learn || []) {
       if (!seen.has(key) && entry.id !== 475) {
         seen.add(key);

@@ -30,8 +30,8 @@
 
 ## 开发约定
 
-- 当前版本：`0.47.1`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
-- 游戏客户端适配至 `v0.6.251`，生成数据已按该构建重新提取。
+- 当前版本：`0.47.2`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
+- 游戏客户端适配至 `v0.6.252`，生成数据已按该构建重新提取。
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.8 → 0.15.9`）；升版本和功能放在同一个 commit。
 - 提交前跑 `TZ=Asia/Shanghai node --test tests/*.test.js`；`dev/local/` 不入库，测试用合成 fixture。
 - 共用模块：`team-rules.js` 管理物种/形态/闪光/互斥；`save-signature.js` 统一稳定存档签名；`simulation-client.js` 统一原生请求、取消、进度和 gzip；`underground-predictor/worker-group.mjs` 统一 worker 生命周期；`team-fill.js` + `runTeamFill` 统一五个 tab 的填入流程，传说与联盟共用 `registeredFillSpec` 的登记队伍填入入口。
