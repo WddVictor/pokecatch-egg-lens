@@ -32,14 +32,15 @@ node .agents/skills/pokecatch-growth-plan/scripts/plan.cjs --check --refresh
 node .agents/skills/pokecatch-growth-plan/scripts/plan.cjs --json
 ```
 
-`--check` only reports the current client/guide fingerprints. The normal
+`--check` only reports the current client/guide/scorer fingerprints. The normal
 report also fetches and compiles the latest route. `--no-check` reuses the
 existing compiled artifact offline.
 
 ## Taste draws
 
 Use the taste planner when the user asks how many Rainbow Pokéblocks are
-needed for a desired liked/disliked pair, or which draw gives the guide's
+needed for a desired liked/disliked pair, or which draw gives the
+[PokeCatch Scorer](https://wddvictor.github.io/pokecatch-scorer) recommended
 pair. It reads the same save sources as the plan:
 
 ```sh
@@ -51,9 +52,11 @@ node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡 --w
 node .agents/skills/pokecatch-growth-plan/scripts/taste.cjs --name 盖欧卡 --save /tmp/save.json
 ```
 
-The defaults use the guide's `tastePairs` for the species. `--want` adds (or
-overrides with) the user's own pair; both targets are printed when they differ.
-The report gives:
+The defaults use PokeCatch Scorer's recommended liked/disliked pair per
+species/form from `https://wddvictor.github.io/pokecatch-scorer/scores.js`
+(`scores.pokemon[].taste.up/down`), mapped by the game's numeric form ID.
+`--want` adds (or overrides with) the user's own pair; both targets are printed
+when they differ. The report gives:
 
 - the next few draws;
 - the first draw whose **liked and disliked** stats both match;
@@ -80,19 +83,23 @@ fingerprints for:
 - the live client app and Simplified Chinese language pack;
 - the guide HTML;
 - a normalized fingerprint of the `GrowthRouteView` data extracted from the
-  guide's app bundle.
+  guide's app bundle;
+- the normalized fingerprint of PokeCatch Scorer's recommended liked/disliked
+  pairs from `scores.js`.
 
 The report prints short hashes and one of `首次记录 / 与上次一致 / 有更新`.
 
 There is no committed route reference. On every default run the skill fetches
 the growth-route page's source data from
 `EEEEEEEEdison/pokecatch-online-guide` (`docs/.vitepress/data/growth-route.json`
-on `main`), compiles the seven-chapter reference, and writes it to
+on `main`) plus taste recommendations from
+`https://wddvictor.github.io/pokecatch-scorer/scores.js`, compiles the
+seven-chapter reference and taste pairs, and writes them to
 `tmp/growth-route.json`. The plan always uses the freshly compiled artifact. If
-the guide cannot be fetched or the data shape is unsupported, the command fails
-with a clear error; it never falls back to stale data. `--no-check` reuses the
-existing `tmp/growth-route.json` artifact without network access, and fails if
-it has not been generated yet.
+the guide or PokeCatch Scorer cannot be fetched or the data shape is
+unsupported, the command fails with a clear error; it never falls back to stale
+data. `--no-check` reuses the existing `tmp/growth-route.json` artifact without
+network access, and fails if it has not been generated yet.
 
 `tmp/` is gitignored and is the only place generated files are written.
 Deleting it is safe; the next default run rebuilds it.
@@ -154,14 +161,15 @@ The default is a short report:
 
 1. Current growth chapter and the earliest hard blocker.
 2. Route artifact status (`tmp/growth-route.json`, fresh or rebuilt).
-3. Client/guide fingerprint status.
+3. Client/guide/scorer fingerprint status.
 4. Core-54 count and actual R5 individuals.
 5. Four highest-priority next actions.
 6. Guide link with the chapter to select.
 
 Use `--full` for the complete seven-chapter table, R2+ list, core-54 missing
 list, and chapter 1 upgrade checklist. Use `--json` for structured output.
-The taste planner prints the same numbers in text or `--json`.
+The taste planner prints the same numbers in text or `--json`, labels default
+targets `评分站推荐`, and prints the PokeCatch Scorer source URL.
 
 ## Guardrails
 
@@ -170,9 +178,10 @@ The taste planner prints the same numbers in text or `--json`.
   or a save file.
 - Do not write the save, click game buttons, or call game APIs.
 - Do not commit save snapshots. Use `/tmp` for `--save` files.
-- Never hand-edit `tmp/growth-route.json`; it is rebuilt from the latest guide.
-- If the guide changes, do not patch data by hand. Re-run the default command
-  so the artifact is recompiled, then run the tests below.
+- Never hand-edit `tmp/growth-route.json`; it is rebuilt from the latest guide
+  and PokeCatch Scorer.
+- If the guide or PokeCatch Scorer changes, do not patch data by hand. Re-run
+  the default command so the artifact is recompiled, then run the tests below.
 - Before reporting, apply the Term check before output section to every draft.
   If a draft contains a raw stat/flavor key or an untranslated abbreviation,
   replace it with the verified Chinese term or rerun the script.
@@ -180,7 +189,7 @@ The taste planner prints the same numbers in text or `--json`.
 ## Verify
 
 ```sh
-TZ=Asia/Shanghai node --test tests/growth-plan.test.js tests/growth-guide-route.test.js tests/taste-plan.test.js
+TZ=Asia/Shanghai node --test tests/growth-plan.test.js tests/growth-guide-route.test.js tests/taste-plan.test.js tests/taste-source.test.js
 ```
 
 The test covers generic ID-to-name resolution through `data.js`,
@@ -188,4 +197,6 @@ per-individual R5 detection, the chapter 1 upgrade count, the Genesect
 cartridge blocker, the brief report shape, and the guide-data fingerprint
 normalization. The taste test covers the fixed draw sequence, perfect vs
 only-disliked draws, Chinese/English pair parsing, and feeding the desired
-flavor without changing the disliked stat.
+flavor without changing the disliked stat. The source test covers parsing
+PokeCatch Scorer's `scores.js`, mapping form IDs to taste pairs, normalized
+fingerprints, metadata, and failure handling.

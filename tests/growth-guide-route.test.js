@@ -15,7 +15,9 @@ const {
   writeRoute,
   resetCache,
 } = require("../.agents/skills/pokecatch-growth-plan/scripts/route-source.cjs");
-const { makeGuide } = require("./helpers/growth-guide.js");
+const { makeGuide, makeScoresScript } = require("./helpers/growth-guide.js");
+
+const SCORER_PAGE = "https://wddvictor.github.io/pokecatch-scorer";
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "growth-guide-"));
@@ -23,18 +25,32 @@ function tempDir(t) {
   return dir;
 }
 
-function mockFetch(payload) {
-  return async () => ({
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify(payload),
-  });
+function mockFetch(payload, { scorer = {}, failScorer = false, badScorer = false } = {}) {
+  return async (url) => {
+    if (String(url).endsWith("/scores.js")) {
+      if (failScorer) throw new Error("scorer down");
+      return {
+        ok: true,
+        status: 200,
+        text: async () => badScorer ? 'window.SCORES = {"pokemon":[]};' : makeScoresScript(scorer),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payload),
+    };
+  };
 }
 
 test("buildRouteFromGuide rebuilds chapters, upgrades, cartridges and block gate", () => {
-  const route = buildRouteFromGuide(makeGuide());
+  const route = buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "atk"] },
+  });
 
   assert.equal(route.source, GUIDE_PAGE);
+  assert.equal(route.tasteSource, SCORER_PAGE);
   assert.equal(route.chapters.length, 7);
   assert.deepEqual(route.chapters[0], {
     n: 1,
@@ -72,6 +88,17 @@ test("buildRouteFromGuide rebuilds chapters, upgrades, cartridges and block gate
   assert.deepEqual(route.bloc, { stage: 5, count: 12, total: 16 });
 });
 
+test("buildRouteFromGuide prefers PokeCatch Scorer taste pairs", () => {
+  const route = buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "spe"] },
+  });
+
+  assert.deepEqual(route.tastePairs, { 382: ["spa", "spe"] });
+  assert.equal(route.ch1Upgrades[0].liked, "spa");
+  assert.equal(route.ch1Upgrades[0].disliked, "spe");
+});
+
 test("route comparison ignores checked and labels but catches chapter changes", () => {
   const base = buildRouteFromGuide(makeGuide());
   const relabeled = inheritLabels(
@@ -86,6 +113,18 @@ test("route comparison ignores checked and labels but catches chapter changes", 
   assert.equal(changed.chapters[0].firstClears, 99);
 });
 
+test("route comparison catches PokeCatch Scorer taste changes", () => {
+  const base = buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "atk"] },
+  });
+  const changed = buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "spe"] },
+  });
+  assert.equal(sameRouteContent(base, changed), false);
+});
+
 test("ensureLatestRoute compiles the guide into tmp", async (t) => {
   const dir = tempDir(t);
   const tmpPath = path.join(dir, "tmp", "growth-route.json");
@@ -94,13 +133,15 @@ test("ensureLatestRoute compiles the guide into tmp", async (t) => {
   const result = await ensureLatestRoute({
     tmpPath,
     guideUrl: "https://example.test/growth-route.json",
-    fetchImpl: mockFetch(makeGuide()),
+    fetchImpl: mockFetch(makeGuide(), { scorer: { 382: ["spa", "spe"] } }),
   });
 
   assert.equal(result.latest, true);
   assert.equal(result.regenerated, true);
   assert.equal(result.origin, "artifact");
   assert.equal(result.path, tmpPath);
+  assert.equal(result.route.tasteSource, SCORER_PAGE);
+  assert.deepEqual(result.route.tastePairs, { 382: ["spa", "spe"] });
   assert.equal(fs.existsSync(tmpPath), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(tmpPath, "utf8")), result.route);
 });
@@ -108,7 +149,10 @@ test("ensureLatestRoute compiles the guide into tmp", async (t) => {
 test("ensureLatestRoute reuses the existing artifact when the guide is unchanged", async (t) => {
   const dir = tempDir(t);
   const tmpPath = path.join(dir, "tmp", "growth-route.json");
-  writeRoute(tmpPath, buildRouteFromGuide(makeGuide()));
+  writeRoute(tmpPath, buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "atk"] },
+  }));
   resetCache();
 
   const result = await ensureLatestRoute({
@@ -125,7 +169,10 @@ test("ensureLatestRoute reuses the existing artifact when the guide is unchanged
 test("ensureLatestRoute rebuilds tmp when the guide changed", async (t) => {
   const dir = tempDir(t);
   const tmpPath = path.join(dir, "tmp", "growth-route.json");
-  writeRoute(tmpPath, buildRouteFromGuide(makeGuide()));
+  writeRoute(tmpPath, buildRouteFromGuide(makeGuide(), {
+    source: SCORER_PAGE,
+    tastePairs: { 382: ["spa", "atk"] },
+  }));
   resetCache();
 
   const result = await ensureLatestRoute({
@@ -153,6 +200,38 @@ test("ensureLatestRoute fails instead of falling back when the guide is unreacha
       },
     }),
     /无法获取最新养成路线：network down/,
+  );
+  assert.equal(fs.existsSync(tmpPath), false);
+});
+
+test("ensureLatestRoute fails instead of falling back when PokeCatch Scorer is unreachable", async (t) => {
+  const dir = tempDir(t);
+  const tmpPath = path.join(dir, "tmp", "growth-route.json");
+  resetCache();
+
+  await assert.rejects(
+    ensureLatestRoute({
+      tmpPath,
+      guideUrl: "https://example.test/growth-route.json",
+      fetchImpl: mockFetch(makeGuide(), { failScorer: true }),
+    }),
+    /无法获取最新糖果口味推荐：scorer down/,
+  );
+  assert.equal(fs.existsSync(tmpPath), false);
+});
+
+test("ensureLatestRoute rejects a PokeCatch Scorer payload without taste pairs", async (t) => {
+  const dir = tempDir(t);
+  const tmpPath = path.join(dir, "tmp", "growth-route.json");
+  resetCache();
+
+  await assert.rejects(
+    ensureLatestRoute({
+      tmpPath,
+      guideUrl: "https://example.test/growth-route.json",
+      fetchImpl: mockFetch(makeGuide(), { badScorer: true }),
+    }),
+    /最新糖果口味推荐不可用/,
   );
   assert.equal(fs.existsSync(tmpPath), false);
 });

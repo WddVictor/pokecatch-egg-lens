@@ -5,11 +5,12 @@ const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const routeSource = require("./route-source.cjs");
 const guideRoute = require("./guide-route.cjs");
+const tasteSource = require("./taste-source.cjs");
 
 const ROOT = path.resolve(__dirname, "../../../..");
 const CACHE_DIR = path.resolve(__dirname, "../tmp");
 const CACHE_PATH = path.join(CACHE_DIR, "sources.json");
-const CACHE_SCHEMA = 1;
+const CACHE_SCHEMA = 2;
 const DEFAULT_MAX_AGE_MS = 5 * 60 * 1000;
 const GUIDE_ORIGIN = "https://eeeeeeeedison.github.io";
 
@@ -46,20 +47,21 @@ function growthRouteFingerprint(source) {
 function readCache() {
   try {
     const cache = JSON.parse(fs.readFileSync(CACHE_PATH, "utf8"));
-    if (cache?.schema !== CACHE_SCHEMA || !cache.client || !cache.guide) return null;
+    if (cache?.schema !== CACHE_SCHEMA || !cache.client || !cache.guide || !cache.scorer) return null;
     return cache;
   } catch {
     return null;
   }
 }
 
-function writeCache(client, guide) {
+function writeCache(client, guide, scorer) {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const cache = {
     schema: CACHE_SCHEMA,
     checkedAt: new Date().toISOString(),
     client,
     guide,
+    scorer,
   };
   const temporary = `${CACHE_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(cache, null, 2));
@@ -97,6 +99,16 @@ async function checkGuide(route) {
   };
 }
 
+async function checkScorer({ fetchImpl = fetch, scorerUrl } = {}) {
+  const source = await tasteSource.fetchTasteSource({ url: scorerUrl, fetchImpl });
+  return {
+    sourceUrl: source.sourceUrl,
+    scoresSha256: source.scoresSha256,
+    tastePairsSha256: source.tastePairsSha256,
+    meta: source.meta,
+  };
+}
+
 function referenceFingerprint(resolved) {
   if (!resolved?.route || !resolved.path) return null;
   return {
@@ -126,6 +138,7 @@ async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } =
     reference,
     client: { live: null, previous: previous?.client || null, changed: false },
     guide: { live: null, previous: previous?.guide || null, changed: false },
+    scorer: { live: null, previous: previous?.scorer || null, changed: false },
     errors: [],
   };
 
@@ -133,6 +146,7 @@ async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } =
   if (previous && !refresh && age <= maxAgeMs) {
     result.client.live = previous.client;
     result.guide.live = previous.guide;
+    result.scorer.live = previous.scorer;
     result.usedCache = true;
     result.cacheAgeMs = age;
     result.status = "up-to-date";
@@ -149,6 +163,11 @@ async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } =
     else result.errors.push(`guide: ${resolved.error || "路线参考不可用"}`);
   } catch (error) {
     result.errors.push(`guide: ${error.message}`);
+  }
+  try {
+    result.scorer.live = await checkScorer();
+  } catch (error) {
+    result.errors.push(`scorer: ${error.message}`);
   }
 
   if (result.errors.length) {
@@ -167,15 +186,20 @@ async function checkSources({ refresh = false, maxAgeMs = DEFAULT_MAX_AGE_MS } =
     result.guide.live,
     ["growthRouteDataSha256"],
   );
+  result.scorer.changed = compare(
+    result.scorer.previous,
+    result.scorer.live,
+    ["tastePairsSha256"],
+  );
   result.cacheAgeMs = 0;
   result.status = !previous
     ? "first-run"
-    : result.client.changed || result.guide.changed
+    : result.client.changed || result.guide.changed || result.scorer.changed
       ? "changed"
       : "up-to-date";
 
   try {
-    writeCache(result.client.live, result.guide.live);
+    writeCache(result.client.live, result.guide.live, result.scorer.live);
   } catch (error) {
     result.cacheError = error.message;
   }
@@ -203,6 +227,15 @@ function summary(result) {
     );
   } else {
     lines.push("攻略：无法核对");
+  }
+  if (result.scorer?.live) {
+    const live = result.scorer.live;
+    const version = live.meta?.version ? ` / v${live.meta.version}` : "";
+    lines.push(
+      `评分站：SHA ${short(live.tastePairsSha256)}${version}（${statusText(result.scorer.changed)}）`,
+    );
+  } else {
+    lines.push("评分站：无法核对");
   }
   if (result.reference) {
     lines.push(`路线产物：${path.basename(result.reference.path)} / SHA ${short(result.reference.sha256)} / checked ${result.reference.checked || "?"}`);
@@ -246,6 +279,7 @@ module.exports = {
   cacheAgeMs,
   checkClient,
   checkGuide,
+  checkScorer,
   referenceFingerprint,
   checkSources,
   summary,

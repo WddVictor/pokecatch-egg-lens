@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const routeSource = require("./route-source.cjs");
+const tasteSource = require("./taste-source.cjs");
 
 const GUIDE_PAGE = "https://eeeeeeeedison.github.io/pokecatch-online-guide/guide/growth-route";
 const GUIDE_DATA_URL =
@@ -107,7 +108,7 @@ function chapterUpgrade(action, tastePairs = {}) {
   return null;
 }
 
-function buildRouteFromGuide(guide) {
+function buildRouteFromGuide(guide, taste = null) {
   if (!guide || typeof guide !== "object") throw new Error("攻略数据不是对象");
   const prerequisites = guide.prerequisites || {};
   const regular = requireArray(prerequisites.regularIds, "regularIds", 4).map((entry) => entry.id);
@@ -135,9 +136,10 @@ function buildRouteFromGuide(guide) {
   const start = actions.findIndex((action) => action.uid === stageOne.startActionUid);
   const end = actions.findIndex((action) => action.uid === stageOne.endActionUid);
   if (start < 0 || end < start) throw new Error("无法定位第 1 章动作区间");
+  const tastePairs = { ...(taste?.tastePairs || guide.tastePairs || {}) };
   const ch1Upgrades = actions
     .slice(start, end + 1)
-    .map((action) => chapterUpgrade(action, guide.tastePairs))
+    .map((action) => chapterUpgrade(action, tastePairs))
     .filter(Boolean);
   if (ch1Upgrades.length !== 11) {
     throw new Error(`第 1 章养成动作应为 11 项，实际 ${ch1Upgrades.length} 项`);
@@ -197,12 +199,13 @@ function buildRouteFromGuide(guide) {
 
   return {
     source: GUIDE_PAGE,
+    tasteSource: taste?.source || GUIDE_PAGE,
     checked: todayShanghai(),
     core: { regular, legends, bench },
     chapters,
     ch1Upgrades,
     cartridges,
-    tastePairs: guide.tastePairs || {},
+    tastePairs,
     keyCarries,
     eliteLeagueTotal: Number(guide.baseline.eliteLeagueTotal),
     bloc: {
@@ -217,6 +220,7 @@ function routeSemantics(route) {
   if (!route) return null;
   return {
     source: route.source,
+    tasteSource: route.tasteSource || null,
     core: route.core,
     chapters: (route.chapters || []).map((chapter) => ({
       n: chapter.n,
@@ -298,6 +302,7 @@ function routeStatus(result) {
     origin: result.origin || null,
     latest: result.latest ?? null,
     regenerated: Boolean(result.regenerated),
+    tasteSource: result.route?.tasteSource || null,
     guideFingerprint: result.guideFingerprint || null,
     guideGeneratedAt: result.guideGeneratedAt || null,
     warning: result.warning || null,
@@ -307,20 +312,32 @@ function routeStatus(result) {
 async function ensureLatestRoute({
   tmpPath = routeSource.DEFAULT_TMP_PATH,
   guideUrl,
+  scorerUrl,
   fetchImpl,
   timeoutMs,
 } = {}) {
-  let guide;
-  try {
-    guide = await fetchGuideRoute({ guideUrl, fetchImpl, timeoutMs });
-  } catch (error) {
-    throw new Error(`无法获取最新养成路线：${error.message}`);
+  const [guideResult, tasteResult] = await Promise.allSettled([
+    fetchGuideRoute({ guideUrl, fetchImpl, timeoutMs }),
+    tasteSource.fetchTasteSource({ url: scorerUrl, fetchImpl, timeoutMs }),
+  ]);
+  if (guideResult.status === "rejected") {
+    throw new Error(`无法获取最新养成路线：${guideResult.reason?.message || guideResult.reason}`);
   }
+  if (tasteResult.status === "rejected") {
+    const error = tasteResult.reason;
+    const message = error?.message || String(error);
+    if (error?.code === "INVALID_SCORER_DATA") {
+      throw new Error(`最新糖果口味推荐不可用：${message}`);
+    }
+    throw new Error(`无法获取最新糖果口味推荐：${message}`);
+  }
+  const guide = guideResult.value;
+  const taste = tasteResult.value;
 
   const previous = routeSource.readArtifact({ tmpPath }).route;
   let candidate;
   try {
-    candidate = inheritLabels(buildRouteFromGuide(guide), previous);
+    candidate = inheritLabels(buildRouteFromGuide(guide, taste), previous);
     if (!routeSource.isRoute(candidate)) {
       throw new Error("生成的路线结构不完整");
     }

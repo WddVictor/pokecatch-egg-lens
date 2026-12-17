@@ -29,6 +29,15 @@ function isRoute(value) {
   }
   if (!Array.isArray(value.keyCarries)) return false;
   if (!Number.isFinite(Number(value.eliteLeagueTotal))) return false;
+  if (typeof value.tasteSource !== "string" || !value.tasteSource) return false;
+  if (
+    !value.tastePairs
+    || typeof value.tastePairs !== "object"
+    || Array.isArray(value.tastePairs)
+    || !Object.keys(value.tastePairs).length
+  ) {
+    return false;
+  }
   const bloc = value.bloc;
   if (!bloc || typeof bloc !== "object") return false;
   if (![bloc.stage, bloc.count, bloc.total].every((item) => Number.isFinite(Number(item)))) {

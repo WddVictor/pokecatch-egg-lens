@@ -585,9 +585,17 @@ function freshnessText(plan) {
     : sources.guide.changed
       ? "有更新"
       : "与上次一致";
+  const scorerState = sources.scorer?.changed === null
+    ? "首次记录"
+    : sources.scorer?.changed
+      ? "有更新"
+      : "与上次一致";
   const parts = [
     `客户端 v${sources.client.live.version || "?"} / SHA ${sources.client.live.appSha256.slice(0, 12)}（${clientState}）`,
     `攻略 SHA ${sources.guide.live.growthRouteDataSha256.slice(0, 12)}（${guideState}）`,
+    sources.scorer?.live
+      ? `评分站 SHA ${sources.scorer.live.tastePairsSha256.slice(0, 12)}（${scorerState}）`
+      : "评分站 无法核对",
     `路线 SHA ${sources.reference ? sources.reference.sha256.slice(0, 12) : "?"}`,
   ];
   return `数据：${parts.join("；")}`;
@@ -600,7 +608,7 @@ function routeText(state) {
     return `使用已生成产物（${file}，未核对最新）`;
   }
   return state.regenerated
-    ? `已按最新攻略重新生成（${file}）`
+    ? `已按最新攻略与评分站重新生成（${file}）`
     : `最新（${file}）`;
 }
 
@@ -626,9 +634,12 @@ function renderBrief(plan) {
   }
   lines.push("");
   lines.push(`**攻略**：[养成路线 · 第 ${current.n} 章](${guideLink()})（页面内选择第 ${current.n} 章标签）`);
-  if (plan.sources && (plan.sources.client.changed || plan.sources.guide.changed)) {
+  if (
+    plan.sources
+    && (plan.sources.client.changed || plan.sources.guide.changed || plan.sources.scorer?.changed)
+  ) {
     lines.push("");
-    lines.push("> 客户端或攻略有更新；先复核 `references/growth-route.json`（或 `tmp/growth-route.json` 缓存）的章节目标。");
+    lines.push("> 客户端、攻略或评分站有更新；先复核 `references/growth-route.json`（或 `tmp/growth-route.json` 缓存）的章节目标与口味推荐。");
   } else if (plan.sources?.status === "first-run") {
     lines.push("");
     lines.push("> 已生成指纹缓存 `tmp/sources.json`；下次运行会对比是否有更新。");
@@ -650,8 +661,11 @@ function renderMarkdown(plan) {
     lines.push("- 未核对最新攻略（--no-check）");
   } else {
     lines.push(`- 状态：${routeText(plan.route)}`);
+    if (plan.route.tasteSource) {
+      lines.push(`- 口味来源：${plan.route.tasteSource}`);
+    }
     if (plan.route.guideFingerprint) {
-      lines.push(`- 攻略指纹：\`${plan.route.guideFingerprint}\``);
+      lines.push(`- 路线指纹：\`${plan.route.guideFingerprint}\``);
     }
     if (plan.route.guideGeneratedAt) {
       lines.push(`- 攻略生成时间：${plan.route.guideGeneratedAt}`);
@@ -675,8 +689,18 @@ function renderMarkdown(plan) {
       : plan.sources.guide.changed
         ? "有更新"
         : "与上次一致";
+    const scorerState = plan.sources.scorer?.changed === null
+      ? "首次记录"
+      : plan.sources.scorer?.changed
+        ? "有更新"
+        : "与上次一致";
     lines.push(`- 客户端：SHA \`${plan.sources.client.live.appSha256}\` / ${clientState}`);
     lines.push(`- 攻略：SHA \`${plan.sources.guide.live.growthRouteDataSha256}\` / ${guideState}`);
+    lines.push(
+      plan.sources.scorer?.live
+        ? `- 评分站：SHA \`${plan.sources.scorer.live.tastePairsSha256}\` / ${scorerState}`
+        : "- 评分站：无法核对",
+    );
     lines.push(
       plan.sources.reference
         ? `- 路线产物：SHA \`${plan.sources.reference.sha256}\` / checked ${plan.sources.reference.checked || "?"}`

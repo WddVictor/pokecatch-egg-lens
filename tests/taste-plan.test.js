@@ -89,13 +89,18 @@ test("taste reports carry Chinese labels instead of raw stat keys", () => {
   };
   const { result } = tasteCli.renderMon(
     { trainer: TRAINER },
-    { tastePairs: { "382": ["spa", "atk"] } },
+    {
+      tasteSource: "https://wddvictor.github.io/pokecatch-scorer",
+      tastePairs: { "382": ["spa", "atk"] },
+    },
     mon,
     {},
   );
   assert.equal(result.currentLabel, "喜欢物攻 +9.0% / 讨厌特攻");
 
   const target = result.targets[0];
+  assert.equal(result.tasteSource, "https://wddvictor.github.io/pokecatch-scorer");
+  assert.equal(target.label, "评分站推荐");
   assert.equal(target.targetLabel, "+特攻 / −物攻");
   assert.equal(target.nextDraws[0].likedLabel, "物攻");
   assert.equal(target.nextDraws[0].dislikedLabel, "特防");

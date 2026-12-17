@@ -55,4 +55,25 @@ function makeGuide({ firstClears = 31, titleSuffix = "" } = {}) {
   };
 }
 
-module.exports = { makeGuide };
+function makeScorer(overrides = {}) {
+  const pairs = { 382: ["spa", "atk"], ...overrides };
+  return {
+    meta: {
+      built: "2026-12-17",
+      version: "test-1",
+      clientVersion: "0.6.252",
+      clientSha: "test-client-sha",
+    },
+    pokemon: Object.entries(pairs).map(([id, pair]) => ({
+      id: Number(id),
+      dex: Number(id),
+      taste: { up: pair[0], down: pair[1] },
+    })),
+  };
+}
+
+function makeScoresScript(overrides = {}) {
+  return `window.SCORES = ${JSON.stringify(makeScorer(overrides))};`;
+}
+
+module.exports = { makeGuide, makeScorer, makeScoresScript };

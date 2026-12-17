@@ -9,6 +9,7 @@ const {
 const routeSource = require("./route-source.cjs");
 const guideRoute = require("./guide-route.cjs");
 const taste = require("./taste-model.cjs");
+const { SCORER_PAGE } = require("./taste-source.cjs");
 
 function usage() {
   return [
@@ -61,7 +62,7 @@ function readSaveText(args) {
   return readChromeSave();
 }
 
-function guidePair(route, id) {
+function recommendedPair(route, id) {
   const pair = route?.tastePairs?.[String(id)];
   if (Array.isArray(pair) && pair.length === 2) {
     return { liked: pair[0], disliked: pair[1] };
@@ -120,14 +121,14 @@ function planRows(save, mon, target, maxDraws) {
 
 function renderMon(save, route, mon, args) {
   const custom = args.want ? taste.parsePair(args.want) : null;
-  const guide = guidePair(route, mon.id);
+  const recommended = recommendedPair(route, mon.id);
   const targets = [];
   if (custom) targets.push({ label: "你的目标", pair: custom });
-  if (guide && (!custom || guide.liked !== custom.liked || guide.disliked !== custom.disliked)) {
-    targets.push({ label: "攻略目标", pair: guide });
+  if (recommended && (!custom || recommended.liked !== custom.liked || recommended.disliked !== custom.disliked)) {
+    targets.push({ label: "评分站推荐", pair: recommended });
   }
   if (!targets.length) {
-    throw new Error(`攻略没有 ${nameOf(mon.id)} 的口味对；请用 --want 指定`);
+    throw new Error(`评分站没有 ${nameOf(mon.id)} 的口味推荐；请用 --want 指定`);
   }
   const maxDraws = Math.max(1, Math.min(5000, Number(args["max-draws"]) || 500));
   const td = Math.max(0, Math.floor(Number(mon.td) || 0));
@@ -179,6 +180,7 @@ function renderMon(save, route, mon, args) {
       rank: mon.rank || 0,
       source: mon.source,
       td,
+      tasteSource: route.tasteSource || SCORER_PAGE,
       current: mon.taste || null,
       currentLabel: mon.taste ? taste.tasteLabel(mon.taste) : "未开口味",
       targets: results,
@@ -226,6 +228,7 @@ async function main() {
         path: resolved.path,
         latest: resolved.latest ?? null,
         regenerated: resolved.regenerated ?? null,
+        tasteSource: route.tasteSource || SCORER_PAGE,
       },
       results: output.map((entry) => entry.result),
     }, null, 2));
@@ -233,6 +236,7 @@ async function main() {
   }
   console.log(output.map((entry) => entry.lines.join("\n")).join("\n\n"));
   console.log("");
+  console.log(`> 口味推荐来源：${route.tasteSource || SCORER_PAGE}`);
   console.log("> 抽签按账号 + 个体 UID + 已开口味次数固定；刷新不改结果。"
     + "彩色方块只改喜欢项，彩虹方块才会重抽喜欢和讨厌。");
 }
@@ -245,7 +249,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-  guidePair,
+  guidePair: recommendedPair,
+  recommendedPair,
   planRows,
   renderMon,
 };
