@@ -243,8 +243,9 @@
       const index = Number.isInteger(save?.adv?.chapter) ? save.adv.chapter : 0;
       const chapter = chapters[index] || null;
       const official = wildData?.chapters?.[index];
-      return official && (!chapter || chapter.region !== official.reg)
-        ? { ...official, region: official.reg }
+      const officialRegion = official ? (official.reg || "kanto") : null;
+      return official && (!chapter || chapter.region !== officialRegion)
+        ? { ...official, region: officialRegion }
         : chapter;
     }
 

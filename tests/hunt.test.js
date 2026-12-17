@@ -253,6 +253,32 @@ test("analyze：组合章节、闪光编号与节点位置", () => {
   assert.equal(result.battleShiny, false);
 });
 
+test("analyze：关都章节解析为 kanto，并在图鉴集齐时应用 ×2", () => {
+  const hunt = makeHunt({
+    wildModel,
+    wildData,
+    habitats: habitatData,
+    pokemon: dexData.pokemon,
+    evolutions: dexData.evolutions,
+  });
+  const dex = {};
+  for (let id = 1; id <= 151; id++) dex[id] = 1;
+  const save = baseSave({
+    dex,
+    wildN: 0,
+    adv: {
+      chapter: 0,
+      nodes: [{ type: "wild", name: "1号道路", pool: [{ id: 1, min: 2, max: 5, w: 1 }] }],
+    },
+  });
+  const result = hunt.analyze(save, NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.regionKey, "kanto");
+  assert.equal(result.chapterName, chapters[0].name);
+  assert.equal(result.rate.regionBonus, 2);
+  assert.equal(result.rate.rate, 2 / 2048);
+});
+
 test("analyze：当前闪光率与下一只闪的未来投影分开", () => {
   const hunt = makeHunt();
   const save = baseSave({
