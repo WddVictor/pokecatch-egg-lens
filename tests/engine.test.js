@@ -94,6 +94,33 @@ test("已领取任务的洛托姆形态可产同形态的蛋", () => {
   assert.equal(engine.analyze(save, NOW, { lookahead: 1 }).timeline[0]?.natural.speciesId, 47901);
 });
 
+test("Mega 亲本按基础进化链产蛋，传说的 Mega 仍不可育", () => {
+  require("../data.js");
+  const { create } = require("../engine.js");
+  const engine = create(self.PokecatchEggData);
+  const save = makeSave({ mons: [{ mon: { id: 132 } }, { mon: { id: 70061 } }] });
+  save.travel.to = ["kalos"];
+  const result = engine.analyze(save, NOW, { lookahead: 1 });
+  assert.equal(engine.canBreed(70061), true);
+  assert.equal(result.slots[0].parentName, "超级喷火龙X");
+  assert.equal(result.slots[0].speciesId, 4);
+  assert.equal(result.slots[0].speciesName, "小火龙");
+  assert.equal(result.parents[0].eggId, 4);
+  assert.equal(result.timeline[0]?.natural.speciesId, 4);
+  assert.equal(engine.canBreed(71501), false);
+});
+
+test("展开生成的季节形态按自身形态产蛋", () => {
+  require("../data.js");
+  const { create } = require("../engine.js");
+  const engine = create(self.PokecatchEggData);
+  const save = makeSave({ mons: [{ mon: { id: 132 } }, { mon: { id: 58602 } }] });
+  assert.equal(engine.canBreed(58502), true);
+  assert.equal(engine.canBreed(58602), true);
+  assert.equal(engine.eggSpecies(58502, ["kanto"]), 58502);
+  assert.equal(engine.analyze(save, NOW, { lookahead: 1 }).timeline[0]?.natural.speciesId, 58502);
+});
+
 test("刺刺耳皮丘是独立蛋形态，沿用原有闪光判定", () => {
   require("../data.js");
   const { create } = require("../engine.js");

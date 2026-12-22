@@ -21,11 +21,11 @@ const pokemon = Object.fromEntries(parsed.pokemonList.map((entry) => {
 }));
 
 const forms = {};
-for (const form of parsed.dexForms) {
+for (const form of parsed.battleForms) {
   forms[form.id] = {
     base: form.base,
-    ...(form.label && { name: names.get(form.id) }),
-    ...(form.egg && { egg: form.egg }),
+    name: names.get(form.id),
+    ...(form.egg != null && { egg: form.egg }),
   };
 }
 

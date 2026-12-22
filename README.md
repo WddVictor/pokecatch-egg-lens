@@ -44,7 +44,7 @@
 
 ## 开发约定
 
-- 当前版本：`0.57.0`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
+- 当前版本：`0.57.1`（`manifest.json` 是唯一来源；`tests/wiring.test.js` 会校验这里与本文件一致）。
 - 游戏客户端适配至 `v0.6.292`，生成数据已按该构建重新提取。
 - 版本号规则：用户可见的新功能升第二位（`0.14.0 → 0.15.0`），纯修复升第三位（`0.15.8 → 0.15.9`）；升版本和功能放在同一个 commit。
 - 提交前跑 `TZ=Asia/Shanghai node --test tests/*.test.js`；`dev/local/` 不入库，测试用合成 fixture。
