@@ -53,7 +53,7 @@ test("缺少进行中记录时不提前读取结算层数", () => {
 test("地下通道面板按队伍显示层数和状态", () => {
   const html = components.undergroundProgressPanel(read(save, start + step), (id) => id === 9 ? "水箭龟" : "皮卡丘");
   assert.match(html, /槽位 2/);
-  assert.match(html, /水箭龟、皮卡丘/);
+  assert.match(html.replace(/<[^>]*>/g, ""), /水箭龟、皮卡丘/);
   assert.match(html, /最终到达 3 层/);
   assert.doesNotMatch(html, /当前已推进|已通过 1 层/);
   assert.match(html, /探索中/);

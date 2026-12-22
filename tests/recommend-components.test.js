@@ -123,8 +123,9 @@ test("地下通道标签显示已出发队伍和层数", () => {
   });
   assert.match(html, /data-rec-tab="under"[^>]*aria-pressed="true"/);
   assert.match(html, /最终到达 4 层/);
-  assert.match(html, /<summary>水箭龟、皮卡丘等 4 只<\/summary>/);
-  assert.match(html, /水箭龟、皮卡丘、喷火龙、快龙/);
+  const roster = html.replace(/<\/?button\b[^>]*>/g, "");
+  assert.match(roster, /<summary>水箭龟、皮卡丘等 4 只<\/summary>/);
+  assert.match(roster, /水箭龟、皮卡丘、喷火龙、快龙/);
   assert.doesNotMatch(html, /data-rec-refresh|data-rec-fill|data-rec-section="candy"/);
 });
 

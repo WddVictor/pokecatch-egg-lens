@@ -683,13 +683,14 @@
       ? `<img class="mini" src="${esc(components.assetUrl(parent.shiny ? "shiny" : "mon", parent.id))}" alt="">`
       : "";
     const parentRow = parent
-      ? `<div class="tip-row"><span>亲本</span><b>${mini}${esc(parent.name)}（${parent.shiny ? "闪光" : "普通"}）</b></div>`
+      ? `<div class="tip-row"><span>亲本</span><b>${components.pokemonButton(parent, mini + esc(parent.name)
+        + (parent.shiny ? "（闪光）" : "（普通）"))}</b></div>`
       : "";
     const name = egg.speciesName || (id == null ? "蛋" : engine.nameOf(id));
     return `<div class="tip">`
       + `<div class="tip-h">`
-      + `<img class="tip-mon" src="${esc(art)}" alt="">`
-      + `<div class="tip-name"><b>${esc(name)}</b>${meta ? `<em>${esc(meta)}</em>` : ""}</div>`
+      + components.pokemonButton({ id }, `<img class="tip-mon" src="${esc(art)}" alt="${esc(name)}">`)
+      + `<div class="tip-name"><b>${components.pokemonButton({ id }, esc(name))}</b>${meta ? `<em>${esc(meta)}</em>` : ""}</div>`
       + `${shiny ? `<span class="pill gold">闪光</span>` : ""}`
       + `</div>`
       + `<div class="tip-when">${esc(hatch)}${remain}</div>`
@@ -750,6 +751,8 @@
       return;
     }
     layer.innerHTML = html;
+    layer.inert = !pinned;
+    layer.setAttribute("aria-hidden", String(!pinned));
     const tip = layer.firstElementChild;
     if (pinned && tip) {
       const foot = tip.querySelector(".tip-foot");
@@ -1644,7 +1647,7 @@
   const huntBaseOf = (id) => (typeof hunt.baseOf === "function" ? hunt.baseOf(id) : +id);
   const huntStages = (stages) => (Array.isArray(stages) ? stages : [])
     .filter((stage) => stage && stage.id != null)
-    .map((stage) => ({ name: huntName(stage.id), p: stage.p }));
+    .map((stage) => ({ id: stage.id, name: huntName(stage.id), p: stage.p }));
   const huntPct = (probability) => (typeof probability === "number" && Number.isFinite(probability)
     ? `${Math.round(probability * 100)}%`
     : null);
@@ -1889,6 +1892,7 @@
         inRun: !!runNode,
         place: runNode ? (runNode.place || "") : "",
         baseName: runBase ? huntName(runBase.id) : "",
+        baseId: runBase?.id,
         level: runBase && runBase.level != null ? runBase.level : null,
       };
     };
@@ -2110,7 +2114,7 @@
       HUNT_SEASON_NAMES[conditions.season],
     ].filter(Boolean).join(" · ");
 
-    const notes = ["只做预测，不会点击游戏。"];
+    const notes = ["点节点展开预测，点展开后的宝可梦名字查看游戏图鉴。"];
     if (hordePossible) notes.push("群聚可能改变下一只闪光，等战斗生成后查看实际结果。");
     if (nextShinyOptions.length && rate.buffMult > 1) notes.push("距离按当前星桃果估算；到期后会变长。");
     if (nextShinyOptions.length && info.node && info.node.available && !info.node.inChapter) {
@@ -2336,6 +2340,72 @@
     dexToastTimer = setTimeout(() => {
       el.hidden = true;
     }, durationMs);
+  }
+
+  let openingPokemonDetail = false;
+  async function openPokemonDetail(button) {
+    if (openingPokemonDetail) return;
+    const { monDetail } = button.dataset;
+    let uid = button.dataset.uid;
+    const id = Number(monDetail);
+    if (!Number.isSafeInteger(id) || !(self.PokecatchBattleData.pokemon[id] || pokemonData[id])) {
+      return showDexToast("暂时无法识别这只宝可梦");
+    }
+    if (teamFillPending || openingRegisteredMap || fillStatus?.status === "filling" || undergroundPlanStatus === "filling") {
+      return showDexToast("请先完成当前队伍操作");
+    }
+    const root = document.querySelector("#modal-root");
+    if (root?.classList.contains("open")) return showDexToast("请先关闭游戏中的弹窗");
+    if (uid) {
+      const save = readSave();
+      const matches = mon => mon?.uid === uid && mon.id === id;
+      // Dispatched members have no individual card in the native PC.
+      if (save?.under?.slots?.some(slot => slot?.mons?.some(matches))) uid = null;
+      else if (!save?.mons?.some(matches)) {
+        return showDexToast("盒子里找不到这只宝可梦，请刷新助手后重试");
+      }
+    }
+    const list = document.querySelector(uid ? "#pc-grid" : "#dex-last");
+    if (!root || !list) return showDexToast("请等游戏加载完成后重试");
+
+    openingPokemonDetail = true;
+    try {
+      // Both native lists delegate clicks. A filtered or virtualized member
+      // may have no cell, so supply a transient target without changing filters.
+      const cell = [...list.querySelectorAll(uid ? ".pc-cell[data-uid]:not([data-out])" : "[data-id]")]
+        .find(node => uid ? node.dataset.uid === uid : node.dataset.id === monDetail);
+      if (cell) cell.click();
+      else {
+        const target = document.createElement("div");
+        target.hidden = true;
+        if (uid) {
+          target.className = "pc-cell";
+          target.dataset.uid = uid;
+        } else target.dataset.id = monDetail;
+        list.append(target);
+        try { target.click(); } finally { target.remove(); }
+      }
+      const modal = await waitFor(() => root.querySelector(uid ? ".mon-modal" : ".dexcard-modal"), 900);
+      if (!modal) return showDexToast("游戏未打开详情，请刷新游戏后重试");
+      // Leave the assistant mounted so the same disclosure and scroll position
+      // are available when the native dialog closes, even on a narrow screen.
+      const observer = new MutationObserver(() => {
+        if (root.classList.contains("open")) return;
+        // Previous/next clears the root, then queues a replacement dialog.
+        requestAnimationFrame(() => {
+          if (root.classList.contains("open")) return;
+          observer.disconnect();
+          host.style.visibility = "";
+          if (button.isConnected) button.focus({ preventScroll: true });
+        });
+      });
+      observer.observe(root, { childList: true });
+      host.style.visibility = "hidden";
+    } catch {
+      showDexToast("打开宝可梦详情失败，请刷新游戏后重试");
+    } finally {
+      openingPokemonDetail = false;
+    }
   }
 
   async function openMapRow(regionKey, selector, label) {
@@ -5093,7 +5163,7 @@
     showGrowth ??= self.PokecatchBoxGrowth.controller({
       data:self.PokecatchBattleData, rules:self.PokecatchTeamRules,
       view:shadow.querySelector(".growth-view"), active:() => screen === "growth",
-      read:readSave, build:gameBuild, esc,
+      read:readSave, build:gameBuild, esc, pokemonButton:components.pokemonButton,
       load:async () => {
         const response = await fetch(chrome.runtime.getURL("growth.bin"));
         if (!response.ok) throw new Error("评分表加载失败");
@@ -5704,6 +5774,13 @@
     shadow.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      const pokemon = target.closest("[data-mon-detail]");
+      if (pokemon) {
+        event.preventDefault();
+        event.stopPropagation();
+        void openPokemonDetail(pokemon);
+        return;
+      }
       const nodeCell = target.closest(".hunt-node-cell");
       if (nodeCell) {
         const open = shadow.querySelector('.hunt-node-cell[aria-expanded="true"]');

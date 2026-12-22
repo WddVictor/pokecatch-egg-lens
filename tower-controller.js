@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PokecatchTower = factory();
 })(typeof self !== "undefined" ? self : this, function () {
-  const CACHE = "towerAssessmentV4";
+  const CACHE = "towerAssessmentV5";
   const TIERS = ["common", "uncommon", "rare", "legendary", "unique", "mega"];
 
   function weekOf(at) {
@@ -64,6 +64,19 @@
         state = { status: "error", error: !build ? "未识别到游戏版本，请刷新游戏页" : "暂未读到 Box 存档" };
         return;
       }
+      // The cache signature includes box order. Resolve indices against this
+      // assessment's save only, keeping individual UIDs out of persistent storage.
+      const forDisplay = result => {
+        const view = { ...result };
+        for (const kind of ["level", "rank"]) {
+          if (!Array.isArray(result[kind])) continue;
+          view[kind] = result[kind].map(row => {
+            const mon = save.mons[row.boxIndex];
+            return mon?.id === row.id ? { ...row, uid: mon.uid } : row;
+          });
+        }
+        return view;
+      };
       busy = true;
       if (manual) {
         tiers = next;
@@ -82,7 +95,7 @@
         const hit = cache.entries[filter];
         if (!force && hit?.result?.n === 100) {
           current = key;
-          state = { status: "ready", at: hit.at, result: hit.result, cached: true };
+          state = { status: "ready", at: hit.at, result: forDisplay(hit.result), cached: true };
           return;
         }
         if (!manual) return;
@@ -103,7 +116,7 @@
             onProgress(progress) {
               if (signal.aborted || state.status !== "running") return;
               state.progress = progress;
-              if (progress.result) state.result = progress.result;
+              if (progress.result) state.result = forDisplay(progress.result);
               notify();
             },
           });
@@ -118,7 +131,7 @@
           cache.asOf = trialTime;
           cache.baseFloors = baseFloors;
           cache.entries[filter] = entry;
-          state = { status: "ready", ...entry, stale: state.stale, elapsedMs: entry.at - asOf, reusedBase: !!baseline };
+          state = { status: "ready", at: entry.at, result: forDisplay(result), stale: state.stale, elapsedMs: entry.at - asOf, reusedBase: !!baseline };
           if (storage) await storage.set({ [CACHE]: cache }).catch(() => {});
         });
       } catch (error) {

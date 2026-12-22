@@ -2,6 +2,36 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const sim = () => import("../underground-predictor/tower-sim.mjs");
 
+test("塔榜排序、进度和缓存复用仍指向评估时的那只同种个体，不持久化 UID", async () => {
+  const { summarize } = await sim();
+  const save = { mons: ["first", "chosen"].map(uid => ({ uid, id: 6, level: 79, rank: 2 })) };
+  const plan = { level: [{ id: 9, src: "away" }, { ...save.mons[1], src: "chosen" }], rank: [], counts: { level: 2, rank: 0 } };
+  const trials = Array.from({ length: 100 }, (_, seed) => ({ key: "base", seed, floor: 100 }));
+  trials.push({ key: "level1", seed: 0, floor: 103 });
+  const result = summarize(plan, trials, new Map([["first", 0], ["chosen", 1]]));
+  assert.equal(result.level[0].boxIndex, 1);
+  const { create } = require("../tower-controller.js");
+  let stored;
+  const options = {
+    now: () => at, storage: { get: async () => stored, set: async data => { stored = data; } },
+    run: (_options, work) => work(), request: async ({onProgress}) => {
+      onProgress({ result });
+      assert.equal(controller.snapshot().result.level[0].uid, "chosen");
+      return { ok: true, result };
+    },
+  };
+  const controller = create(options);
+  await controller.ensure(save, "build", true);
+  assert.doesNotMatch(JSON.stringify(stored), /chosen|first|away/);
+  const cached = create(options);
+  await cached.ensure(save, "build");
+  assert.equal(cached.snapshot().cached, true);
+  assert.equal(cached.snapshot().result.level[0].uid, "chosen");
+  assert.equal(cached.snapshot().result.level[1].uid, undefined);
+  const panel = require("../components.js").create(require("../view-model.js")).recommendPanel;
+  assert.match(panel({ tab: "tower", ...cached.snapshot() }), /<button [^>]*data-mon-detail="6"[^>]*data-uid="chosen"/);
+});
+
 test("塔按配对种子计算实际收益，保留负数和未配对的进度", async () => {
   const { summarize } = await sim();
   const plan = { week: "2026-12-14", level: [{ id: 6 }, { id: 9 }], rank: [], counts: { level: 5, rank: 0 } };

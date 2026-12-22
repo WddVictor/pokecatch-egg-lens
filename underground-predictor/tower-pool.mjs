@@ -34,9 +34,10 @@ export async function simulateTowerPool({ bundle, request, size, onProgress }) {
         baseCount = 0,
         last = -Infinity;
       const trials = [];
+      const boxIndices = new Map(request.save.mons.map((mon, index) => [mon.uid, index]));
       function publish() {
         last = performance.now();
-        const result = summarize(plan, trials);
+        const result = summarize(plan, trials, boxIndices);
         const done = trials.length;
         if (done === total) {
           result.baseFloors = trials.filter(t => t.key === "base").sort((a, b) => a.seed - b.seed).map(t => t.floor);

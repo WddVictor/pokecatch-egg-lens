@@ -107,7 +107,9 @@ test("ranked training stays on its target and selected tier, showing paired wins
   assert.match(first, /\+30 个百分点/);
   assert.match(first, /10 局/);
   assert.match(first, /无提升/);
-  assert.doesNotMatch(first, /synthetic-member-a|data-legend-fill/);
+  assert.doesNotMatch(first.replace(/<[^>]*>/g, ""), /synthetic-member-a/);
+  assert.doesNotMatch(first, /data-legend-fill/);
+  assert.equal((first.match(/<button [^>]*data-mon-detail="25"[^>]*data-uid="synthetic-member-a"/g) || []).length, 2);
   assert.doesNotMatch(mega, /皮卡丘/);
   assert.doesNotMatch(html(legend, { tiers: { 150: 3 }, training }), /皮卡丘/);
   const leagueMarkup = html(league, { training: ready(gains(1, 4, 30, 10), { target: "kanto", tier: 2 }) });

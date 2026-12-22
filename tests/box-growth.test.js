@@ -80,7 +80,8 @@ test("仅在打开养成页时读取本地表，等待期间的新存档优先",
   const current={mons:[mon(382,80,3)]};
   let open=true;
   const show=growth.controller({data,rules,view,active:()=>open,build:()=>null,read:()=>current,
-    load:()=>{loads++;return new Promise(resolve=>release=resolve);},esc:String});
+    load:()=>{loads++;return new Promise(resolve=>release=resolve);},esc:String,
+    pokemonButton:require("../components.js").create(require("../view-model.js")).pokemonButton});
   assert.equal(loads,0);
   const first=show();
   open=false;
@@ -91,6 +92,9 @@ test("仅在打开养成页时读取本地表，等待期间的新存档优先",
   open=true;
   await show();
   assert.match(view.innerHTML,/盖欧卡/);
+  assert.match(view.innerHTML, /<summary>.*<button [^>]*data-mon-detail="382"[^>]*data-uid="382"[^>]*>盖欧卡<[/]button>/);
+  assert.match(view.innerHTML, /空位 → <button [^>]*data-uid="382"[^>]*>盖欧卡<[/]button>/);
+  assert.match(view.innerHTML, /<li><b><button [^>]*data-mon-detail="[0-9]+"[^>]*>[^<]+<[/]button> · /);
   assert.match(view.innerHTML,/练到 100 级/);
   current.mons[0].level=100;
   await show();

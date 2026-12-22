@@ -45,7 +45,7 @@ test("dexChecklist：路线视图只列直接来源并保留视图切换", () =>
   assert.match(html, /data-dex-jump data-region="kanto" data-ch="0"/);
   assert.match(html, /class="dex-jump" type="button" disabled title="通关联盟后地图显示"/);
   assert.match(html, /class="dex-route-row" data-status="ready"/);
-  assert.match(html, /class="dex-route-name">妙蛙种子/);
+  assert.match(html, /class="dex-route-name"><button [^>]*data-mon-detail="1"[^>]*>妙蛙种子/);
   assert.doesNotMatch(html, /dex-status-select|data-dex-filter-forms/);
   assert.doesNotMatch(html, /data-dex-group=/);
 });

@@ -114,6 +114,8 @@ test("tooltip：闪光图、孵化时间、亲本、两种概率、喂果窗口�
   assert.doesNotMatch(html, /产出|4 小时|\+4h/);
   assert.match(html, /亲本/);
   assert.match(html, /伊布（普通）/);
+  assert.match(html, /data-mon-detail="133"[^>]*><img class="tip-mon"/);
+  assert.match(html, /data-mon-detail="133"[^>]*>伊布/);
   assert.match(html, /自然 0\.195% · 喂果 0\.391%/);
   assert.match(html, /21:14–01:14 喂 1 个靛莓果/);
   assert.match(html, /第 36 颗/);

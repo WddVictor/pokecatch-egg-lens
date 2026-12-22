@@ -265,7 +265,7 @@ test("legend panel：Mega 进度、奖励、本体与轮换徽标保持独立和
     megaAnnouncement: { zone: 71501, upcoming: true },
   });
   const historical = render({}, { 71501: 1 });
-  assert.match(historical, /超级超梦X<\/strong><span>Caverne &lt;Azurée&gt;<\/span><span>下一阶 III<\/span><img[^>]*alt="至尊超能宝石"[^>]*><span>边框<\/span>[\s\S]*需拥有超梦[\s\S]*下期预告/);
+  assert.match(historical, /超级超梦X<\/button><\/strong><span>Caverne &lt;Azurée&gt;<\/span><span>下一阶 III<\/span><img[^>]*alt="至尊超能宝石"[^>]*><span>边框<\/span>[\s\S]*需拥有超梦[\s\S]*下期预告/);
   assert.doesNotMatch(historical, /游戏内未开放|当前时段无法挑战/);
   assert.match(historical, /value="all">全部地区<\/option><option value="mega" selected>Mega 周本/);
   const current = render({ ownsBase: true, gem: null });

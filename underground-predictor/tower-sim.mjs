@@ -74,7 +74,7 @@ export function schedule(plan) {
   return tasks;
 }
 
-export function summarize(plan, trials) {
+export function summarize(plan, trials, boxIndices) {
   const baseline = new Map(trials.filter(t => t.key === "base").map(t => [t.seed, t.floor]));
   const floors = [...baseline.values()].sort((a, b) => a - b);
   const n = floors.length;
@@ -84,7 +84,7 @@ export function summarize(plan, trials) {
   for (const floor of floors) distribution[floor] = (distribution[floor] || 0) + 1;
   const ranking = kind =>
     plan[kind]
-      .map(({ id, level, rank, shiny }, i) => {
+      .map(({ id, level, rank, shiny, src }, i) => {
         const key = kind === "rank" ? referenceKey(plan, i) : "base";
         const reference =
           key === "base" ? baseline : new Map(trials.filter(t => t.key === key).map(t => [t.seed, t.floor]));
@@ -92,6 +92,7 @@ export function summarize(plan, trials) {
         const diffs = paired.map(t => t.floor - reference.get(t.seed));
         return {
           id,
+          boxIndex: boxIndices?.get(src),
           level,
           rank,
           shiny,

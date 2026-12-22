@@ -143,10 +143,10 @@
   const number = n => n.toFixed(2);
   const signed = n => !n ? "0" : (n > 0 ? "+" : "−") + (Math.abs(n) < .005 ? "<0.01" : number(Math.abs(n)));
 
-  function markup(result, data, esc, build) {
+  function markup(result, data, esc, build, pokemonButton) {
     if (result.error) return '<p role="status">' + esc(result.error) + '</p>';
     const {score, modes, actions, missing, version} = result;
-    const name = m => (m.shiny ? "闪光 " : "") + esc(data.pokemon[m.id]?.name || "#" + m.id);
+    const name = m => pokemonButton(m, (m.shiny ? "闪光 " : "") + esc(data.pokemon[m.id]?.name || "#" + m.id));
     const seats = rows => rows.map(m => name(m) + " " + number(m.points)).join("、") || "空位";
     function detail({target,before,after,delta}) {
       const label = target.mode === 0 ? name(target) : esc(target.name);
@@ -176,7 +176,7 @@
       采用 Scorer 的 R5 中性口味基准和标准闪光加成，已喂口味不计分。分数反映主力覆盖，具体胜场和层数可到各玩法做养成对比。</details>`;
   }
 
-  function controller({data,rules,view,active,build,read,load,esc}) {
+  function controller({data,rules,view,active,build,read,load,esc,pokemonButton}) {
     let loading, evaluate, previous, previousBuild;
     return async function show() {
       try {
@@ -188,7 +188,7 @@
         if (!active()) return;
         const client = build(), result = evaluate(read(),client);
         if (result === previous && client === previousBuild) return;
-        view.innerHTML = markup(result,data,esc,client);
+        view.innerHTML = markup(result,data,esc,client,pokemonButton);
         previous = result;
         previousBuild = client;
       } catch (error) {

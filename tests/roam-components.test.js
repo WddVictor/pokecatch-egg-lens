@@ -65,6 +65,7 @@ test("roamPanel：目标选择、状态、统计与开始/停止", () => {
 test("roamPanel：roster 带目标、状态、倒计时与 aria-current", () => {
   const html = comp.roamPanel(model());
   assert.match(html, /data-roam-target="243" data-state="here" aria-current="true"/);
+  assert.match(html, /data-mon-detail="243"/);
   assert.match(html, /data-roam-remain="243">1:00/);
   assert.match(html, /data-state="away"/);
   assert.match(html, /data-state="expired"/);

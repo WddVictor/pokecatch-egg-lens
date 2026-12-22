@@ -50,6 +50,17 @@
 
   const trimPct = (rate) => pct(rate).replace(/\.?0+%$/, "%");
 
+  // A UID identifies a box member. A species-only target (e.g. an opponent)
+  // always opens the game's Pokédex, even if the player owns a copy.
+  function pokemonButton({ id, uid }, body, className = "", hint = "") {
+    if (!Number.isSafeInteger(id) || id <= 0) return body;
+    const title = [uid ? "在游戏中查看个体详情" : "在游戏中查看图鉴", hint].filter(Boolean).join(" · ");
+    return `<button type="button" data-mon-detail="${id}"`
+      + (uid ? ` data-uid="${esc(uid)}"` : "")
+      + (className ? ` class="${esc(className)}"` : "")
+      + ` title="${esc(title)}" aria-haspopup="dialog">${body}</button>`;
+  }
+
   function assetScope() {
     if (typeof self !== "undefined" && self) return self;
     return fallbackRoot;
@@ -114,7 +125,7 @@
           + `</button>`);
 
         details.push(`<div class="hunt-node-detail" id="${id}" hidden>`
-          + `<b>${step} ${name}</b>`
+          + `<b>${step} ${pokemonButton({ id: node.speciesId }, name)}</b>`
           + (lines.length ? lines.map((line) => `<span>${esc(line)}</span>`).join("") : "<span>暂无详情</span>")
           + `</div>`);
       }
@@ -200,13 +211,13 @@
       const k = row.k == null ? "—" : row.k;
       return `<div class="tip">`
         + `<div class="tip-h">`
-        + `<img class="tip-mon" src="${esc(assetUrl(shiny ? "shiny" : "mon", row.speciesId))}" alt="">`
-        + `<div class="tip-name"><b>${esc(row.speciesName)}</b>${dexLine ? `<em>${dexLine}</em>` : ""}</div>`
+        + pokemonButton({ id: row.speciesId }, `<img class="tip-mon" src="${esc(assetUrl(shiny ? "shiny" : "mon", row.speciesId))}" alt="${esc(row.speciesName)}">`)
+        + `<div class="tip-name"><b>${pokemonButton({ id: row.speciesId }, esc(row.speciesName))}</b>${dexLine ? `<em>${dexLine}</em>` : ""}</div>`
         + `${pillText ? `<span class="pill gold">${pillText}</span>` : ""}`
         + `</div>`
         + `<div class="tip-when">${esc(weekdayOf(row.hatchAt))} 孵化</div>`
-        + `<div class="tip-row"><span>亲本</span><b>${parentMini}`
-        + `${esc(parent.name || "—")}（${parent.shiny ? "闪光" : "普通"}）</b></div>`
+        + `<div class="tip-row"><span>亲本</span><b>${pokemonButton(parent, parentMini + esc(parent.name || "—")
+          + (parent.shiny ? "（闪光）" : "（普通）"))}</b></div>`
         + `<div class="tip-row"><span>概率</span><b>自然 ${esc(pct(naturalRate))} · 喂果 ${esc(pct(berryRate))}</b></div>`
         + feedWindow
         + `<div class="tip-foot">第 ${esc(k)} 颗 · 点击钉住</div>`
@@ -473,11 +484,10 @@
         return `<div class="dex-action" data-dex-action="${esc(key)}"`
           + ` data-status="${esc(group)}" data-forms="${hasForms ? "1" : "0"}"`
           + ` data-search="${esc(entry.search || "")}">`
-          + `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}"`
-          + ` loading="lazy" decoding="async">`
+          + pokemonButton({ id: entry.id }, `<img class="dex-art" src="${esc(assetUrl("mon", entry.id))}" alt="${esc(entry.name)}" loading="lazy" decoding="async">`)
           + `<div class="dex-action-main">`
           + `<div class="dex-action-head"><span class="dex-no">#${esc(entry.number)}</span>`
-          + `<b class="dex-name">${esc(entry.name)}</b>${badge}`
+          + `<b class="dex-name">${pokemonButton({ id: entry.id }, esc(entry.name))}</b>${badge}`
           + `<span class="dex-pill" data-status="${esc(pending ? "pending" : group)}">`
           + `${esc(pending ? "待确认" : (group === "direct" ? "可获取" : group === "chain" ? "进化" : actionLabelOf(action)))}</span></div>`
           + `<div class="dex-next"><span class="dex-next-label">${esc(next?.label || noNext)}</span>`
@@ -532,9 +542,9 @@
 
       const routeRow = (row) =>
         `<li class="dex-route-row" data-status="${esc(row.status)}" data-search="${esc(row.search)}">`
-        + `<img class="dex-route-art" src="${esc(assetUrl("mon", row.id))}" alt="" loading="lazy" decoding="async">`
+        + pokemonButton({ id: row.id }, `<img class="dex-route-art" src="${esc(assetUrl("mon", row.id))}" alt="${esc(row.name)}" loading="lazy" decoding="async">`)
         + `<span class="dex-no">#${esc(row.number)}</span>`
-        + `<b class="dex-route-name">${esc(row.name)}</b>`
+        + `<b class="dex-route-name">${pokemonButton({ id: row.id }, esc(row.name))}</b>`
         + `<span class="dex-pill" data-status="${esc(row.status)}">${esc(row.statusLabel)}</span>`
         + (row.detail ? `<span class="dex-route-detail">${esc(row.detail)}</span>` : "")
         + `</li>`;
@@ -580,11 +590,11 @@
       const rows = (model.rows || []).map((row) => {
         const art = row.id == null
           ? ""
-          : `<img class="roam-art" src="${esc(assetUrl("mon", row.id))}" alt="">`;
+          : pokemonButton({ id: row.id }, `<img class="roam-art" src="${esc(assetUrl("mon", row.id))}" alt="${esc(row.name)}">`);
         const current = row.selected ? ` aria-current="true"` : "";
         return `<li class="roam-row" data-roam-target="${esc(row.id)}" data-state="${esc(row.status)}"${current}>`
           + `${art}`
-          + `<div class="roam-row-main"><b>${esc(row.name)}</b>`
+          + `<div class="roam-row-main"><b>${pokemonButton({ id: row.id }, esc(row.name))}</b>`
           + `<small>${esc(row.chapterLabel)}${row.weatherName ? ` · ${esc(row.weatherName)}` : ""}</small></div>`
           + `<span class="roam-row-side">`
           + `<span class="roam-row-state">${esc(row.statusText)}</span>`
@@ -677,7 +687,7 @@
 
       const stageHtml = (stages) => (Array.isArray(stages) ? stages : [])
         .filter((stage) => stage && stage.name)
-        .map((stage) => `<span class="hunt-stage">${esc(stage.name)}`
+        .map((stage) => `<span class="hunt-stage">${pokemonButton({ id: stage.id }, esc(stage.name))}`
           + (stage.p != null && Number.isFinite(+stage.p) ? ` ${esc(trimPct(stage.p))}` : "")
           + `</span>`)
         .join("");
@@ -698,7 +708,7 @@
 
       const targetCard = target
         ? `<div class="hunt-target-card">`
-          + `<div class="hunt-target-head"><span>目标</span><b>${esc(target.name || "—")}</b>`
+          + `<div class="hunt-target-head"><span>目标</span><b>${pokemonButton({ id: target.id }, esc(target.name || "—"))}</b>`
           + (target.number != null ? `<em>#${esc(target.number)}</em>` : "")
           + `</div>`
           + (targetShiny
@@ -706,7 +716,7 @@
               + (targetShiny.distanceText ? `<em>${esc(targetShiny.distanceText)}</em>` : "")
               + (targetShiny.etaText ? `<em>${esc(targetShiny.etaText)}</em>` : "")
               + `</p>`
-              + `<p class="hunt-target-where">${esc(targetShiny.place || "—")} · ${esc(targetShiny.baseName || "—")}`
+              + `<p class="hunt-target-where">${esc(targetShiny.place || "—")} · ${pokemonButton({ id: targetShiny.baseId }, esc(targetShiny.baseName || "—"))}`
               + (targetShiny.level != null ? ` · Lv.${esc(targetShiny.level)}` : "")
               + `</p>`
               + `<p class="hunt-target-prob">`
@@ -724,7 +734,7 @@
         const where = [row.place, row.baseName].filter(Boolean).join(" · ");
         if (!where) return "本轮内到不了";
         const level = row.level != null ? ` Lv.${esc(row.level)}` : "";
-        return `在列表中 · ${esc(row.place)} · ${esc(row.baseName)}${level}`;
+        return `在列表中 · ${esc(row.place)} · ${pokemonButton({ id: row.baseId }, esc(row.baseName))}${level}`;
       };
 
       const nextShinyRow = nextShinyOptions.length
@@ -853,7 +863,7 @@
             + `${jumpButton(location)}</div>`;
         }).join("");
         return `<li class="quest-entry" data-id="${esc(entry.id)}" data-status="${esc(entry.status)}">`
-          + `<div class="quest-entry-head"><b>${esc(entry.name)}</b>`
+          + `<div class="quest-entry-head"><b>${pokemonButton({ id: entry.artId }, esc(entry.name))}</b>`
           + `<span class="quest-pill" data-status="${esc(entry.status)}">${esc(entry.statusLabel)}</span></div>`
           + (chips ? `<div class="quest-chips">${chips}</div>` : "")
           + (entry.next ? `<div class="quest-next">${esc(entry.next)}</div>` : "")
@@ -882,10 +892,10 @@
         const toggle = extra
           ? `<button class="quest-more" type="button" data-quest-toggle="${esc(card.id)}" aria-expanded="false">${esc(label)}</button>` : "";
         return `<div class="quest-card" data-id="${esc(card.id)}" data-status="${esc(card.status)}">`
-          + `<img class="quest-art" src="${esc(assetUrl("mon", card.artId))}" alt="${esc(card.name)}">`
+          + pokemonButton({ id: card.artId }, `<img class="quest-art" src="${esc(assetUrl("mon", card.artId))}" alt="${esc(card.name)}">`)
           + `<div class="quest-card-main">`
           + `<div class="quest-card-head"><span class="quest-no">#${esc(card.number)}</span>`
-          + `<b class="quest-name">${esc(card.name)}</b>`
+          + `<b class="quest-name">${pokemonButton({ id: card.artId }, esc(card.name))}</b>`
           + `<span class="quest-pill" data-status="${esc(card.status)}">${esc(card.statusLabel)}</span></div>`
           + progress
           + (next ? `<div class="quest-next">${esc(next)}</div>` : "")
@@ -920,13 +930,13 @@
       const labels = { running: "探索中", finished: "已结束 · 待领取", recalled: "已撤回" };
       const disabled = tabBusy || prediction?.status === "computing" || prediction?.status === "busy" ? " disabled" : "";
       return '<div class="under-history"><h3>已出发</h3><ul class="under-progress-list">' + squads.map(({ bay, members, floor, result, status }) => {
-        const names = members.map(nameOf).map(esc).join("、");
+        const names = members.map(id => pokemonButton({ id }, esc(nameOf(id)), "", "地下派遣中，暂不可查看个体"));
         const reached = result !== null
           ? `最终到达 ${result} 层`
           : (floor === null ? "暂无最终层数" : `最终到达 ${floor} 层`);
         const memberList = members.length > 3
-          ? `<details class="under-progress-members" data-rec-disclosure="squad-${bay}"><summary>${members.slice(0, 2).map(nameOf).map(esc).join("、")}等 ${members.length} 只</summary>${names}</details>`
-          : (names ? `<div class="under-progress-members">${names}</div>` : "");
+          ? `<details class="under-progress-members" data-rec-disclosure="squad-${bay}"><summary>${names.slice(0, 2).join("、")}等 ${members.length} 只</summary>${names.join("、")}</details>`
+          : (names.length ? `<div class="under-progress-members">${names.join("、")}</div>` : "");
         const compare = prediction?.bays.some(row => row.bay === bay)
           ? `<button class="under-compare-action" type="button" data-under-compare="${esc(bay)}" aria-controls="under-single-compare" aria-label="对比槽位 ${esc(bay + 1)}"${disabled}>对比</button>` : "";
         return '<li class="under-progress-squad"><div>'
@@ -947,8 +957,9 @@
     function undergroundTeamRoster(team, nameOf, showLevels = false) {
       return '<ol class="under-team" role="list" aria-label="宝可梦出场顺序">' + team.map(mon => {
         const name = undergroundMemberName(mon, nameOf);
-        return `<li><img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="${mon.shiny && !showLevels ? "闪光" : ""}" decoding="async">`
-          + `<span>${esc(showLevels ? `${mon.shiny ? "闪光" : ""}${name} ${undergroundMemberLevel(mon)}` : name)}</span></li>`;
+        const body = `<img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="${mon.shiny && !showLevels ? "闪光" : ""}" decoding="async">`
+          + `<span>${esc(showLevels ? `${mon.shiny ? "闪光" : ""}${name} ${undergroundMemberLevel(mon)}` : name)}</span>`;
+        return `<li>${pokemonButton(mon, body)}</li>`;
       }).join("") + "</ol>";
     }
 
@@ -990,11 +1001,12 @@
       const omitted = result?.available.filter(bay => !filled.has(bay) && !unavailable.has(bay)) || [];
       const setupLabel = { missing: "安装本地模拟器", prepare: "准备当前游戏版本", update: "更新本地模拟器进度支持", check: "检查本地模拟器" }[setup];
       const slotRow = slot => {
-        const teamDetails = slot.team.map(mon => `${mon.shiny ? "闪光" : ""}${undergroundMemberName(mon, nameOf)} ${undergroundMemberLevel(mon)}`).join("、");
+        const teamDetails = slot.team.map(mon => pokemonButton(mon,
+          esc(`${mon.shiny ? "闪光" : ""}${undergroundMemberName(mon, nameOf)} ${undergroundMemberLevel(mon)}`))).join("、");
         const summary = `<span class="under-slot-heading"><span class="under-slot-label"><strong>槽位 ${esc(slot.bay + 1)}</strong>`
           + `<small>${esc(slot.theme)} · ${esc(slot.start)} 层起</small></span><span class="under-slot-metric">预计 <strong>${esc(slot.median)} 层</strong></span></span>`;
         const details = `<div class="under-slot-details"><span>模拟区间（P10–P90）${esc(slot.p10)}–${esc(slot.p90)} 层</span>`
-          + `<span>${esc(teamDetails)}</span></div>`;
+          + `<span>${teamDetails}</span></div>`;
         return `<li class="under-roster-slot" data-under-slot="${esc(slot.bay)}">`
           + teamDisclosure({ key: `under-slot-${slot.bay}`, titleHtml: summary, body: details, className: "under-disclosure" })
           + `<div class="under-slot-team">${undergroundTeamRoster(slot.team, nameOf)}`
@@ -1241,7 +1253,7 @@
           const change = `${sign}${magnitude > 0 && magnitude < 0.005 ? "<0.01" : trainingNumber(magnitude)} ${metric.unit}`;
           const label = row.delta === 0 ? " · 无提升" : row.delta < 0 ? " · 模拟下降" : "";
           const rankLabel = kind === "rank" ? `R${row.rank} → R${row.rank + 1}` : `R${row.rank}`;
-          return `<li><div class="training-row-head"><strong>${row.shiny ? "闪光 " : ""}${esc(name)}</strong>`
+          return `<li><div class="training-row-head"><strong>${pokemonButton(row, (row.shiny ? "闪光 " : "") + esc(name))}</strong>`
             + `<small>Lv.${esc(row.level)} · ${esc(rankLabel + suffix)}</small></div>`
             + `<div class="training-score"><span>${metric.label} ${esc(metric.value(row.before, row.n ?? n))} → ${esc(metric.value(row.after, row.n ?? n))}</span>`
             + `<b${row.delta > 0 ? ' class="training-positive"' : ""}>${esc(change + label)}</b></div></li>`;
@@ -1267,15 +1279,12 @@
     }
 
     function recommendTeamGrid(team, nameOf) {
-      return `<div class="rec-grid">${(team || []).map((mon, index) => `
-        <span class="rec-mon" data-uid="${esc(mon.uid)}" title="${esc([
-          mon.reason, `Lv.${mon.level}`, mon.rank ? `${mon.rank}阶` : "",
-        ].filter(Boolean).join(" · "))}">
+      return `<div class="rec-grid">${(team || []).map((mon, index) => pokemonButton(mon, `
           <b class="rec-order">${index + 1}</b>
           <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
           <span class="rec-name">${esc(mon.name || nameOf?.(mon.id) || `#${mon.id}`)}</span>
           <small class="rec-lv">Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}</small>
-        </span>`).join("")}</div>`;
+        `, "rec-mon", [mon.reason, `Lv.${mon.level}`, mon.rank ? `${mon.rank}阶` : ""].filter(Boolean).join(" · "))).join("")}</div>`;
     }
 
     function recommendRefresh(busy, stale, label, animate = true, unavailable = false) {
@@ -1445,7 +1454,7 @@
           key: `legend-zone-${zoneKey}`,
           title: "对手与当前队",
           body: `<div class="legend-body"><div class="rec-target-header">`
-            + `<img class="legend-boss" src="${esc(assetUrl("mon", boss))}" alt="" loading="lazy" decoding="async"><span>${esc(name)}</span></div>`
+            + pokemonButton({ id: boss }, `<img class="legend-boss" src="${esc(assetUrl("mon", boss))}" alt="" loading="lazy" decoding="async"><span>${esc(name)}</span>`) + "</div>"
             + `<div class="legend-controls"><button type="button" data-legend-evaluate="${zoneKey}"${disabled}>计算当前队</button></div>`
             + (current ? teamHtml(current, "current", `当前配队${source}`)
               : `<div class="rec-state">${current === null ? "无可用的当前配队" : "暂无当前配队结果"}</div>`)
@@ -1455,7 +1464,7 @@
         const attrs = targetAttributes([name, target.baseName, target.zoneName, regionNames[target.region], target.region,
           boss && `#${boss}`, gemLabel, rewardLabel], challengeOpen && !complete && boss != null, teams, "wins", Array.isArray(result?.teams));
         return `<section class="legend-row" data-rec-target data-legend-zone="${zoneKey}" ${attrs}><div class="rec-target-header">`
-          + `<span class="legend-boss-label"><strong>${esc(name)}</strong>`
+          + `<span class="legend-boss-label"><strong>${pokemonButton({ id: boss }, esc(name))}</strong>`
           + (mega && target.zoneName ? `<span>${esc(target.zoneName)}</span>` : "")
           + (!mega && sort !== "region" && groups.size > 1 ? `<span>${esc(regionNames[target.region || "kanto"] || target.region || "kanto")}</span>` : "")
           + (progressStatus ? `<span>${esc(progressStatus)}</span>` : "")
@@ -1516,7 +1525,7 @@
       const options = (choices, selected, label) => choices.map(choice =>
         `<option value="${esc(choice)}"${choice === selected ? " selected" : ""}>${esc(label(choice))}</option>`).join("");
       const pokemonIcon = (id, label = nameOf?.(id) || `#${id}`) =>
-        `<img class="legend-boss" src="${esc(assetUrl("mon", id))}" alt="${esc(label)}" title="${esc(label)}" loading="lazy" decoding="async">`;
+        pokemonButton({ id }, `<img class="legend-boss" src="${esc(assetUrl("mon", id))}" alt="${esc(label)}" loading="lazy" decoding="async">`, "", label);
       const row = target => {
         const { region, nextTier, complete, open, members = [] } = target;
         const key = esc(region);
@@ -1660,10 +1669,10 @@
               : `${row.rank} → ${row.rank + 1} 阶${row.level < 100 ? " · Lv." + row.level + " 先练满" : ""}`;
             const delta = row.n ? `${row.delta > 0 ? "+" : ""}${row.delta.toFixed(1)} 层` : "待评估";
             const name = nameOf?.(row.id) || "#" + row.id;
-            return `<div class="tower-row"><span>${i+1}</span><img src="${esc(assetUrl(row.shiny ? "shiny" : "mon",row.id))}" alt="${esc(name)}">`
-              + `<div><b>${esc(name)}${row.shiny ? " ✦" : ""}</b><small>${esc(change)}</small></div>`
-              + `<div data-gain="${row.delta > 0 ? "up" : row.delta < 0 ? "down" : "neutral"}"><b>${delta}</b>`
-              + `<small>${row.n ? `${esc(row.improved)}/${esc(row.n)} 局提升` : "—"}</small></div></div>`;
+            return pokemonButton(row, `<span>${i+1}</span><img src="${esc(assetUrl(row.shiny ? "shiny" : "mon",row.id))}" alt="">`
+              + `<span><b>${esc(name)}${row.shiny ? " ✦" : ""}</b><small>${esc(change)}</small></span>`
+              + `<span data-gain="${row.delta > 0 ? "up" : row.delta < 0 ? "down" : "neutral"}"><b>${delta}</b>`
+              + `<small>${row.n ? `${esc(row.improved)}/${esc(row.n)} 局提升` : "—"}</small></span>`, "tower-row");
           }).join("");
           return `<section class="tower-list"><h4>${title}<small>初筛 ${rows.length} / ${esc(result.counts[kind])} 只</small></h4>`
             + (entries || '<p>没有符合条件的候选</p>') + "</section>";
@@ -1768,7 +1777,7 @@
         const ctx = section.ctx || {};
         const meta = section.key === "candy"
           ? (ctx.type ? `今日属性 ${esc(TYPE_NAMES[ctx.type] || ctx.type)}` : "未读取当天属性")
-          : (ctx.boss ? `首领 #${esc(ctx.boss)}` : "未读取当天首领");
+          : (ctx.boss ? pokemonButton({ id: ctx.boss }, `首领 #${esc(ctx.boss)}`) : "未读取当天首领");
         const currentBody = current?.ok
           ? predictionLine(current.prediction) + scoreLine(current, section.key) + recommendTeamGrid(current.team)
           : current?.ok === false ? `<div class="rec-state">${esc(reasonText(current.reason))}</div>` : "";
@@ -1860,6 +1869,7 @@
     }
 
     return {
+      pokemonButton,
       eggCell,
       tooltip,
       laidStrip,
