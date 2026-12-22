@@ -165,6 +165,55 @@ test("candy：评分传入候选与敌人的属性", async () => {
   assert.ok(calls.some((call) => call.id === 2 && call.types.includes("water")));
 });
 
+test("Candy reuses matchup setup and scores across unchanged roster members", async () => {
+  const calls = { stats: 0, moves: 0, floors: 0 };
+  const fakeBattle = {
+    candyFloor() {
+      calls.floors++;
+      return { level: 50, rank: 0, statMult: 1, team: [2, 2] };
+    },
+    statsOf() {
+      calls.stats++;
+      return { hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 };
+    },
+    maxHp: () => 100,
+    bestMoveAgainst(mon) {
+      calls.moves++;
+      return { type: mon.id === 1 ? "water" : "normal", power: 50, acc: 100, cat: "phys" };
+    },
+    typeMultiplier: (type, types) => type === "water" && types.includes("fire") ? 2 : 1,
+  };
+  const fakeData = {
+    config: {},
+    pokemon: { 1: { types: ["water"] }, 2: { types: ["fire"] }, 3: { types: ["normal"] } },
+    candyRun: { TEAM: 2, STEP: 5 },
+  };
+  const model = require("../recommend.js").create({ data: fakeData, battle: fakeBattle, gameBuild: () => "build" });
+  const mons = Array.from({ length: 160 }, (_, index) => ({
+    uid: "pick-" + String(index).padStart(3, "0"), id: index % 2 ? 3 : 1, level: 100,
+  }));
+  const roster = { mons, eventTeams: { candy: ["pick-001", "pick-000"] } };
+  const candy = { day: "2026-12-07", type: "fire", floor: 1 };
+  const result = await model.candy(roster, candy);
+  assert.equal(result.candidates, 160);
+  assert.deepEqual(result.order, ["pick-000", "pick-001"]);
+  assert.deepEqual(result.team.map(row => row.score), [19.637104945032164, 8.521762523315843]);
+  const current = model.current(structuredClone(roster), { candy }).candy;
+  assert.deepEqual(current.order, ["pick-001", "pick-000"]);
+  assert.deepEqual(current.team.map(row => row.score), result.team.map(row => row.score).reverse());
+  assert.equal(current.score, result.score);
+  assert.equal(calls.floors, 16);
+  assert.equal(calls.stats, 161);
+  assert.ok(calls.moves <= 164);
+
+  mons.push({ uid: "new", id: 3, level: 100 });
+  const expanded = await model.candy(roster, candy);
+  assert.deepEqual(expanded, { ...result, candidates: 161, order: ["pick-000", "new"],
+    team: [result.team[0], { ...result.team[1], uid: "new" }] });
+  assert.equal(calls.floors, 16);
+  assert.equal(calls.stats, 162);
+});
+
 test("maxDex：按已通关地区取上限", () => {
   assert.equal(recommend.maxDex({ adv: { unlocked: 14 } }), 151);
   assert.equal(recommend.maxDex({ adv: { unlocked: 31 } }), 251);
@@ -289,6 +338,43 @@ test("bloc：候选不足时返回部分队伍并警告", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.team.length, 1);
   assert.ok(result.warnings.some((text) => /10/.test(text)));
+});
+
+test("Bloc evaluates each ordered team once per search and still yields on a large roster", async () => {
+  const visits = [];
+  const mons = Array.from({ length: 100 }, (_, index) => ({
+    uid: "pick-" + String(index + 1).padStart(3, "0"), id: index + 1, level: 100,
+  }));
+  const fakeData = {
+    config: {},
+    pokemon: Object.fromEntries(mons.map(member => [member.id, { types: ["normal"] }])),
+    blocBoss: { TEAM: 2, STEPS: [{ lv: 50 }] },
+  };
+  const fakeBattle = {
+    bossAt() {},
+    bestMoveAgainst: () => ({ type: "normal", power: 50, acc: 100, cat: "phys" }),
+    statsOf: () => ({ atk: 100 }),
+    typeMultiplier: () => 1,
+    blocBossPlan(team) {
+      visits.push(team.map(member => member.id).join(","));
+      return { step: 0, pct: 0.5, dmg: team.reduce((total, member) => total * 101 + member.id, 0), allKo: false, items: {} };
+    },
+  };
+  const model = require("../recommend.js").create({ data: fakeData, battle: fakeBattle });
+  const context = { day: "2026-12-07", taste: "spicy", boss: 1 };
+  let settled = false;
+  const pending = model.bloc({ mons, eventTeams: { bloc: ["pick-099", "pick-100"] } }, context)
+    .then(result => { settled = true; return result; });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+
+  const result = await pending;
+  assert.equal(result.candidates, 100);
+  assert.deepEqual(result.order, ["pick-100", "pick-099"]);
+  assert.deepEqual(result.prediction, { step: 0, pct: 50, allKo: false, label: "Lv.50", items: {} });
+  assert.deepEqual(visits.filter(key => !key.includes(",")), mons.slice(0, 80).map(member => String(member.id)));
+  assert.ok(visits.includes("99,100") && visits.includes("100,99"));
+  assert.equal(visits.length, new Set(visits).size);
 });
 
 test("bloc：缺少当天首领时不推荐", async () => {

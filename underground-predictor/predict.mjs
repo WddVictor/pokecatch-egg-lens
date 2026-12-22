@@ -12,18 +12,25 @@ const MAX_OUTPUT = 1024 * 1024;
 const SIMULATION_WORKERS = 6;
 const PROGRESS_TIMEOUT_MS = 120000;
 const WORKER = fileURLToPath(new URL("worker.mjs", import.meta.url));
-const READABLE = ["worker.mjs", "engine.mjs", "legend-sim.mjs", "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs", "simulation-pool.mjs", "trial-cache.mjs", "team-cache.mjs", "../battle-data.js", "../save-wire.js", "../save-signature.js", "../underground-request.js", "../underground-progress.js"]
-  .map(file => fileURLToPath(new URL(file, import.meta.url)));
+const READABLE = [
+  "worker.mjs", "engine.mjs", "battle-fast.mjs", "battle-shape.mjs",
+  "vendor/acorn.mjs", "ranked-training.mjs", "under-training.mjs", "../training.js",
+  "tower-fast.mjs", "tower-sim.mjs", "tower-pool.mjs", "legend-sim.mjs",
+  "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs",
+  "simulation-pool.mjs", "trial-cache.mjs", "team-cache.mjs", "../battle-data.js",
+  "../save-wire.js", "../save-signature.js", "../underground-request.js", "../underground-progress.js",
+].map(file => fileURLToPath(new URL(file, import.meta.url)));
 
 async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {
   if (process.platform !== "darwin") throw new Error("本地模拟器当前仅支持 macOS");
   if (!bundle) throw new Error("请用 --bundle 指定本地官方游戏脚本");
   const bundlePath = realpathSync(bundle);
   const request = trialDirectory ? JSON.parse(input) : null;
+  if (request?.mode === "tower" || request?.mode === "training") trialDirectory = null;
   const ranked = request?.mode === "legend" || request?.mode === "league";
   const trials = trialDirectory && !ranked ? openTrialStore(trialDirectory) : null;
   const teamStores = trialDirectory ? openTeamStores(trialDirectory, { ranked }) : null;
-  const payload = request ? JSON.stringify({ request, trials: trials?.entries,
+  const payload = teamStores ? JSON.stringify({ request, trials: trials?.entries,
     teams: { candidates: teamStores.candidates.entries, battles: teamStores.battles?.entries },
   }) : input;
   return await new Promise((resolve, reject) => {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PokeCatch Egg Lens",
-  "version": "0.47.3",
-  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、一键重开当前章节、活动与传说区域队伍推荐、章节循环批量设置和地下通道层数预测。",
+  "version": "0.56.1",
+  "description": "读取 PokeCatch 本地存档，提供蛋镜、图鉴行动清单、任务、游走神兽挂机、巡猎、一键重开当前章节、活动与传说区域队伍推荐、章节循环批量设置、地下通道预测及对战塔 Box 评估。",
   "permissions": [
     "debugger",
     "nativeMessaging",
@@ -11,6 +11,10 @@
   "background": {
     "service_worker": "background.js"
   },
+  "web_accessible_resources": [{
+    "resources": ["growth.bin"],
+    "matches": ["https://pokecatch-online.app/*"]
+  }],
   "content_scripts": [
     {
       "matches": [
@@ -28,12 +32,16 @@
         "league-model.js",
         "legend-controller.js",
         "team-job-center.js",
+        "box-growth.js",
+        "training.js",
+        "training-controller.js",
         "recommend.js",
         "underground-progress.js",
         "underground-request.js",
         "recommend-controller.js",
         "team-fill.js",
         "simulation-client.js",
+        "tower-controller.js",
         "dex-planner.js",
         "dex-source-data.js",
         "dex-habitat-data.js",

@@ -74,12 +74,12 @@ test("link sides filter eligible members and select the appropriate adventure te
   assert.deepEqual(input, snapshot);
 });
 
-test("fill rejects active challenges, invalid tiers and illegal rosters", () => {
+test("fill allows any simulated tier when the native registration is open", () => {
   const model = create({ data });
   const input = save({ mons: [...save().mons, mon(250, "legend"), mon(150, "legend2"), mon(445, "duplicate")] });
   assert.equal(model.leagueFillBlock(input, "kanto", 1, ["a", "b"]), null);
   assert.match(model.leagueFillBlock({ ...input, adv: { ...input.adv, league: { reg: "kanto", team: ["a"] } } }, "kanto", 2, []), /进行中|挑战/);
-  assert.match(model.leagueFillBlock(input, "kanto", 2, ["a", "b"]), /下一阶/);
+  assert.equal(model.leagueFillBlock(input, "kanto", 5, ["a", "b"]), null);
   assert.match(model.leagueFillBlock(input, "kanto", 1, ["a", "a"]), /重复/);
   assert.match(model.leagueFillBlock(input, "kanto", 1, ["a", "duplicate"]), /重复/);
   assert.match(model.leagueFillBlock(input, "kanto", 1, ["missing"]), /不可用/);
@@ -100,7 +100,7 @@ test("signatures track simulation inputs and remain stable across object key ord
   assert.notEqual(base, model.signature({ ...input, mons: [mon(445, "a", { level: 99 })] }, "kanto", 1, ["a", "b"], [1, 2]));
   const sim = model.simulationSignature(input, 10000);
   assert.equal(typeof sim, "string");
-  assert.notEqual(sim, model.simulationSignature({ ...input, trainer: { level: 2 } }, 10000));
+  assert.notEqual(sim, model.simulationSignature({ ...input, trainer: { id: "another-account" } }, 10000));
 });
 
 test("only the evaluation signature tracks the registered or fallback team", () => {
@@ -136,7 +136,7 @@ test("simulationParts labels simulation inputs that can invalidate a scan", () =
   const parts = model.simulationParts(input, 10000);
   assert.equal(typeof parts["盒子"], "string");
   assert.equal(parts["联盟登记"], undefined);
-  assert.equal(typeof parts["四天王进度"], "string");
+  assert.equal(typeof parts["冒险解锁"], "string");
   const changed = model.simulationParts({
     ...input,
     mons: [mon(445, "a", { level: 99 }), ...input.mons.slice(1)],
@@ -181,35 +181,19 @@ test("box signatures track only level-100 mons", () => {
   assert.equal(model.signature(lowOnly, "kanto", 1, ["a"], [1]), model.signature(lowChanged, "kanto", 1, ["a"], [1]));
 });
 
-for (const [name, signature] of [
-  ["signature", (model, input) => model.signature(input, "kanto", 1, ["a"], [1])],
-  ["simulationSignature", (model, input) => model.simulationSignature(input, 10000)],
-]) {
-  test(`${name} changes with league progress, challenge and access`, () => {
-    const model = create({ data });
-    const input = save({ eliteLeague: { kanto: { t: 0 } } });
-    const atZero = signature(model, input);
-    const atOne = signature(model, { ...input, eliteLeague: { kanto: { t: 1 } } });
-    const atFive = signature(model, { ...input, eliteLeague: { kanto: { t: 5 } } });
-    assert.notEqual(atZero, atOne);
-    assert.notEqual(atOne, atFive);
-    const challenge = { ...input, adv: { ...input.adv, league: { reg: "kanto", team: ["a"] } } };
-    assert.notEqual(atZero, signature(model, challenge));
-    assert.notEqual(signature(model, challenge), signature(model, {
-      ...challenge, adv: { ...challenge.adv, league: { reg: "kanto", team: ["b"] } },
-    }));
-    assert.notEqual(signature(model, challenge), signature(model, {
-      ...challenge, adv: { ...challenge.adv, league: { reg: "johto", team: ["a"] } },
-    }));
-    for (const change of [
-      { unlocked: 13 }, { badges: [] }, { paidLeaders: { "13:Blue": 1 } },
-    ]) {
-      assert.notEqual(atZero, signature(model, { ...input, adv: { ...input.adv, ...change } }));
-    }
-    const reordered = {
-      ...challenge,
-      adv: { league: { team: ["a"], reg: "kanto" }, paidLeaders: {}, badges: ["Forêt"], unlocked: 14 },
-    };
-    assert.equal(signature(model, challenge), signature(model, reordered));
-  });
-}
+test("league progress selects the next opponent tier while preserving cached scores for played tiers", () => {
+  const model = create({ data });
+  const input = save();
+  const advanced = { ...input, eliteLeague: { kanto: { t: 1 } } };
+  const signature = state => model.simulationSignature(state, 10000);
+  assert.equal(model.targets(input)[0].nextTier, 1);
+  assert.equal(model.targets(advanced)[0].nextTier, 2);
+  assert.equal(signature(advanced), signature(input));
+  const inChallenge = (team, tier) => ({ ...input, adv: { ...input.adv, league: { reg: "kanto", tier, team } } });
+  const active = inChallenge(["a"], 1);
+  const edited = inChallenge(["b"], 1);
+  assert.equal(signature(active), signature(edited));
+  assert.notEqual(model.evaluationSignature(active, "kanto"), model.evaluationSignature(edited, "kanto"));
+  assert.notEqual(signature(active), signature(inChallenge(["a"], 2)));
+  assert.notEqual(signature(input), signature({ ...input, adv: { ...input.adv, badges: [] } }));
+});

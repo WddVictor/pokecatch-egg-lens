@@ -1,4 +1,4 @@
-import { rankedBattleContext, rankedCandidates, rankedRuns } from "./team-cache.mjs";
+import { rankedBattleContext, rankedCandidates, rankedRuns, rankedSeedPrefix } from "./team-cache.mjs";
 
 const STEP_LIMIT = 20_000;
 
@@ -116,6 +116,14 @@ function validateLegendZone(game, { zone, tier, teams }) {
   return { zone, tier, teams, entry };
 }
 
+export function validateLegendRequest(request) {
+  const { zones, save, asOf, seeds } = request;
+  if (!save || typeof save !== "object" || Array.isArray(save)) throw new Error("save 必须是存档对象");
+  if (!Number.isFinite(asOf) || !Number.isFinite(new Date(asOf).getTime())) throw new Error("asOf 必须是有效的时间戳");
+  if (!Number.isSafeInteger(seeds) || seeds < 1) throw new Error("seeds 必须是正整数");
+  if (!Array.isArray(zones)) throw new Error("zones 必须是数组");
+}
+
 function clientTeams(game, boss, roster, count) {
   const { Adventure, Game } = game;
   const bySpecies = new Map();
@@ -150,51 +158,84 @@ function clientTeams(game, boss, roster, count) {
   return teams;
 }
 
+function legendBattlePlan(game, validated) {
+  const { LegendZones } = game;
+  const effectiveTier = validated.tier === 7 ? 1 : Math.min(validated.tier, 5);
+  const nativeRank = Boolean(validated.entry.mega || validated.tier === 6);
+  const boss = {
+    id: LegendZones.eliteFoe?.(validated.entry), level: 100, boss: true,
+    ...(nativeRank ? { rank: effectiveTier } : {}), elite: effectiveTier,
+  };
+  return {
+    battle: {
+      zone: validated.zone,
+      tier: validated.tier,
+      entry: validated.entry,
+      boss,
+      opponent: ["legend", validated.zone, validated.tier, boss.id],
+    },
+    nativeRank,
+  };
+}
+
+export function legendBattleEntry(loaded, { zone, tier }) {
+  return legendBattlePlan(loaded.game, validateLegendZone(loaded.game, { zone, tier, teams: [] })).battle;
+}
+
+export function prepareLegendEntry(loaded, request, zoneSpec, deferCandidates) {
+  const { game } = loaded;
+  const validated = validateLegendZone(game, zoneSpec);
+  const { battle, nativeRank } = legendBattlePlan(game, validated);
+  const { boss } = battle;
+  const generate = zoneSpec.generate ?? request.generate;
+  const candidates = Math.max(1, Math.min(6, Math.trunc(Number(zoneSpec.candidates ?? request.candidates) || 1)));
+  if (!validated.teams.length && generate === "client") {
+    const eligible = game.Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid &&
+      Number(mon.level) === 100 && !game.Game.can?.(mon, "zone", zoneSpec.zone))
+      .sort((left, right) => left.uid.localeCompare(right.uid));
+    const candidateKey = nativeRank ? [...battle.opponent, "counter-rank-v1"] : battle.opponent;
+    validated.teams = rankedCandidates(loaded, candidateKey, candidates, eligible,
+      (roster, count) => clientTeams(game, boss, roster, count), deferCandidates);
+  }
+  return { ...battle, teams: validated.teams };
+}
+
+export function simulateLegendRuns(loaded, entry, order, indices, context, prefix) {
+  if (!indices.length) return [];
+  prefix ??= rankedSeedPrefix("legend", entry.zone, entry.tier, order);
+  return rankedRuns(loaded, entry.opponent, context, order, Array.from(indices, index => prefix + index),
+    seed => fight(loaded.game, entry.entry, entry.tier, order, seed));
+}
+
+export function legendTeamResult({ team, order, source }, runs, seeds) {
+  return {
+    team,
+    order,
+    ...(source ? { source } : {}),
+    seeds,
+    wins: runs.filter(run => run.win).length,
+    worstHp: Math.min(...runs.map(run => run.hp)),
+    avgHp: runs.reduce((sum, run) => sum + run.hp, 0) / seeds,
+    runs,
+  };
+}
+
 function simulateLegendZone(engine, { zone, tier, teams, entry, opponent }, context, seeds, onTeam) {
-  return teams.map(({ team, order, source }, index) => {
-    const runs = rankedRuns(engine, opponent, context, order, seeds,
-      seed => `legend|${zone}|${tier}|${order.join()}|${seed}`,
-      seed => fight(engine.game, entry, tier, order, seed));
-    const result = {
-      team, order, ...(source ? { source } : {}), seeds, wins: runs.filter(run => run.win).length,
-      worstHp: Math.min(...runs.map(run => run.hp)),
-      avgHp: runs.reduce((sum, run) => sum + run.hp, 0) / seeds, runs,
-    };
+  const indices = Array.from({ length: seeds }, (_, index) => index);
+  return teams.map((teamSpec, index) => {
+    const runs = simulateLegendRuns(engine, { zone, tier, entry, opponent }, teamSpec.order, indices, context);
+    const result = legendTeamResult(teamSpec, runs, seeds);
     onTeam(result, index);
     return result;
   });
 }
 
 export async function simulateLegendBatch(engine, request, onProgress) {
-  const { zones, save, asOf, seeds } = request;
-  if (!save || typeof save !== "object" || Array.isArray(save)) throw new Error("save 必须是存档对象");
-  if (!Number.isFinite(asOf) || !Number.isFinite(new Date(asOf).getTime())) throw new Error("asOf 必须是有效的时间戳");
-  if (!Number.isSafeInteger(seeds) || seeds < 1) throw new Error("seeds 必须是正整数");
-  if (!Array.isArray(zones)) throw new Error("zones 必须是数组");
+  validateLegendRequest(request);
+  const { seeds } = request;
   const loaded = typeof engine.load === "function" ? await engine.load(request) : engine;
   loaded.assertSnapshot(request);
-  const { Game, LegendZones } = loaded.game;
-  const entries = zones.map((zone) => {
-    const entry = validateLegendZone(loaded.game, zone);
-    const generate = zone.generate ?? request.generate;
-    const candidates = Math.max(1, Math.min(6, Math.trunc(Number(zone.candidates ?? request.candidates) || 1)));
-    const effectiveTier = zone.tier === 7 ? 1 : Math.min(zone.tier, 5);
-    const nativeRank = Boolean(entry.entry.mega || zone.tier === 6);
-    const boss = {
-      id: LegendZones.eliteFoe?.(entry.entry), level: 100, boss: true,
-      ...(nativeRank ? { rank: effectiveTier } : {}), elite: effectiveTier,
-    };
-    entry.opponent = ["legend", zone.zone, zone.tier, boss.id];
-    if (!entry.teams.length && generate === "client") {
-      const eligible = Game.S.mons.filter(mon => typeof mon?.uid === "string" && mon.uid &&
-        Number(mon.level) === 100 && !Game.can?.(mon, "zone", zone.zone))
-        .sort((left, right) => left.uid.localeCompare(right.uid));
-      const candidateKey = nativeRank ? [...entry.opponent, "counter-rank-v1"] : entry.opponent;
-      entry.teams = rankedCandidates(loaded, candidateKey, candidates, eligible,
-        (roster, count) => clientTeams(loaded.game, boss, roster, count));
-    }
-    return entry;
-  });
+  const entries = request.zones.map(zone => prepareLegendEntry(loaded, request, zone));
   const total = entries.reduce((sum, { teams }) => sum + teams.length, 0);
   loaded.game.Game.stopSaving();
   const context = loaded.teamCache ? rankedBattleContext(loaded.game, request) : null;

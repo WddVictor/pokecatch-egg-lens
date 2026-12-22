@@ -92,6 +92,7 @@ test("legend fill：登记队伍有多余成员或顺序不符时允许覆盖填
 
 function nativeFill({
   mega = false, megaBase = true, megaStartsOffHome = false, fixedNow, megaTier = 7,
+  megaZone = 71501, presentedBoss = megaZone, raidHasDrawer = megaBase,
   entryAvailable = true, confirm = true, original = [], order = mega ? ["m1", "m2", "m3"] : ["b", "a"],
   closeStuck = false, failAddition = false, replacePicker = false, replaceBeforeEdit = false,
   changeOnNavigation = false, badFinalOrder = false, unreadableAfterEdit = false, hiddenUid = null, virtualUid = null,
@@ -110,15 +111,15 @@ function nativeFill({
       { uid: "m2", id: 9, level: 100 },
       { uid: "m3", id: 3, level: 100 },
     ];
-    if (megaBase) save.mons.push({ uid: "mewtwo", id: 150, level: 100 });
+    if (megaBase) save.mons.push({ uid: "base", id: megaZone === 73801 ? 380 : 150, level: 100 });
     save.adv = { badges: ["Forêt", "Maître Kalos"] };
-    save.elite = { 71501: { r: { t: 0 } } };
+    save.elite = { [megaZone]: { r: { t: 0 } } };
   }
   if (original.includes("duplicate")) {
     const duplicate = save.mons.find(mon => mon.uid === (mega ? "m1" : "a"));
     save.mons.push({ ...duplicate, uid: "duplicate" });
   }
-  const key = mega ? "zone:71501" : "zone:250";
+  const key = "zone:" + (mega ? megaZone : 250);
   save.team = ["a", "d"];
   save.eventTeams = { [key]: [...original], candy: ["c"] };
   const clicks = [];
@@ -206,10 +207,13 @@ function nativeFill({
       if (selector === '#screen-raid .rh-back[data-raid-page="home"]' && !raidHome) {
         return button("raid back", () => { raidHome = true; });
       }
-      if (selector === '#screen-raid [data-raid-drawer="mega"]' && raidHome) {
+      if (selector === '#screen-raid [data-raid-drawer="mega"]' && raidHome && raidHasDrawer) {
         return button("mega banner", () => { raidHome = false; megaOpen = true; });
       }
-      const megaEntry = '#screen-raid [data-mr-team="71501"]';
+      if (megaOpen && selector === '#screen-raid [data-mr-moves]') {
+        return { dataset: { mrMoves: String(presentedBoss) } };
+      }
+      const megaEntry = '#screen-raid [data-mr-team="' + presentedBoss + '"]';
       const megaButton = `${megaEntry}:not(:disabled):not([hidden], [hidden] *)`;
       if (megaOpen && selector === megaEntry) return {};
       if (megaOpen && entryAvailable && selector === megaButton) {
@@ -224,12 +228,12 @@ function nativeFill({
   }, querySelectorAll: slots };
   const result = { tier: mega ? megaTier : 2, teams: [{ order }] };
   const legendModel = model.create({ data });
-  const megaTarget = mega && legendModel.targets(save, fixedNow).find(row => row.zone === 71501);
+  const megaTarget = mega && legendModel.targets(save, fixedNow).find(row => row.zone === megaZone);
   const context = vm.createContext({
     self: { PokecatchBattleData: data, PokecatchTeamFill: require("../team-fill.js") },
     document, readSave: () => unreadable ? null : save, legendModel,
     legendController: { snapshot: () => mega
-      ? { results: {}, targets: [megaTarget], resultsByTier: { 71501: { [megaTier]: result } } }
+      ? { results: {}, targets: [megaTarget], resultsByTier: { [megaZone]: { [megaTier]: result } } }
       : { results: {}, resultsByTier: { 250: { 2: result } } } },
     undergroundPlanStatus: "idle", fillStatus: null, renderLegendIfOpen() {},
     window: { confirm(message) { messages.push(message); return confirm; } },
@@ -250,9 +254,9 @@ function nativeFill({
   return {
     save, clicks, edits, messages, active: () => picker,
     fill: () => context.fillLegendTeam(250, 2, "0"),
-    fillMega: () => context.fillLegendTeam(71501, megaTier, "0"),
-    navigateMega: () => context.goToRegisteredMap("zone:71501"),
-    megaTitle: () => context.legendFillDetails(71501, megaTier, "0").title,
+    fillMega: () => context.fillLegendTeam(megaZone, megaTier, "0"),
+    navigateMega: () => context.goToRegisteredMap(key),
+    megaTitle: () => context.legendFillDetails(megaZone, megaTier, "0").title,
   };
 }
 
@@ -282,74 +286,49 @@ test("legend fill：Mega 周本选择历史阶时仍可填入当前游戏队伍"
   assert.match(fixture.messages.at(-1), /已填入Mega 周本队伍 3 只/);
 });
 
-test("legend fill：Mega 周本未满足门槛时不打开任何面板", async (context) => {
-  let now = Date.parse("2026-12-01T10:00:00+08:00");
-  context.mock.method(Date, "now", () => now);
-  const missingBase = nativeFill({
-    mega: true, megaBase: false,
-  });
-  await missingBase.fillMega();
-  assert.deepEqual(missingBase.clicks, []);
-  assert.match(missingBase.messages.at(-1), /拥有/);
-
-  now = Date.parse("2026-12-02T10:00:00+08:00");
-  const closedDay = nativeFill({
-    mega: true,
-  });
-  await closedDay.fillMega();
-  assert.deepEqual(closedDay.clicks, []);
-  assert.match(closedDay.messages.at(-1), /周二/);
+test("legend fill：12 月 22 日按游戏开放的超级拉帝亚斯填队", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-22T10:00:00+08:00"));
+  const fixture = nativeFill({ mega: true, megaZone: 73801, megaTier: 5 });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "mega team", "close picker"]);
+  assert.deepEqual(fixture.save.eventTeams["zone:73801"], ["m1", "m2", "m3"]);
+  assert.deepEqual(fixture.save.eventTeams.candy, ["c"]);
 });
 
-for (const { label, date, megaBase, setup, message } of [
-  {
-    label: "缺少本体", date: "2026-12-01", megaBase: false,
-    message: "尚未拥有 超梦，无法挑战",
-  },
-  {
-    label: "周三关闭", date: "2026-12-02",
-    message: "今日不是周二，团体战未开放",
-  },
-  {
-    label: "不是本周 Boss", date: "2026-12-08",
-    message: "本周不是该 Boss，无法前往",
-  },
-  {
-    label: "已捕获异色", date: "2026-12-01",
-    setup(save) { save.elite[71501] = { r: { t: 5 }, mc: { caught: 1 }, cx: { caught: 1 } }; },
-    message: "已捕获异色，无需前往",
-  },
-  {
-    label: "实时目标不存在", date: "2026-12-01",
-    setup(save) { save.adv = {}; },
-    message: "该团体战尚未开放",
-  },
-]) {
-  test(`legend fill：前往团体战在${label}时不点击任何入口`, async (context) => {
-    context.mock.method(Date, "now", () => Date.parse(`${date}T10:00:00+08:00`));
-    const fixture = nativeFill({ mega: true, megaBase, fixedNow: Date.parse("2026-12-01T10:00:00+08:00") });
-    setup?.(fixture.save);
-    await fixture.navigateMega();
-    assert.deepEqual(fixture.clicks, []);
-    assert.equal(fixture.messages.at(-1), message);
-  });
-}
+test("legend fill：周三可从 Raid 子页返回并填写游戏预告的下周 Boss", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-16T10:00:00+08:00"));
+  const fixture = nativeFill({ mega: true, megaStartsOffHome: true });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "raid back", "mega banner", "mega team", "close picker"]);
+});
 
-test("legend fill：前往团体战被拦截后仍可从 Raid 子页返回首页并打开 Mega 面板", async (context) => {
-  const openDay = Date.parse("2026-12-01T10:00:00+08:00");
-  let now = Date.parse("2026-12-02T10:00:00+08:00");
-  context.mock.method(Date, "now", () => now);
-  const fixture = nativeFill({
-    mega: true, megaStartsOffHome: true, fixedNow: openDay,
-  });
-  await fixture.navigateMega();
-  assert.deepEqual(fixture.clicks, []);
+test("legend fill：Raid 展示另一只 Mega 时不打开选队器", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-01T10:00:00+08:00"));
+  const fixture = nativeFill({ mega: true, presentedBoss: 73801, original: ["m3"] });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner"]);
+  assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m3"]);
+  assert.match(fixture.messages.at(-1), /超级拉帝亚斯/);
+});
 
-  now = openDay;
+test("legend fill：Raid 没有选队入口时仍可前往详情，登记队伍不变", async (context) => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-22T10:00:00+08:00"));
+  const fixture = nativeFill({ mega: true, megaZone: 73801, entryAvailable: false, original: ["m3"] });
   await fixture.navigateMega();
-  assert.deepEqual(fixture.clicks, ["raid", "raid back", "mega banner"]);
-  assert.equal(fixture.active(), null);
-  assert.match(fixture.megaTitle(), /^Mega 周本 · .+ · 捕获$/);
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner"]);
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner"]);
+  assert.deepEqual(fixture.edits, []);
+  assert.deepEqual(fixture.save.eventTeams["zone:73801"], ["m3"]);
+  assert.match(fixture.messages.at(-1), /选队入口当前不可用/);
+});
+
+test("legend fill：Raid 未提供 Mega 团体战入口时不改动队伍", async () => {
+  const fixture = nativeFill({ mega: true, raidHasDrawer: false, original: ["m3"] });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid"]);
+  assert.deepEqual(fixture.edits, []);
+  assert.match(fixture.messages.at(-1), /Raid 首页的 Mega 周本入口当前不可用/);
 });
 
 test("legend fill：空登记队伍经地图精英入口追加至六只，保留其他登记", async () => {
@@ -529,7 +508,7 @@ function makeMegaFillSave(extra = {}) {
   };
 }
 
-test("legend fill：Mega 周本不限制阶段，但仍需周二、当前 Boss 和本体", (context) => {
+test("legend fill：Mega 可填队的校验只检查队伍，赛程和本体交给原生入口", (context) => {
   const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
   const wednesday = Date.parse("2026-12-16T10:00:00+08:00");
   let now = tuesday;
@@ -551,11 +530,11 @@ test("legend fill：Mega 周本不限制阶段，但仍需周二、当前 Boss �
   };
   assert.equal(model.legendFillBlock(caught, 73821, 6, ["team"]), null);
   now = wednesday;
-  assert.match(model.legendFillBlock(save, 73821, 7, ["team"]), /周二/);
-  assert.match(model.legendFillBlock(save, 73821, 1, ["team"]), /周二/);
+  assert.equal(model.legendFillBlock(save, 73821, 7, ["team"]), null);
+  assert.equal(model.legendFillBlock(save, 73821, 1, ["team"]), null);
   now = tuesday;
   const noBase = { ...save, mons: [{ uid: "team", id: 250, level: 100 }] };
-  assert.match(model.legendFillBlock(noBase, 73821, 7, ["team"]), /拥有/);
+  assert.equal(model.legendFillBlock(noBase, 73821, 7, ["team"]), null);
   const wrongBoss = { ...save, mons: [...save.mons, { uid: "mewtwo", id: 150, level: 100 }] };
-  assert.match(model.legendFillBlock(wrongBoss, 71501, 7, ["team"]), /本周/);
+  assert.equal(model.legendFillBlock(wrongBoss, 71501, 7, ["team"]), null);
 });

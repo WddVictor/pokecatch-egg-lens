@@ -3,7 +3,7 @@
   else root.PokecatchEggPanelResizer = factory();
 })(typeof self !== "undefined" ? self : this, function () {
   const DEFAULT_KEY = "pokecatch-egg-lens-panel-size";
-  const SCREENS = new Set(["eggs", "dex", "quest", "roam", "hunt"]);
+  const SCREENS = new Set(["eggs", "dex", "quest", "roam", "hunt", "recommend", "loop", "growth"]);
   const MIN_WIDTH = 280;
   const MIN_HEIGHT = 160;
   const EDGE = 8;

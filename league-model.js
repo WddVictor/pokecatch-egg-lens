@@ -7,7 +7,6 @@
 })(typeof self !== "undefined" ? self : this, function (teamRules, saveSignatureModule) {
   const TEAM_SIZE = 6;
   const MAX_TIER = 5;
-  const WEATHER_SLOT_MS = 3_600_000;
 
   function list(value) {
     return Array.isArray(value) ? value : [];
@@ -26,7 +25,6 @@
     const dex = data.pokemon;
     const rules = teamRules.create({ data, distinguishShiny: false });
     const saveSignature = saveSignatureModule.create({ data });
-    const stable = value => JSON.stringify(value, saveSignature.sortKeys);
     const legendLimit = data.legendZones.ELITE.LEGENDS;
 
     function targets(save = {}, asOf = Date.now()) {
@@ -37,7 +35,7 @@
         const complete = maxCleared >= MAX_TIER;
         return [{
           zone: region, region, nextTier: complete ? MAX_TIER : maxCleared + 1,
-          maxCleared, complete, open: !complete, members: entry.members,
+          maxCleared, maxTier: MAX_TIER, complete, open: !complete, members: entry.members,
         }];
       });
     }
@@ -97,7 +95,7 @@
     function leagueFillBlock(save, region, tier, order, target = save && targets(save).find(row => row.region === region)) {
       if (save?.adv?.league?.reg === region) return "联盟挑战进行中，请先结束挑战";
       if (!target) return "该联盟尚未开放";
-      if (target.complete || tier !== target.nextTier) return "只能填入当前下一阶";
+      if (target.complete) return "该联盟已全通，游戏未提供选队入口";
       if (!Array.isArray(order) || !order.length) return "没有可填入的队伍";
       if (order.length > TEAM_SIZE) return `联盟队伍最多 ${TEAM_SIZE} 只`;
       if (new Set(order).size !== order.length) return "队伍有重复成员";
@@ -114,62 +112,20 @@
       return null;
     }
 
-    function normalizedSave(save = {}) {
-      return { mons: trackedMons(save), dex: save.dex,
-        link: save.link && { from: save.link.from, to: save.link.to, side: save.link.side } };
-    }
-
     function evaluationSignature(save, region) {
       return saveSignature.evaluation(currentTeam(save, region));
     }
 
-    function trackedMons(save = {}) {
-      const all = list(save.mons);
-      const maxed = all.filter(mon => Number(mon?.level) === 100);
-      return [...maxed].sort((left, right) =>
-        String(left.uid ?? left.id ?? "").localeCompare(String(right.uid ?? right.id ?? "")));
+    function signature(save, region, tier, order, seeds) {
+      return saveSignature.rankedSignature(save, [region, tier, order, seeds]);
     }
 
-    function signature(save = {}, region, tier, order, seeds) {
-      const { unlocked, badges, paidLeaders, league } = save.adv || {};
-      return saveSignature.signature(normalizedSave(save), [
-        region, tier, order, seeds,
-        { eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league },
-      ]);
+    function simulationSignature(save, asOf = Date.now()) {
+      return saveSignature.rankedSignature(save, [], asOf);
     }
 
-    function simulationData(save = {}, asOf = Date.now()) {
-      const { trainer, roam, travel, adv, buffs } = save;
-      const expired = Object.entries(roam?.at || {})
-        .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
-        .map(([id]) => id);
-      return {
-        hour: Math.floor(asOf / WEATHER_SLOT_MS), expired, trainer, roam, travel, chapter: adv?.chapter,
-        activeBuffs: saveSignatureModule.activeBuffs(buffs, asOf), signature: signature(save),
-      };
-    }
-
-    function simulationSignature(save = {}, asOf = Date.now()) {
-      return stable(simulationData(save, asOf));
-    }
-
-    function simulationParts(save = {}, asOf = Date.now()) {
-      const { hour, expired, trainer, roam, travel, chapter, activeBuffs } = simulationData(save, asOf);
-      const saved = saveSignature.save(normalizedSave(save));
-      const { unlocked, badges, paidLeaders, league } = save.adv || {};
-      return {
-        "盒子": stable(saved.mons),
-        "图鉴": stable(saved.dex),
-        "连线": stable(saved.link),
-        "四天王进度": stable({ eliteLeague: save.eliteLeague, unlocked, badges, paidLeaders, league }),
-        "天气时段": String(hour),
-        "漫游到期": stable(expired),
-        "训练家": stable(trainer),
-        "漫游": stable(roam),
-        "旅行": stable(travel),
-        "战斗地点": stable(chapter),
-        "生效树果": stable(activeBuffs),
-      };
+    function simulationParts(save, asOf = Date.now()) {
+      return saveSignature.rankedParts(save, asOf);
     }
 
     return { targets, currentTeam, eligible, signature, evaluationSignature, simulationSignature, simulationParts, leagueFillBlock };

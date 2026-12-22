@@ -1,4 +1,13 @@
 function makeGuide({ firstClears = 31, titleSuffix = "" } = {}) {
+  const leagueRegions = ["kanto", "johto", "hoenn", "sinnoh", "unova"];
+  const leagueActions = leagueRegions.flatMap((region) =>
+    [1, 2, 3, 4, 5].map((tier) => ({
+      uid: `league_${region}_${tier}`,
+      kind: "battle",
+      mode: "league",
+      ref: `league/${region}/${tier}`,
+    })),
+  );
   const actions = [
     { uid: "act_1", kind: "taste", tasteKind: "open", id: 382, nameZh: "盖欧卡", main: "spa", toLabel: "+10.0%", ref: "rainbow_1" },
     { uid: "act_2", kind: "taste", tasteKind: "feed", id: 382, nameZh: "盖欧卡", main: "spa", toLabel: "+20.0%", ref: "dry_1" },
@@ -11,6 +20,7 @@ function makeGuide({ firstClears = 31, titleSuffix = "" } = {}) {
     { uid: "act_9", kind: "rank", id: 409, nameZh: "战槌龙", toRank: 2 },
     { uid: "act_10", kind: "rank", id: 526, nameZh: "庞岩怪", toRank: 2 },
     { uid: "act_11", kind: "rank", id: 250, nameZh: "凤王", toRank: 1 },
+    ...leagueActions,
   ];
   const stages = Array.from({ length: 7 }, (_, index) => {
     const number = index + 1;

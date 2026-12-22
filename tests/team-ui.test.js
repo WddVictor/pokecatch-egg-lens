@@ -4,6 +4,76 @@ const { create } = require("../components.js");
 
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
+test("六个玩法的切换栏独立于主操作，窄屏滚动时仍能切换", () => {
+  const styles = require("../styles.js");
+  for (const tab of ["candy", "bloc", "under", "legend", "league", "tower"]) {
+    const html = components.recommendPanel({ tab });
+    assert.match(html, /data-team-tab="\w+"><div class="rec-tabs"/);
+    assert.equal((html.match(/data-team-primary/g) || []).length, 1);
+  }
+  assert.match(styles, /\.rec-tabs\{[^}]*position:sticky/);
+});
+
+test("地区和排序直接可选，次数与队数在可展开设置里", () => {
+  for (const tab of ["legend", "league"]) {
+    const html = components.recommendPanel({ tab, settings: { seeds: 20, candidates: 2 } });
+    const [main, more] = html.split(`data-rec-disclosure="${tab}-settings"`);
+    assert.match(main, new RegExp(`data-${tab}-setting="region"`));
+    assert.match(main, new RegExp(`data-${tab}-setting="sort"`));
+    assert.doesNotMatch(main, /setting="seeds"|setting="candidates"/);
+    assert.match(more, /^><summary>.*20 次.*2 队.*<\/summary>/);
+    assert.match(more, new RegExp(`data-${tab}-setting="seeds"`));
+    assert.match(more, new RegExp(`data-${tab}-setting="candidates"`));
+  }
+});
+
+test("当前任务只有一个取消入口，其他任务仍可单独查看", () => {
+  const panel = components.recommendPanel({ tab: "legend", status: "computing", jobs: [
+    { id: "here", tab: "legend", status: "running", label: "传说" },
+    { id: "there", tab: "league", status: "running", label: "四天王" },
+  ] });
+  assert.equal((panel.match(/>取消<\/button>/g) || []).length, 2);
+  assert.match(panel, /data-team-job-view="there"/);
+  assert.match(panel, /data-team-job-view="here"/);
+  assert.match(panel, /data-team-cancel="legend"/);
+});
+
+test("糖果与方块一同评估时，切页保留唯一的任务取消入口", () => {
+  for (const tab of ["candy", "bloc"]) {
+    const other = tab === "candy" ? "bloc" : "candy";
+    const html = components.recommendPanel({ tab, status: "computing", jobs: [
+      { id: "both", tab: other, status: "running", label: "计算推荐", scope: "糖果与方块" },
+    ] });
+    assert.equal((html.match(/>取消<\/button>/g) || []).length, 1);
+    assert.match(html, /data-team-job-cancel="both"/);
+  }
+});
+
+test("地下通道在计算按钮旁显示一次空闲槽位", () => {
+  const html = components.recommendPanel({ tab: "under", remaining: { empty: 2 } });
+  assert.match(html, /class="team-head".*空闲槽位 2 个.*data-under-remaining/);
+  assert.equal(html.split("空闲槽位").length, 2);
+});
+
+test("传说和四天王按当前阶的推荐胜场与开放进度筛选，搜索支持地区、首领和训练家", () => {
+  for (const tab of ["legend", "league"]) {
+    const key = tab === "legend" ? 250 : "johto";
+    const target = { zone: 250, boss: 250, name: "凤王", members: [{ leader: "阿桔" }], region: "johto", nextTier: 2, open: true };
+    const panel = (tier, state = {}) => components.recommendPanel({
+      tab, regionNames: { johto: "城都" }, targets: [{ ...target, ...state }], tiers: { [key]: tier },
+      results: { [key]: { tier: 2, teams: [{ wins: 1, clears: 1, seeds: 10 }] } },
+    });
+    assert.match(panel(2), /data-target-query/);
+    assert.match(panel(2), /data-target-filter/);
+    assert.match(panel(2), tab === "legend" ? /data-target-name="[^"]*凤王/ : /class="league-members".*阿桔/);
+    assert.match(panel(2), /data-target-name="[^"]*城都/);
+    assert.match(panel(2), /data-target-open="1"/);
+    assert.match(panel(2, { complete: true }), /data-target-open="0"/);
+    assert.match(panel(2), /data-target-state="win"/);
+    assert.match(panel(1), /data-target-state="new"/);
+  }
+});
+
 test("team-ui：传说与四天王共用面板、状态和任务结构", () => {
   const legend = components.recommendPanel({ tab: "legend", status: "idle", jobs: [], targets: [] });
   const league = components.recommendPanel({ tab: "league", status: "idle", jobs: [], targets: [] });

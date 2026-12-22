@@ -12,6 +12,15 @@
     bug: "虫", rock: "岩石", ghost: "幽灵", dragon: "龙", dark: "恶", steel: "钢", fairy: "妖精",
   };
   const LEGEND_RANKS = ["I", "II", "III", "IV", "V"];
+  const TOWER_TIERS = Object.entries({
+    common: "常见", uncommon: "少见", rare: "稀有", legendary: "传说", unique: "独一无二", mega: "至尊",
+  });
+  const allTowerTiers = TOWER_TIERS.map(([key]) => key);
+  const selectedTowerTiers = tiers => tiers?.length ? tiers : allTowerTiers;
+  function towerTiersMatch(selection, tiers) {
+    const applied = selectedTowerTiers(tiers);
+    return selection.length === applied.length && selection.every(tier => applied.includes(tier));
+  }
   const HUNT_NODE_ICONS = {
     wild: '<circle cx="12" cy="12" r="8"/><path d="M4 12h6m4 0h6"/><circle cx="12" cy="12" r="2"/>',
     trainer: '<path d="m4 4 16 16M4 4v5m0-5h5m11 0L4 20m16-16v5m0-5h-5M3 17l4 4m10-4 4 4"/>',
@@ -454,7 +463,9 @@
           .find((way) => way && way.jump)
           || [next, entry.primary].find((way) => way && way.jumpBlocked)
           || null;
-        const detailBody = nextExtra + formsBlock(forms, isUnown)
+        const hunt = next?.sourceKind === "wild" && Number.isInteger(next.huntId)
+          ? `<button type="button" class="dex-jump" data-dex-hunt="${next.huntId}" title="设置巡猎目标，查看当前章节节点">巡猎${esc(next.huntName)}</button>` : "";
+        const detailBody = nextExtra + hunt + formsBlock(forms, isUnown)
           + (ways.length ? `<ul class="dex-ways">${ways.map(actionWayItem).join("")}</ul>` : "");
         const toggle = detailBody
           ? `<button class="dex-more" type="button" data-dex-toggle="${esc(key)}" aria-expanded="false">详情</button>`
@@ -904,10 +915,10 @@
       return `<div class="quest-view">${summary}${body}${empty}</div>`;
     }
 
-    function undergroundProgressPanel(squads, nameOf, prediction) {
+    function undergroundProgressPanel(squads, nameOf, prediction, tabBusy) {
       if (!squads.length) return '<p class="under-progress-empty">暂无已出发队伍</p>';
       const labels = { running: "探索中", finished: "已结束 · 待领取", recalled: "已撤回" };
-      const disabled = prediction?.status === "computing" || prediction?.status === "busy" ? " disabled" : "";
+      const disabled = tabBusy || prediction?.status === "computing" || prediction?.status === "busy" ? " disabled" : "";
       return '<div class="under-history"><h3>已出发</h3><ul class="under-progress-list">' + squads.map(({ bay, members, floor, result, status }) => {
         const names = members.map(nameOf).map(esc).join("、");
         const reached = result !== null
@@ -965,10 +976,10 @@
         ? `${label} ${completed}/${total}` : label;
     }
 
-    function undergroundRemainingPanel(model, nameOf) {
+    function undergroundRemainingPanel(model, nameOf, tabBusy) {
       if (!model) return "";
       const { empty, result, status, message, setup } = model;
-      const busy = status === "computing" || status === "filling" || status === "busy";
+      const busy = tabBusy || status === "computing" || status === "filling" || status === "busy";
       const disabled = busy ? " disabled" : "";
       const plan = result?.plan;
       const number = value => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
@@ -991,11 +1002,11 @@
       };
       const cache = undergroundCacheLine(result?.cache);
       return '<div class="under-remaining" data-team-result="recommended">'
-        + `<div class="under-toolbar"><strong>空闲槽位 ${esc(empty)} 个</strong></div>`
         + (setupLabel ? `<div class="under-predict-controls"><button class="under-setup" type="button" data-under-setup${disabled}>${setupLabel}</button></div>` : "")
         + (status === "computing" ? undergroundSimulationProgress(model.progress) : "")
         + (!empty ? '<p class="under-predict-note">没有未出发的槽位</p>' : "")
         + (message ? `<p class="under-predict-note" role="status">${esc(message)}</p>` : "")
+        + (result?.preview ? previewNote(result.samples, { perSlot: true }) : "")
         + (plan?.slots.length ? `<ol class="under-roster" role="list" aria-label="推荐槽位">${plan.slots.map(slotRow).join("")}</ol>` : "")
         + (result ? result.unavailable.map(({ bay, reason }) => `<p class="under-predict-note">槽位 ${esc(bay + 1)}：${esc(reasons[reason] || "不可安排")}</p>`).join("")
           + (omitted.length ? `<p class="under-predict-note">${esc(omitted.map(bay => `槽位 ${bay + 1}`).join("、"))} 未安排（剩余次数或可用队伍不足）</p>` : "")
@@ -1004,17 +1015,17 @@
             title: "方案明细",
             className: "under-disclosure under-plan-details",
             body: `<div class="under-slot-details">`
-              + `<span>今日剩余 ${esc(result.remaining)} 次 · ${esc(result.samples)} 局采样${cache ? ` · ${cache}` : ""}</span>`
+              + `<span>今日剩余 ${esc(result.remaining)} 次${result.preview ? "" : ` · ${esc(result.samples)} 局采样`}${cache ? ` · ${cache}` : ""}</span>`
               + (plan?.slots.length ? `<span>最深一队中位数 ${esc(plan.peakMedian)} 层 · 平均中位数 ${esc(number(plan.averageMedian))} 层</span>` : "")
               + "</div>",
           }) : "") + "</div>";
     }
 
-    function undergroundPredictionPanel(model, nameOf) {
+    function undergroundPredictionPanel(model, nameOf, training, tabBusy) {
       if (!model) return "";
-      if (!model.bays.length) return '<p class="rec-state">暂无可选槽位</p>';
+      if (!model.bays.length) return '<p class="rec-state">暂无可选槽位</p>' + trainingTools("under", training, true, nameOf);
       const busy = model.status === "computing";
-      const disabled = busy || model.status === "busy" ? " disabled" : "";
+      const disabled = tabBusy || busy || model.status === "busy" ? " disabled" : "";
       const bays = model.bays.map(({ bay, theme, occupied }) =>
         `<option value="${bay}"${bay === model.bay ? " selected" : ""}>槽位 ${bay + 1}${theme ? ` · ${esc(theme)}` : ""}${occupied ? " · 已出发" : ""}</option>`).join("");
       const starts = model.starts.map(start =>
@@ -1034,22 +1045,25 @@
         + `<select aria-label="地下通道槽位" data-under-bay${disabled}>${bays}</select>`
         + themeSelect
         + `<select aria-label="地下通道起始层" data-under-start${model.occupied ? " disabled" : disabled}>${starts}</select>`
-        + `<button type="button" data-under-predict${disabled}>${busy ? undergroundRunLabel(model.progress, "计算中…") : "计算推荐"}</button></div>`
+        + recommendationActions(`<button type="button" data-under-predict${disabled}>${busy ? undergroundRunLabel(model.progress, "计算中…") : "计算推荐"}</button>`, "under", disabled)
+        + "</div>"
         + (busy ? undergroundSimulationProgress(model.progress) : "")
         + (model.themes ? '<p class="under-predict-note">游戏尚未生成主题，可选择一个洞窟预估</p>' : "")
         + (model.error ? `<p class="under-predict-note" role="status">${esc(model.error)}</p>` : "")
-        + (result ? (actual ? `<div class="under-predict-team"><strong>游戏记录</strong><span>${esc(record)}</span></div>` : "")
+        + (result ? (result.preview ? previewNote(result.seeds?.length) : "")
+          + (actual ? `<div class="under-predict-team"><strong>游戏记录</strong><span>${esc(record)}</span></div>` : "")
           + (result.current ? describe(actual ? "已出发队伍 · 模拟" : "当前队", result.current) : "")
           + (result.recommended ? describe(actual ? "推荐队 · 模拟" : "推荐队", result.recommended)
             : '<p class="under-predict-note">盒子里暂无可用的推荐队伍</p>')
-          + `<p class="under-predict-note">${esc(result.theme)} · ${esc(result.start)} 层起 · ${result.seeds.length} 局 · ${actual ? "按出发设置模拟" : "出发前估计"}</p>`
+          + `<p class="under-predict-note">${esc(result.theme)} · ${esc(result.start)} 层起${result.preview ? "" : ` · ${result.seeds.length} 局`} · ${actual ? "按出发设置模拟" : "出发前估计"}</p>`
           + (cache ? `<p class="under-predict-note">${cache}</p>` : "")
           + (result.currentUnavailable ? `<p class="under-predict-note">${actual ? "已出发队伍记录不完整" : "当前队伍有成员无法派遣"}</p>` : "") : "")
-        + "</div>";
+        + (training?.dispatch ? `<p class="training-note">下次派遣养成 · ${esc(training.dispatch)}</p>` : "")
+        + trainingTools("under", training, Boolean(disabled), nameOf) + "</div>";
     }
 
     function recommendTabs(tab) {
-      const tabs = [["candy", "糖果工厂"], ["bloc", "方块首领"], ["under", "地下通道"], ["legend", "传说"], ["league", "四天王"]];
+      const tabs = [["candy", "糖果工厂"], ["bloc", "方块首领"], ["under", "地下通道"], ["legend", "传说"], ["league", "四天王"], ["tower", "对战塔"]];
       return '<div class="rec-tabs" role="group" aria-label="队伍视图">' + tabs.map(([key, title]) =>
         `<button class="rec-tab" data-rec-tab="${key}" type="button" aria-pressed="${tab === key}">${title}`
         + `<span class="team-activity" data-team-activity="${key}" hidden></span>`
@@ -1093,36 +1107,157 @@
       const staleReason = Array.isArray(staleParts) && staleParts.length
         ? `：${staleParts.map(part => esc(part)).join("、")}` : "";
       const text = running
-        ? `${running.label}${running.scope ? ` · ${running.scope}` : ""} · ${teamJobProgress(running)}`
+        ? `<b>${esc(running.label)}</b>${running.scope ? ` · ${esc(running.scope)}` : ""} · ${esc(teamJobProgress(running))}`
         : error ? ""
           : at || stale
             ? `${at ? `更新于 ${esc(clockOf(at))}` : ""}${stale ? `${at ? " · " : ""}模拟条件已变化${staleReason}，结果已过期` : ""}`
             : esc(idleText);
+      const view = running?.id ? `<button type="button" data-team-job-view="${esc(running.id)}">查看</button>` : "";
       const cancel = running && cancelTab
-        ? `<button class="team-cancel" type="button" data-team-cancel="${esc(cancelTab)}"${cancelAttr ? ` ${cancelAttr}` : ""}>取消</button>`
+        ? `<button class="team-cancel" type="button" data-team-cancel="${esc(cancelTab)}"${running.id ? ` data-team-job-cancel="${esc(running.id)}"` : ""}${cancelAttr ? ` ${cancelAttr}` : ""}>取消</button>`
         : "";
       return `<div class="team-status" data-team-status data-tone="${esc(tone)}">`
         + (text ? `<span class="team-status-text">${text}</span>` : "")
-        + cancel
+        + view + cancel
         + (error ? `<div class="rec-state" role="status">${esc(error)}</div>` : "")
         + extra
         + "</div>";
     }
 
-    function teamHeader(tab, { busy, stale, label, animate = true }) {
-      return `<div class="team-head">${recommendTabs(tab)}${recommendRefresh(busy, stale, label, animate)}</div>`;
-    }
-
     function teamPanel({ tab, header, scope = "", jobs = [], status = "", body = "" }) {
-      const tray = teamJobTray(jobs);
-      return `<div class="team-view" data-team-tab="${esc(tab)}">${header}${scope}`
+      const tray = teamJobTray(jobs.filter(job => job.tab !== tab));
+      const last = jobs.find(job => job.tab === tab);
+      const duration = last?.status === "succeeded" && Number.isFinite(last.startedAt) && Number.isFinite(last.finishedAt)
+        ? Math.max(0, last.finishedAt - last.startedAt) : null;
+      const timing = duration === null ? "" : '<div class="team-status" data-team-timing>上次'
+        + esc([last.label, last.scope].filter(Boolean).join(" · "))
+        + (last.cached ? " · 已复用结果" : "") + " · 耗时 "
+        + (duration < 10 ? duration + " 毫秒" : (duration / 1000).toFixed(2) + " 秒") + "</div>";
+      const feedback = `<div class="team-feedback">${status}${timing}</div>`;
+      return `<div class="team-view" data-team-tab="${esc(tab)}">${recommendTabs(tab)}`
+        + `<div class="team-head">${scope || feedback}${header}</div>`
+        + (scope ? feedback : "")
         + `<div class="team-jobs" data-team-jobs${tray ? "" : " hidden"}>${tray ? `<b>后台任务</b>${tray}` : ""}</div>`
-        + status + `<div class="team-body">${body}</div></div>`;
+        + `<div class="team-body">${body}</div></div>`;
     }
 
     function teamActionGroup(actions = []) {
       const items = actions.filter(Boolean);
       return items.length ? `<div class="team-actions">${items.join("")}</div>` : "";
+    }
+
+    function previewButton(scope, disabled) {
+      return `<button class="team-secondary" type="button" data-team-preview="${scope}"${disabled ? " disabled" : ""}>快速预览</button>`;
+    }
+
+    function recommendationActions(primary, scope, disabled) {
+      return `<div class="team-recommend-actions">${previewButton(scope, disabled)}${primary}</div>`;
+    }
+
+    function previewNote(samples, { perSlot = false, daily = false, noWins = false } = {}) {
+      const count = Number.isInteger(samples) && samples > 0 ? `${perSlot ? "每槽 " : ""}${samples} 局 · ` : "";
+      const hint = noWins ? " · 暂无胜场，可补算更多局" : "";
+      return `<p class="team-preview-note">快速预览 · ${daily ? "确定性参考 · 近似选队" : `${count}近似`}${hint}</p>`;
+    }
+
+    function rankedPreviewNote(result, teams, metric) {
+      if (!result?.preview) return "";
+      const counts = new Set(teams.map(team => team.seeds));
+      const noWins = teams.length > 0 && teams.every(team => team[metric] === 0 && team.seeds > 0);
+      return previewNote(counts.size === 1 ? teams[0].seeds : null, { noWins });
+    }
+
+    function runningTeamJob(jobs, tab, training) {
+      return jobs.find(job => job.tab === tab && job.status === "running")
+        ?? (training?.status === "running" ? { tab, label: "养成对比", status: "running", progress: training.progress } : null);
+    }
+
+    function trainingFilter(training, busy) {
+      if (!training) return "";
+      const selected = training.tiers ?? allTowerTiers;
+      const label = selected.length === allTowerTiers.length ? "全部" : selected.length ? `${selected.length} 种` : "未选择";
+      return teamDisclosure({
+        key: "training-rarity",
+        title: `养成稀有度 · ${label}`,
+        className: "training-filter",
+        body: `<fieldset data-training-filter${busy ? " disabled" : ""}><legend>养成候选稀有度</legend><div>`
+          + TOWER_TIERS.map(([key, title]) => `<label><input type="checkbox" data-training-rarity value="${key}"${selected.includes(key) ? " checked" : ""}>${title}</label>`).join("")
+          + `</div><p>${selected.length ? "筛选要培养的个体，配队仍可使用全部合资格成员。" : "请至少选择一个稀有度。"}</p></fieldset>`,
+      });
+    }
+
+    function trainingButton(target, tier, training, busy) {
+      if (!training) return "";
+      const disabled = busy || training.tiers?.length === 0;
+      return `<button class="team-secondary" type="button" data-training="${esc(target)}" data-training-tier="${esc(tier)}"${disabled ? " disabled" : ""}>养成对比</button>`;
+    }
+
+    const trainingNumber = value => Number(value.toFixed(2)).toString();
+    const trainingMetrics = {
+      legend: { label: "胜场", value: (score, n) => `${score}/${n}`, unit: "个百分点" },
+      league: { label: "全通", value: (score, n) => `${score}/${n}`, unit: "个百分点" },
+      under: { label: "中位层数", value: score => `${trainingNumber(score)} 层`, unit: "层" },
+      candy: { label: "相对强度", value: trainingNumber, unit: "强度" },
+      bloc: {
+        label: "首领进度",
+        value: ({ step, pct, label }) => `打空 ${step} 条${label ? ` · 首领 ${label}` : ""} · 剩余 ${pct}%`,
+        unit: "条血条",
+      },
+    };
+
+    function trainingResults(tab, training, target, tier, nameOf) {
+      if (!training || training.target !== String(target) || training.tier !== tier) return "";
+      const { status, result, error, progress } = training;
+      const message = (text, tone = "") => `<p class="training-status" data-tone="${tone}" role="status">${esc(text)}</p>`;
+      if (status === "running") {
+        const { completed, total } = progress || {};
+        const count = Number.isInteger(total) && total > 0 && Number.isInteger(completed) && completed >= 0 && completed <= total;
+        return message(count ? `正在比较养成方案 · ${completed} / ${total}` : "正在准备养成对比…", "running");
+      }
+      if (status === "error") return message(error || "养成对比失败，请重试。", "error");
+      if (status === "stale") return message("养成对比已过期，请重新计算。", "stale");
+      if (status !== "ready" || !result) return "";
+      const { counts, level = [], rank = [], base, n } = result;
+      if (result.reason === "no-day") return message("请先读取 Raid 首页的今日活动。");
+      if (result.reason === "run-active") return message("今天的挑战正在进行，队伍已锁定。");
+      if (base == null) {
+        return message(counts?.level || counts?.rank ? "当前没有合法队伍可作对照，请先准备可参赛的 100 级成员。" : "没有符合条件的养成候选。");
+      }
+      const metric = trainingMetrics[tab];
+      const daily = tab === "candy" || tab === "bloc";
+      const identityOf = ({ id, level, rank, shiny }) => `${id}/${level}/${rank}/${shiny}`;
+      const copies = new Map();
+      for (const row of [...level, ...rank]) {
+        const key = identityOf(row);
+        if (!copies.has(key)) copies.set(key, new Set());
+        copies.get(key).add(row.uid);
+      }
+      const group = (title, kind, rows) => `<section class="training-group"><h4>${title}</h4>`
+        + (rows.length ? `<ul role="list">${rows.map(row => {
+          const name = nameOf?.(row.id) || `#${row.id}`;
+          const suffix = copies.get(identityOf(row)).size > 1 ? ` · #${String(row.uid).slice(-6)}` : "";
+          const magnitude = Math.abs(row.delta);
+          const sign = row.delta > 0 ? "+" : row.delta < 0 ? "−" : "";
+          const change = `${sign}${magnitude > 0 && magnitude < 0.005 ? "<0.01" : trainingNumber(magnitude)} ${metric.unit}`;
+          const label = row.delta === 0 ? " · 无提升" : row.delta < 0 ? " · 模拟下降" : "";
+          const rankLabel = kind === "rank" ? `R${row.rank} → R${row.rank + 1}` : `R${row.rank}`;
+          return `<li><div class="training-row-head"><strong>${row.shiny ? "闪光 " : ""}${esc(name)}</strong>`
+            + `<small>Lv.${esc(row.level)} · ${esc(rankLabel + suffix)}</small></div>`
+            + `<div class="training-score"><span>${metric.label} ${esc(metric.value(row.before, row.n ?? n))} → ${esc(metric.value(row.after, row.n ?? n))}</span>`
+            + `<b${row.delta > 0 ? ' class="training-positive"' : ""}>${esc(change + label)}</b></div></li>`;
+        }).join("")}</ul>` : `<p class="training-note">${counts?.[kind] ? "暂无可比较的结果。" : "没有符合条件的候选。"}</p>`)
+        + "</section>";
+      const method = daily ? "确定性参考 · 按今日条件快速选队" : `${esc(n)} 局配对模拟 · 近似${tab === "under" ? " · 下次派遣" : ""}`;
+      const blocNote = tab === "bloc" ? "首领剩余血量越低越好，收益以打掉的血条计。" : "";
+      return `<div class="training-results"><p class="training-note">${method}。${blocNote}</p>`
+        + group("培养到 100 级", "level", level) + group("升一阶的收益", "rank", rank)
+        + '<p class="training-note">每项最多比较 3 只，队伍可能调整。升阶上限 R5，与同一只的原阶满级比较。升阶后需重练，材料成本未计入。</p></div>';
+    }
+
+    function trainingTools(tab, training, busy, nameOf) {
+      if (!training) return "";
+      return `<div class="training-tools">${trainingFilter(training, busy)}${trainingButton("", 0, training, busy)}</div>`
+        + trainingResults(tab, training, "", 0, nameOf);
     }
 
     function teamDisclosure({ key, title, titleHtml = "", body, open = false, className = "", id = "" }) {
@@ -1139,18 +1274,45 @@
           <b class="rec-order">${index + 1}</b>
           <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
           <span class="rec-name">${esc(mon.name || nameOf?.(mon.id) || `#${mon.id}`)}</span>
-          <small class="rec-lv">${esc(mon.level)}${mon.rank ? `·${esc(mon.rank)}` : ""}</small>
+          <small class="rec-lv">Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}</small>
         </span>`).join("")}</div>`;
     }
 
-    function recommendRefresh(busy, stale, label, animate = true) {
+    function recommendRefresh(busy, stale, label, animate = true, unavailable = false) {
       const spinner = busy && animate ? '<span class="rec-spinner" data-rec-spinner aria-hidden="true"></span>' : "";
-      return `<button class="team-primary rec-refresh" data-team-primary data-rec-refresh type="button"${busy ? " disabled" : ""}>${spinner}${busy ? "计算中" : esc(label)}`
+      return `<button class="team-primary rec-refresh" data-team-primary data-rec-refresh type="button"${busy || unavailable ? " disabled" : ""}>${spinner}${busy ? "计算中" : esc(label)}`
         + (stale ? '<i class="rec-stale" data-rec-stale></i>' : "") + "</button>";
     }
 
-    function recommendHeader(tab, { busy, stale, label, animate = true }) {
-      return teamHeader(tab, { busy, stale, label, animate });
+    function rankedControls(tab, regionChoices, region, sort, seeds, candidates, disabled) {
+      const options = (choices, chosen, label) => choices.map(value =>
+        `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label(value))}</option>`).join("");
+      const counts = [...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right);
+      const sizes = tab === "legend" ? [1, 2, 3, 4, 5, 6] : [1, 2, 3];
+      const regions = regionChoices.map(([value, label]) =>
+        `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("");
+      return '<div class="ranked-controls">'
+        + `<select aria-label="扫描地区" data-${tab}-setting="region"${disabled}>${regions}</select>`
+        + teamSortSelect(tab, sort)
+        + `<details class="team-settings" data-rec-disclosure="${tab}-settings"><summary>模拟设置 · ${esc(seeds)} 次 · ${esc(candidates)} 队</summary>`
+        + `<div><select aria-label="模拟次数" data-${tab}-setting="seeds"${disabled}>${options(counts, seeds, value => `模拟 ${value} 次`)}</select>`
+        + `<select aria-label="推荐队数" data-${tab}-setting="candidates"${disabled}>${options(sizes, candidates, value => `推荐 ${value} 队`)}</select></div></details></div>`;
+    }
+
+    function targetTools(tab) {
+      const hint = tab === "legend" ? "查找首领、地区或宝石" : "查找地区或训练家";
+      return '<div class="target-tools" data-target-tools>'
+        + `<input type="search" data-target-query aria-label="${hint}" placeholder="${hint}" autocomplete="off">`
+        + '<select data-target-filter aria-label="仅筛选展示结果，不改变扫描范围">'
+        + '<option value="all">全部目标</option><option value="open">开放未通关</option>'
+        + '<option value="win">模拟有胜场</option><option value="new">未计算推荐</option></select>'
+        + '<div data-target-summary hidden><span role="status" data-target-count></span>'
+        + '<button type="button" data-target-clear>清除筛选</button></div></div>';
+    }
+
+    function targetAttributes(names, open, teams, metric, evaluated) {
+      const state = teams.some(team => team[metric] > 0) ? "win" : evaluated ? "done" : "new";
+      return `data-target-name="${esc(names.filter(Boolean).join(" "))}" data-target-open="${open ? 1 : 0}" data-target-state="${state}"`;
     }
 
     function legendProgress(progress) {
@@ -1164,8 +1326,14 @@
         + `<progress aria-label="传说模拟进度" value="${count ? done : 0}" max="${count ? total : 1}"></progress></div>`;
     }
 
+    function sampleRate(label, count, seeds) {
+      if (!Number.isInteger(seeds) || seeds <= 0 || !Number.isInteger(count) || count < 0 || count > seeds) return "";
+      return ` · ${label} ${Math.round(count * 1000 / seeds) / 10}%`;
+    }
+
     function legendMetrics(row) {
-      return `${esc(row.wins)}/${esc(row.seeds)} · 最差血量 ${trimPct(row.worstHp)}`;
+      return `${esc(row.wins)}/${esc(row.seeds)} · 最差血量 ${trimPct(row.worstHp)}`
+        + sampleRate("样本胜率", row.wins, row.seeds);
     }
 
     const TEAM_SORT_LABELS = { region: "按地区", "win-desc": "胜率从高到低", "win-asc": "胜率从低到高" };
@@ -1179,9 +1347,9 @@
         `<option value="${value}"${value === sort ? " selected" : ""}>${label}</option>`).join("")}</select>`;
     }
 
-    function rankedResultOf(key, nextTier, { tiers = {}, results = {}, resultsByTier = {} }) {
+    function rankedResultOf(key, nextTier, maxTier, { tiers = {}, results = {}, resultsByTier = {} }) {
       const picked = tiers[key];
-      const tier = Number.isInteger(picked) && picked >= 1 && picked <= nextTier ? picked : nextTier;
+      const tier = Number.isInteger(picked) && picked >= 1 && picked <= maxTier ? picked : nextTier;
       const latest = results[key];
       const result = resultsByTier[key]?.[tier] ?? ((latest?.tier ?? nextTier) === tier ? latest : null);
       return { tier, result };
@@ -1211,14 +1379,16 @@
 
     function legendPanel(model) {
       const { status, targets = [], regionNames = {}, nameOf, settings, at, stale, staleParts = [], error,
-        progress, fillState, staleTeamsByTier = {}, jobs = [] } = model;
+        progress, fillState, staleTeamsByTier = {}, jobs = [], training, megaAnnouncement } = model;
       const busy = status === "computing";
-      const disabled = busy ? " disabled" : "";
+      const running = runningTeamJob(jobs, "legend", training);
+      const disabled = busy || running ? " disabled" : "";
       const seeds = settings?.seeds ?? 10;
       const candidateLimit = Math.min(6, settings?.candidates ?? 1);
       const region = settings?.region ?? "all";
       const sort = teamSortMode(settings);
-      const resultOf = target => rankedResultOf(target.zone, target.nextTier, model);
+      const maxTierOf = target => target.maxTier ?? (target.region === "mega" ? 7 : 6);
+      const resultOf = target => rankedResultOf(target.zone, target.nextTier, maxTierOf(target), model);
       const regionChoices = [
         ["all", "全部地区"], ["mega", "Mega 周本"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
         ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
@@ -1227,7 +1397,6 @@
       const legendRewardLabel = gem => gem ? `${gem.rarity === 4 ? "至尊" : ""}${TYPE_NAMES[gem.type] || gem.type}宝石` : "";
       const megaStatus = (target, tier) => target.complete ? "已捕获 ✦" : !target.capDone ? "待捕获"
         : tier !== target.nextTier ? `下一阶 ${legendRankLabel(target.nextTier)}` : target.nextTier === 6 ? "✦ 待捕获" : "";
-      const seedChoices = [...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right);
       const options = (choices, selected, label) => choices.map(choice =>
         `<option value="${esc(choice)}"${choice === selected ? " selected" : ""}>${label(choice)}</option>`).join("");
       const groups = new Map();
@@ -1245,11 +1414,12 @@
           : tier !== nextTier ? `下一阶 ${legendRankLabel(nextTier)}`
           : nextTier === 6 ? (target.chromaStage === 2 ? "✦ 待捕获" : "✦ 异色") : "";
         const rewardLabel = mega ? { capture: "捕获", frame: "边框" }[target.reward] : "";
-        const rotationLabel = mega && !complete ? target.rotation?.active ? "今日开放"
-          : target.rotation?.nextOpenDate ? `下次开放 ${target.rotation.nextOpenDate.slice(5)}` : "未开放" : "";
+        const announced = mega && megaAnnouncement?.zone === zone;
+        const rotationLabel = announced && !complete ? (megaAnnouncement.upcoming ? "下期预告" : "今日开放") : "";
+        const challengeOpen = mega ? announced && !megaAnnouncement.upcoming && target.ownsBase : open;
         const teams = (result?.teams || []).slice(0, candidateLimit);
         const zoneKey = esc(zone);
-        const tierChoices = Array.from({ length: nextTier }, (_, index) => index + 1);
+        const tierChoices = Array.from({ length: maxTierOf(target) }, (_, index) => index + 1);
         const teamHtml = (entry, key, label) => {
           const members = entry.team || [];
           const byUid = new Map(members.map(mon => [mon.uid, mon]));
@@ -1264,9 +1434,10 @@
         const current = result?.current;
         const source = { zone: " · 区域登记", adventure: " · 冒险队伍" }[current?.source] || "";
         const mapLink = registeredMapButton(`zone:${zoneKey}`, mega ? "前往团体战" : "前往地图");
-        const controls = boss == null ? mapLink : `<div class="legend-controls">`
-            + `<select aria-label="${esc(name)}目标阶" data-legend-rank="${zoneKey}"${disabled}>${options(tierChoices, tier, value => value <= 5 ? `阶 ${legendRankLabel(value)}` : legendRankLabel(value))}</select>`
-            + `<button type="button" data-legend-recommend="${zoneKey}"${disabled}>计算推荐</button>${mapLink}</div>`;
+        const controls = '<div class="legend-controls">'
+          + (boss == null ? "" : `<select aria-label="${esc(name)}目标阶" data-legend-rank="${zoneKey}"${disabled}>${options(tierChoices, tier, value => value <= 5 ? `阶 ${legendRankLabel(value)}` : legendRankLabel(value))}</select>`
+            + `<button type="button" data-legend-recommend="${zoneKey}"${disabled}>计算推荐</button>`)
+          + trainingButton(zone, tier, training, disabled || boss == null) + mapLink + "</div>";
         const recommendations = teams.length
           ? teams.map((team, index) => teamHtml(team, index, teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
           : Array.isArray(result?.teams) ? '<p class="rec-target-message">暂无可用的推荐队伍</p>' : "";
@@ -1281,7 +1452,9 @@
             + (result?.warnings?.length ? `<ul class="rec-warnings">${result.warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
             + "</div>",
         });
-        return `<section class="legend-row" data-rec-target data-legend-zone="${zoneKey}"><div class="rec-target-header">`
+        const attrs = targetAttributes([name, target.baseName, target.zoneName, regionNames[target.region], target.region,
+          boss && `#${boss}`, gemLabel, rewardLabel], challengeOpen && !complete && boss != null, teams, "wins", Array.isArray(result?.teams));
+        return `<section class="legend-row" data-rec-target data-legend-zone="${zoneKey}" ${attrs}><div class="rec-target-header">`
           + `<span class="legend-boss-label"><strong>${esc(name)}</strong>`
           + (mega && target.zoneName ? `<span>${esc(target.zoneName)}</span>` : "")
           + (!mega && sort !== "region" && groups.size > 1 ? `<span>${esc(regionNames[target.region || "kanto"] || target.region || "kanto")}</span>` : "")
@@ -1294,7 +1467,8 @@
             : reason === "time-window" ? "当前时段无法挑战" : "游戏内未开放"}</small>` : "")
           + (teams.length && staleTeamsByTier[zone]?.[tier] ? '<small class="legend-closed">评分已过期</small>' : "")
           + `</span>${controls}</div>`
-          + (boss == null ? '<p class="rec-target-message">进入区域后确定本周形态</p>' : recommendations + details)
+          + (boss == null ? '<p class="rec-target-message">进入区域后确定本周形态</p>'
+            : rankedPreviewNote(result, teams, "wins") + recommendations + trainingResults("legend", training, zone, tier, nameOf) + details)
           + "</section>";
       };
       const rankedList = () => {
@@ -1303,25 +1477,21 @@
         return `<section class="rec-section">${ordered.map(row).join("")}</section>`;
       };
       const body = '<section class="legend-view" data-rec-section="legend">'
-        + '<div class="rec-head"><div class="legend-controls">'
-        + `<select aria-label="扫描地区" data-legend-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
-        + `<select aria-label="模拟次数" data-legend-setting="seeds"${disabled}>${options(seedChoices, seeds, value => `模拟 ${esc(value)} 次`)}</select>`
-        + `<select aria-label="推荐队数" data-legend-setting="candidates"${disabled}>${options([1, 2, 3, 4, 5, 6], candidateLimit, value => `推荐 ${value} 队`)}</select>`
-        + teamSortSelect("legend", sort)
-        + "</div></div>"
         + (busy ? legendProgress(progress) : "")
+        + (targets.length ? targetTools("legend") + '<p class="rec-state" data-target-empty hidden>没有匹配的传说目标</p>' : "")
+        + trainingFilter(training, Boolean(disabled))
         + (groups.size ? (sort === "region" ? [...groups].map(([region, rows]) => `<section class="rec-section"><h3>${esc(regionNames[region] || region)}</h3>${rows.map(row).join("")}</section>`).join("") : rankedList())
           : status === "error" || busy ? "" : `<p class="rec-state">${region === "mega" ? "通关卡洛斯联盟后开放" : "暂无传说区域"}</p>`)
         + "</section>";
       return teamPanel({
         tab: "legend",
-        header: teamHeader("legend", { busy, stale, label: `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, animate: false }),
+        header: recommendationActions(recommendRefresh(busy, stale, `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, false, Boolean(running)), "", disabled),
+        scope: rankedControls("legend", regionChoices, region, sort, seeds, candidateLimit, disabled),
         jobs,
         status: teamStatus({
           at, stale, staleParts, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
-          running: jobs.find(job => job.tab === "legend" && job.status === "running")
-            ?? (busy ? { tab: "legend", label: "传说", scope: "", status: "running", progress } : null),
-          cancelTab: busy ? "legend" : null, cancelAttr: "data-legend-cancel",
+          running: running ?? (busy ? { tab: "legend", label: "传说", scope: "", status: "running", progress } : null),
+          cancelTab: busy || running ? "legend" : null, cancelAttr: "data-legend-cancel",
         }),
         body,
       });
@@ -1330,14 +1500,15 @@
     function leaguePanel(model) {
       const { status, targets = [], currentTeams = {},
         regionNames = {}, nameOf, settings, at, stale, staleParts = [], error, progress, activeRegion, activeMessage, fillState, staleTeamsByTier = {},
-        jobs = [] } = model;
+        jobs = [], training } = model;
       const busy = status === "computing";
-      const disabled = busy ? " disabled" : "";
+      const running = runningTeamJob(jobs, "league", training);
+      const disabled = busy || running ? " disabled" : "";
       const seeds = settings?.seeds ?? 10;
       const candidates = Math.min(3, settings?.candidates ?? 1);
       const region = settings?.region ?? "all";
       const sort = teamSortMode(settings);
-      const resultOf = target => rankedResultOf(target.region, target.nextTier, model);
+      const resultOf = target => rankedResultOf(target.region, target.nextTier, LEGEND_RANKS.length, model);
       const regionChoices = [
         ["all", "全部地区"], ["kanto", "关都"], ["johto", "城都"], ["hoenn", "丰缘"],
         ["sinnoh", "神奥"], ["unova", "合众"], ["kalos", "卡洛斯"],
@@ -1351,8 +1522,7 @@
         const key = esc(region);
         const { tier, result } = resultOf(target);
         const teams = (result?.teams || []).slice(0, candidates);
-        const canCalculate = !complete && open !== false && tier === nextTier;
-        const actionDisabled = canCalculate ? disabled : " disabled";
+        const canFill = !complete && open !== false;
         const active = region === activeRegion;
         const { team: roster = [], source, warnings = [] } = currentTeams[region] || {};
         const evaluated = result?.current;
@@ -1363,15 +1533,16 @@
           const failure = failedMember?.champion ? "冠军" : `第 ${entry.mostCommonFurthest} 位`;
           return `全通 ${esc(entry.clears)}/${esc(entry.seeds)}`
             + (entry.clears < entry.seeds ? ` · 最常倒在${esc(failure)}` : "")
-            + ` · 最差血量 ${trimPct(entry.worstHp)}`;
+            + ` · 最差血量 ${trimPct(entry.worstHp)}`
+            + sampleRate("样本全通率", entry.clears, entry.seeds);
         };
         const teamHtml = (entry, teamKey, label) => {
           const team = entry.team || [];
           const byUid = new Map(team.map(mon => [mon.uid, mon]));
           const ordered = entry.order ? entry.order.map(uid => byUid.get(uid)).filter(Boolean) : team;
-          const state = canCalculate && ordered.length ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
+          const state = canFill && ordered.length ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
           return `<div class="legend-team"${teamKey !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${metrics(entry)}</span><em>${ordered.length}/6</em>`
-            + (canCalculate && ordered.length ? teamActionGroup([registeredTeamButton("league", key, tier, teamKey, disabled, active ? { block: activeMessage } : state)]) : "")
+            + (canFill && ordered.length ? teamActionGroup([registeredTeamButton("league", key, tier, teamKey, disabled, active ? { block: activeMessage } : state)]) : "")
             + `</div>${!active && state?.block ? `<p class="rec-target-message">${esc(state.block)}</p>` : ""}${recommendTeamGrid(ordered, nameOf)}</div>`;
         };
         const sourceLabel = { active: "挑战中", league: "联盟登记", adventure: "冒险队伍" }[source] || "不可用";
@@ -1379,13 +1550,13 @@
         const currentHtml = `<div class="legend-team"><div class="rec-subhead"><b>当前配队 · ${sourceLabel}</b>`
           + (matchesRoster ? `<span>${metrics(evaluated)}</span>` : "")
           + `<em>${roster.length}/6</em>`
-          + (matchesRoster && canCalculate && !active
+          + (matchesRoster && canFill && !active
             ? teamActionGroup([registeredTeamButton("league", key, tier, "current", disabled, fillState?.(target, tier, evaluated.order))]) : "") + "</div>"
           + (roster.length ? recommendTeamGrid(roster, nameOf) : `<div class="rec-state">${unavailable}</div>`)
-          + (evaluated && !matchesRoster ? `<div class="rec-state">队伍已变更${canCalculate && roster.length ? "，请重新计算当前队" : ""}</div>` : "")
+          + (evaluated && !matchesRoster ? `<div class="rec-state">队伍已变更${roster.length ? "，请重新计算当前队" : ""}</div>` : "")
           + (warnings.length ? `<ul class="rec-warnings">${warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
           + "</div>";
-        const choices = LEGEND_RANKS.slice(0, nextTier).map((rank, index) => index + 1);
+        const choices = LEGEND_RANKS.map((rank, index) => index + 1);
         const memberHtml = members.map(member => `<div class="league-member${member.champion ? " league-champion" : ""}">`
           + `${member.champion ? "冠军 · " : ""}${esc(member.leader)} · ${esc(TYPE_NAMES[member.type] || member.type)}`
           + `<div class="league-member-roster">${(member.team || []).map(id => pokemonIcon(id)).join("")}</div></div>`).join("");
@@ -1393,20 +1564,25 @@
           key: `league-region-${key}`,
           title: "对手队伍与当前队",
           body: `<div class="legend-body">${memberHtml ? `<div class="league-members">${memberHtml}</div>` : ""}`
-            + (complete ? "" : `<div class="legend-controls"><button type="button" data-league-evaluate="${key}"${actionDisabled}>计算当前队</button></div>`)
+            + `<div class="legend-controls"><button type="button" data-league-evaluate="${key}"${disabled}>计算当前队</button></div>`
             + `${currentHtml}</div>`,
         });
-        return `<section class="league-row" data-rec-target data-league-region="${key}"><div class="rec-target-header"><span class="legend-boss-label"><strong>${esc(regionNames[region] || region)}</strong>`
+        const attrs = targetAttributes([regionNames[region], region],
+          open && !complete, teams, "clears", Array.isArray(result?.teams));
+        return `<section class="league-row" data-rec-target data-league-region="${key}" ${attrs}><div class="rec-target-header"><span class="legend-boss-label"><strong>${esc(regionNames[region] || region)}</strong>`
           + (complete ? "<span>已全通</span>" : tier !== nextTier ? `<span>下一阶 精英 ${esc(LEGEND_RANKS[nextTier - 1])}</span>` : "")
           + (open === false && !complete ? '<small class="legend-closed">未开放</small>' : "")
           + (teams.length && staleTeamsByTier[region]?.[tier] ? '<small class="legend-closed">评分已过期</small>' : "")
           + `</span><div class="legend-controls"><select aria-label="${esc(regionNames[region] || region)}目标阶" data-league-tier="${key}"${disabled}>${options(choices, tier, value => `精英 ${LEGEND_RANKS[value - 1]}`)}</select>`
-          + (complete ? "" : `<button type="button" data-league-recommend="${key}"${actionDisabled}>计算推荐</button>`)
+          + `<button type="button" data-league-recommend="${key}"${disabled}>计算推荐</button>`
+          + trainingButton(region, tier, training, disabled)
           + registeredMapButton(`league:${key}`)
           + "</div></div>"
           + (active && activeMessage ? `<p class="rec-target-message">${esc(activeMessage)}</p>` : "")
+          + rankedPreviewNote(result, teams, "clears")
           + (teams.length ? teams.map((team, index) => teamHtml(team, index, teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
             : Array.isArray(result?.teams) ? '<p class="rec-target-message">暂无可用的推荐队伍</p>' : "")
+          + trainingResults("league", training, region, tier, nameOf)
           + `${details}</section>`;
       };
       const total = progress?.total > 0 ? progress.total : progress?.teamTotal;
@@ -1415,29 +1591,102 @@
       const progressLabel = progress?.stage === "prepare" ? "正在准备当前游戏版本"
         : count ? `已模拟 ${done} / ${total} ${progress?.total > 0 ? "区" : "队"}` : "正在准备模拟";
       const ordered = sortTeamTargets(targets, sort, target => resultOf(target).result?.teams, "clears", candidates);
-      const body = '<section class="league-view" data-rec-section="league"><div class="rec-head"><div class="legend-controls">'
-        + `<select aria-label="扫描地区" data-league-setting="region"${disabled}>${regionChoices.map(([value, label]) => `<option value="${esc(value)}"${value === region ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`
-        + `<select aria-label="模拟次数" data-league-setting="seeds"${disabled}>${options([...new Set([10, 20, 30, 40, 50, 60, seeds])].sort((left, right) => left - right), seeds, value => `模拟 ${value} 次`)}</select>`
-        + `<select aria-label="推荐队数" data-league-setting="candidates"${disabled}>${options([1, 2, 3], candidates, value => `推荐 ${value} 队`)}</select>`
-        + teamSortSelect("league", sort) + "</div></div>"
+      const body = '<section class="league-view" data-rec-section="league">'
+        + (targets.length ? targetTools("league") + '<p class="rec-state" data-target-empty hidden>没有匹配的四天王地区</p>' : "")
+        + trainingFilter(training, Boolean(disabled))
         + (busy ? `<div class="legend-progress"><span role="status">${progressLabel}</span><progress aria-label="四天王模拟进度" value="${count ? done : 0}" max="${count ? total : 1}"></progress></div>` : "")
         + (ordered.length ? ordered.map(row).join("") : status === "error" || busy ? "" : '<p class="rec-state">暂无四天王地区</p>')
         + "</section>";
       return teamPanel({
         tab: "league",
-        header: teamHeader("league", { busy, stale, label: `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, animate: false }),
+        header: recommendationActions(recommendRefresh(busy, stale, `扫描${regionChoices.find(([id]) => id === region)?.[1] || "全部地区"}`, false, Boolean(running)), "", disabled),
+        scope: rankedControls("league", regionChoices, region, sort, seeds, candidates, disabled),
         jobs,
         status: teamStatus({
           at, stale, staleParts, error: status === "error" ? (error || "计算失败，请重试。") : "", idleText: "尚未计算",
-          running: jobs.find(job => job.tab === "league" && job.status === "running")
-            ?? (busy ? { tab: "league", label: "四天王", scope: "", status: "running", progress } : null),
-          cancelTab: busy ? "league" : null, cancelAttr: "data-league-cancel",
+          running: running ?? (busy ? { tab: "league", label: "四天王", scope: "", status: "running", progress } : null),
+          cancelTab: busy || running ? "league" : null, cancelAttr: "data-league-cancel",
         }),
         body,
       });
     }
 
+    function towerPanel(model) {
+      const { result, jobs = [], status, at, progress, cached, error, stale, top, nameOf, tiers, draftTiers, applyingFilter } = model;
+      const running = jobs.find(job => job.tab === "tower" && job.status === "running");
+      const busy = model.busy || !!running || status === "running" || status === "loading" || applyingFilter;
+      const selected = draftTiers ?? selectedTowerTiers(tiers);
+      const filterPending = draftTiers != null && !towerTiersMatch(draftTiers, tiers);
+      const emptySelection = selected.length === 0;
+      const options = TOWER_TIERS.map(([key, label]) => `<label><input type="checkbox" data-tower-tier value="${key}"${selected.includes(key) ? " checked" : ""}>${label}</label>`).join("");
+      const action = filterPending ? "应用筛选" : result ? "重新评估" : "评估 Box";
+      const filterMessage = emptySelection ? "请至少选择一个稀有度。"
+        : filterPending && !busy ? "应用后显示所选稀有度的推荐。" : "";
+      const labels = TOWER_TIERS.filter(([key]) => selected.includes(key)).map(([, label]) => label);
+      const selection = labels.length === TOWER_TIERS.length ? "全部" : labels.length > 2
+        ? `已选 ${labels.length} 档` : labels.join("、") || "未选择";
+      const scope = '<div class="tower-filter">'
+        + `<details class="team-settings" data-rec-disclosure="tower-filter"><summary>推荐稀有度 · ${selection}</summary>`
+        + `<fieldset data-tower-filter aria-describedby="tower-filter-scope"${busy ? " disabled" : ""}><legend>推荐稀有度</legend>`
+        + `<div class="tower-filter-options">${options}</div>`
+        + '<p id="tower-filter-scope">仅筛选培养和升阶推荐，整盒参战</p></fieldset></details>'
+        + (filterMessage ? `<p class="tower-filter-message" role="status">${filterMessage}</p>` : "") + "</div>";
+      const intro = status === "cancelled" ? (result ? "已取消，保留本次已完成的样本" : "已取消")
+        : status === "loading" ? "正在读取本周评估…" : running ? "正在准备对战塔…" : "点击「评估 Box」开始模拟";
+      const timing = Number.isFinite(model.elapsedMs)
+        ? (model.reusedBase ? "复用基准 · 筛选耗时 " : "完整评估 ") + (model.elapsedMs / 1000).toFixed(2) + " 秒" : "";
+      const note = stale ? "模拟条件已变化，当前显示上一份快照" : cached ? "已复用本地结果" : timing;
+      const setup = model.setup ? '<div class="under-predict-controls"><button type="button" data-under-setup>安装本地模拟器</button></div>' : "";
+      let body = running && progress?.total
+        ? `<div class="legend-progress"><progress aria-label="对战塔模拟进度" value="${esc(progress.done)}" max="${esc(progress.total)}"></progress></div>` : "";
+      if (result?.n) {
+        const { n, max, median, average, p90, distribution } = result;
+        const min = Math.min(...Object.keys(distribution).map(Number));
+        const width = Math.max(1, Math.ceil((max - min + 1) / 14));
+        const bins = Array.from({ length: Math.floor((max-min)/width) + 1 }, () => 0);
+        for (const [floor,count] of Object.entries(distribution)) bins[Math.floor((Number(floor)-min)/width)] += count;
+        const peak = Math.max(...bins);
+        const bars = bins.map((count, i) => {
+          const start = min + i * width;
+          const end = Math.min(max, start + width - 1);
+          const title = `${start}${end === start ? "" : "–" + end} 层 · ${count} 局`;
+          return `<span title="${esc(title)}" aria-label="${esc(title)}"><b>${count || ""}</b><i style="height:${Math.round(35*count/peak)}px"></i><small>${esc(start)}</small></span>`;
+        }).join("");
+        const stat = (label, value) => `<div><small>${label}</small><strong>${esc(value)}</strong></div>`;
+        const list = (kind, title) => {
+          const rows = result[kind];
+          const entries = rows.map((row,i) => {
+            const change = kind === "level" ? `${row.rank || 0}阶 · Lv.${row.level}→100`
+              : `${row.rank} → ${row.rank + 1} 阶${row.level < 100 ? " · Lv." + row.level + " 先练满" : ""}`;
+            const delta = row.n ? `${row.delta > 0 ? "+" : ""}${row.delta.toFixed(1)} 层` : "待评估";
+            const name = nameOf?.(row.id) || "#" + row.id;
+            return `<div class="tower-row"><span>${i+1}</span><img src="${esc(assetUrl(row.shiny ? "shiny" : "mon",row.id))}" alt="${esc(name)}">`
+              + `<div><b>${esc(name)}${row.shiny ? " ✦" : ""}</b><small>${esc(change)}</small></div>`
+              + `<div data-gain="${row.delta > 0 ? "up" : row.delta < 0 ? "down" : "neutral"}"><b>${delta}</b>`
+              + `<small>${row.n ? `${esc(row.improved)}/${esc(row.n)} 局提升` : "—"}</small></div></div>`;
+          }).join("");
+          return `<section class="tower-list"><h4>${title}<small>初筛 ${rows.length} / ${esc(result.counts[kind])} 只</small></h4>`
+            + (entries || '<p>没有符合条件的候选</p>') + "</section>";
+        };
+        body += `<div class="tower-box"><div class="tower-meta"><b>${esc(result.week)} 当周 · ${esc(n)} 局${n < 100 ? "（初估）" : ""}</b><span>历史最高 ${esc(top || 0)} 层</span></div>`
+          + '<div class="tower-stats">' + stat("模拟最高",max) + stat("中位数",median)
+          + stat("平均层数",average.toFixed(1)) + stat("第 90 百分位",p90) + "</div>";
+        if (!filterPending && !applyingFilter) {
+          body += '<div class="tower-ranks">' + list("level","培养收益") + list("rank","升阶收益") + "</div>";
+        }
+        body += teamDisclosure({ key: "tower-stats", title: "层数分布与收益说明",
+          body: `<div class="tower-chart" aria-label="通关层数分布">${bars}</div><p>横轴为通关层数，柱顶为局数。样本最高不代表上限。</p>`
+            + "<p>同种只选最高阶，同阶按预计提升初筛。培养对比当前 Box。升阶对比先练满与升一阶后练回 100 级，不重复计算练级收益。按同种子平均多过的层数排序，未检查材料。</p>",
+        }) + "</div>";
+      }
+      return teamPanel({ tab: "tower", jobs: jobs.filter(job => job.tab !== "tower"),
+        header: recommendRefresh(busy, stale, action, false, emptySelection), scope,
+        status: teamStatus({ at, running, error, idleText: intro, cancelTab: "tower",
+          extra: (note ? `<span>${note}</span>` : "") + setup }), body });
+    }
+
     function recommendPanel(model) {
+      if (model?.tab === "tower") return towerPanel(model);
       if (model?.tab === "legend") return legendPanel(model);
       if (model?.tab === "league") return leaguePanel(model);
       const status = model?.status || "idle";
@@ -1445,8 +1694,10 @@
       const error = model?.error || "";
       const stale = !!(result && (model?.stale || result?.stale));
       const context = model?.context || null;
+      const training = model?.training;
+      const jobs = model?.jobs || [];
       const reasonText = (reason) => ({
-        "no-day": "没读到当天状态；点刷新会自动切到 Raid 首页读取。",
+        "no-day": "点「计算推荐」读取 Raid 首页的今日活动。",
         "run-active": "今天的挑战进行中，队伍已锁定。",
         "no-team": "没有可参赛的宝可梦。",
       }[reason] || error || "暂时无法推荐");
@@ -1455,27 +1706,28 @@
         { key: "candy", size: 6, data: result?.candy, ctx: context?.candy },
         { key: "bloc", size: 10, data: result?.bloc, ctx: context?.bloc },
       ];
-      const tabs = recommendTabs(tab);
       if (tab === "under") {
         const comparison = model.prediction;
         const comparing = comparison?.status === "computing";
-        const jobs = model.jobs || [];
-        const running = jobs.find(job => job.tab === "under" && job.status === "running");
-        const remainingBusy = running?.label === "地下剩余";
-        const body = `<section class="under-view" data-rec-section="under">${undergroundRemainingPanel(model.remaining, model.nameOf)}`
-          + `${undergroundProgressPanel(model.squads || [], model.nameOf, comparison)}`
+        const running = runningTeamJob(jobs, tab, training);
+        const remainingBusy = model.remaining?.status === "computing" || running?.label === "地下剩余";
+        const tabBusy = Boolean(running || comparing || remainingBusy || model.remaining?.status === "filling");
+        const remainingDisabled = !model.remaining?.empty || tabBusy;
+        const body = `<section class="under-view" data-rec-section="under">${undergroundRemainingPanel(model.remaining, model.nameOf, tabBusy)}`
+          + `${undergroundProgressPanel(model.squads || [], model.nameOf, comparison, tabBusy)}`
           + (comparison ? teamDisclosure({
             key: "under-compare",
             id: "under-single-compare",
             className: "under-disclosure under-single",
             titleHtml: `单槽对比${comparing ? ` · ${esc(undergroundRunLabel(comparison.progress, "计算中…"))}` : ""}`,
-            body: undergroundPredictionPanel(comparison, model.nameOf),
-            open: comparing,
+            body: undergroundPredictionPanel(comparison, model.nameOf, training, tabBusy),
+            open: comparing || (training?.status != null && training.status !== "idle"),
           }) : "") + "</section>";
         return teamPanel({
           tab: "under",
-          header: `<div class="team-head">${tabs}<button class="team-primary rec-refresh" data-team-primary data-under-remaining type="button"${!model.remaining?.empty || running ? " disabled" : ""}>`
-            + `${remainingBusy ? "计算中" : "计算推荐"}</button></div>`,
+          scope: model.remaining ? `<strong class="under-available">空闲槽位 ${esc(model.remaining.empty)} 个</strong>` : "",
+          header: recommendationActions(`<button class="team-primary rec-refresh" data-team-primary data-under-remaining type="button"${remainingDisabled ? " disabled" : ""}>`
+            + `${remainingBusy ? "计算中" : "计算推荐"}</button>`, "remaining", remainingDisabled),
           jobs,
           status: teamStatus({
             running,
@@ -1487,6 +1739,11 @@
           body,
         });
       }
+      const dailyJob = jobs.find(job => (job.tab === "candy" || job.tab === "bloc") && job.status === "running");
+      const running = runningTeamJob(jobs, tab, training)
+        ?? (!dailyJob && status === "computing" ? { tab, label: "计算推荐", status: "running", progress: null } : null);
+      const busy = status === "computing" || Boolean(running);
+      const disabled = busy ? " disabled" : "";
       const itemNames = {
         "taste-spicy": "红色宝可方块", "taste-sour": "黄色宝可方块", "taste-dry": "蓝色宝可方块",
         "taste-bitter": "绿色宝可方块", "taste-sweet": "粉红色宝可方块", "mystery-candy": "彩虹宝可方块",
@@ -1514,10 +1771,10 @@
           : (ctx.boss ? `首领 #${esc(ctx.boss)}` : "未读取当天首领");
         const currentBody = current?.ok
           ? predictionLine(current.prediction) + scoreLine(current, section.key) + recommendTeamGrid(current.team)
-          : `<div class="rec-state">${current?.ok === false ? esc(reasonText(current.reason)) : "点击小刷新读取当前队伍。"}</div>`;
+          : current?.ok === false ? `<div class="rec-state">${esc(reasonText(current.reason))}</div>` : "";
         const currentHead = `<div class="rec-subhead">`
-          + `<button class="rec-current-refresh" data-rec-current-refresh type="button" title="刷新当前队伍预测" aria-label="刷新当前队伍预测">`
-          + `${model?.currentStatus === "computing" ? '<span class="rec-spinner" data-rec-spinner></span>' : "↻"}`
+          + `<button class="rec-current-refresh" data-rec-current-refresh type="button" title="刷新当前队伍预测" aria-label="刷新当前队伍预测"${disabled}>`
+          + `${model?.currentStatus === "computing" ? '<span class="rec-spinner" data-rec-spinner></span>' : "评估当前队伍"}`
           + `${model?.currentStale ? '<i class="rec-stale" data-rec-current-stale></i>' : ""}</button>`
           + `<em>${current?.ok ? `${current.team.length}/${section.size}` : ""}</em></div>`;
         let recommendedBody = "";
@@ -1530,15 +1787,18 @@
         } else if (status === "computing") {
           recommendedBody = '<div class="rec-state">正在计算…</div>';
         } else {
-          recommendedBody = `<div class="rec-state">点击「计算推荐」读取游戏页面。</div>`;
+          recommendedBody = "";
         }
         const canFill = data?.ok && data.team.length === section.size && ctx.actionable;
         const fillButton = canFill
-          ? teamActionGroup([`<button class="rec-fill" data-rec-fill="${section.key}" type="button">填入</button>`]) : "";
+          ? teamActionGroup([`<button class="rec-fill" data-rec-fill="${section.key}" type="button"${disabled}>填入</button>`]) : "";
         return `<section class="rec-section" data-rec-section="${section.key}" data-team-result="recommended">`
           + `<div class="rec-section-head"><span>${meta}${ctx.blockedReason === "played" ? " · 今日已完成" : ""}</span>`
           + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
-          + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>${recommendedBody}`
+          + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>`
+          + (model?.preview && data ? previewNote(null, { daily: true }) : "")
+          + recommendedBody
+          + trainingTools(tab, training, busy, model?.nameOf)
           + teamDisclosure({
             key: `${section.key}-current`,
             title: "当前队伍",
@@ -1546,20 +1806,13 @@
           })
           + "</section>";
       };
-      const jobs = model?.jobs || [];
-      const running = jobs.find(job => job.tab === tab && job.status === "running")
-        ?? (status === "computing" ? { tab, label: "计算推荐", status: "running", progress: null } : null);
       return teamPanel({
         tab,
-        header: recommendHeader(tab, {
-          busy: status === "computing",
-          stale: status !== "computing" && stale,
-          label: "计算推荐",
-        }),
+        header: recommendationActions(recommendRefresh(status === "computing", !busy && stale, "计算推荐", true, busy), "", busy),
         jobs,
         status: teamStatus({
           at: model?.at,
-          stale: false,
+          stale,
           error: status === "error" ? (error || "计算失败，请重试。") : "",
           idleText: "读取 Raid 首页后即可推荐",
           running,
@@ -1617,6 +1870,7 @@
       huntPanel,
       questChecklist,
       recommendPanel,
+      towerTiersMatch,
       legendPanel,
       leaguePanel,
       loopCurrent,

@@ -28,6 +28,7 @@ function isRoute(value) {
     }
   }
   if (!Array.isArray(value.keyCarries)) return false;
+  if (!Array.isArray(value.eliteLeagueRegions) || !value.eliteLeagueRegions.length) return false;
   if (!Number.isFinite(Number(value.eliteLeagueTotal))) return false;
   if (typeof value.tasteSource !== "string" || !value.tasteSource) return false;
   if (

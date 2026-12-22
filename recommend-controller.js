@@ -10,6 +10,7 @@
       context: null,
       signature: "",
       status: "idle",
+      preview: false,
       result: null,
       at: null,
       stale: false,
@@ -20,6 +21,7 @@
     function snapshot() {
       return {
         status: state.status,
+        preview: state.preview,
         result: state.result,
         at: state.at,
         stale: state.stale,
@@ -43,13 +45,16 @@
       return snapshot();
     }
 
-    function refresh() {
+    function refresh({ reuse = false, preview = false } = {}) {
+      if (reuse && state.status === "ready" && !state.stale && state.result && (preview || !state.preview)) {
+        return Promise.resolve({ ...snapshot(), cached: true });
+      }
       const seq = ++state.seq;
       state.status = "computing";
       state.error = null;
       let pending;
       try {
-        pending = Promise.resolve(compute(state.context));
+        pending = Promise.resolve(compute(state.context, { preview }));
       } catch (error) {
         pending = Promise.reject(error);
       }
@@ -57,6 +62,7 @@
         if (seq !== state.seq) return snapshot();
         state.status = "ready";
         state.result = result;
+        state.preview = preview;
         state.at = now();
         state.stale = false;
         state.error = null;

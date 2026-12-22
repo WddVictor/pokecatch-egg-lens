@@ -37,6 +37,10 @@ test("两段进化：下一步是抓基础形态，状态 chain-ready，后续�
   assert.equal(action.status, "chain-ready");
   assert.equal(action.group, "chain");
   assert.match(action.next.label, /1号道路.*妙蛙种子/);
+  const comp = require("../components.js").create(require("../view-model.js"));
+  const view = next => comp.dexActions({ entries: [{ id: 3, name: "妙蛙花", action: { ...action, next } }] });
+  assert.match(view(action.next), /data-dex-hunt="1"[^>]*>巡猎妙蛙种子</);
+  assert.doesNotMatch(view({ ...action.next, sourceKind: "gift" }), /data-dex-hunt/);
   assert.equal(action.paths[0].steps.length, 3);
   assert.match(action.paths[0].steps[1].label, /Lv\.16/);
   assert.match(action.paths[0].steps[2].label, /Lv\.32/);

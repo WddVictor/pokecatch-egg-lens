@@ -7,7 +7,7 @@ const model = require("../legend-model.js").create({ data, battle });
 const day = new Date(2026, 11, 10, 12);
 const night = new Date(2026, 11, 10, 22);
 
-test("legend targets：只列已完成、只到下一阶、时间关闭仍保留", () => {
+test("legend targets：已完成区域保留下一阶和最高可模拟阶、时间关闭仍显示", () => {
   const save = {
     mons: [
       { uid: "a", id: 250, level: 100 },
@@ -27,7 +27,7 @@ test("legend targets：只列已完成、只到下一阶、时间关闭仍保留
   const hooh = rows.find((row) => row.zone === 250);
   assert.deepEqual(hooh, {
     zone: 250, boss: 250, name: "凤王", region: "johto", maxCleared: 1,
-    reward: "gem", chromaStage: 0,
+    reward: "gem", chromaStage: 0, maxTier: 6,
     nextTier: 2, complete: false, gem: { type: "fire", rarity: 3 }, open: true, reason: null,
   });
   assert.equal(rows.some((row) => row.zone === 250 && row.nextTier > 2), false);
@@ -359,7 +359,7 @@ test("legend signatureParts labels scan inputs that can invalidate a cache", () 
   assert.notEqual(changed["盒子"], parts["盒子"]);
 });
 
-test("legend signature：培育屋和地下通道只跟踪拥有物种", () => {
+test("legend signature：培育屋与地下通道里的个体更新不改变战斗缓存", () => {
   const save = {
     mons: [{ id: 250, uid: "a", level: 100 }],
     team: [],
@@ -374,12 +374,11 @@ test("legend signature：培育屋和地下通道只跟踪拥有物种", () => {
     under: { slots: [{ mons: [{ id: 150, uid: "under", level: 99, hp: 0 }] }] },
   };
   assert.equal(model.signature(leveled, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
-  assert.equal(model.signatureParts(leveled, []).培育屋, model.signatureParts(save, []).培育屋);
   const species = {
     ...save,
     pension: { mons: [{ mon: { id: 152, uid: "pension", level: 10, hp: 1 } }] },
   };
-  assert.notEqual(model.signature(species, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
+  assert.equal(model.signature(species, 250, 2, ["a"], [1]), model.signature(save, 250, 2, ["a"], [1]));
 });
 
 test("legend signature：只跟踪满级盒子", () => {
@@ -527,7 +526,7 @@ function megaSave(extra = {}) {
   };
 }
 
-test("legend targets：Mega 周本 8 只全列、轮换、本体与 ✦ 进度", () => {
+test("legend targets：Mega 周本 8 只全列、本体与 ✦ 进度", () => {
   const tuesday = Date.parse("2026-12-15T10:00:00+08:00");
   const rows = model.targets(megaSave({
     elite: {
@@ -548,16 +547,10 @@ test("legend targets：Mega 周本 8 只全列、轮换、本体与 ✦ 进度",
   assert.equal(kyogre.chromaStage, 0);
   assert.equal(kyogre.reward, "capture");
   assert.equal(kyogre.complete, false);
-  assert.deepEqual(kyogre.rotation, {
-    active: true, nextOpenDate: "2027-02-09", nextOpenAt: Date.parse("2027-02-08T23:00:00Z"),
-  });
-  assert.equal(kyogre.open, true);
-  assert.equal(kyogre.reason, null);
+  assert.equal(kyogre.maxTier, 7);
   const mewtwo = mega.find((row) => row.zone === 71501);
   assert.equal(mewtwo.ownsBase, false);
-  assert.equal(mewtwo.rotation.active, false);
-  assert.equal(mewtwo.rotation.nextOpenDate, "2027-01-26");
-  assert.equal(mewtwo.reason, "missing-base");
+  assert.equal(mewtwo.maxTier, 7);
   assert.equal(mewtwo.capDone, true);
   assert.equal(mewtwo.maxCleared, 5);
   assert.equal(mewtwo.nextTier, 6);
@@ -578,21 +571,13 @@ test("legend targets：Mega 周本 8 只全列、轮换、本体与 ✦ 进度",
   assert.deepEqual(model.targets(megaSave({ adv: { badges: ["Forêt"] } }), tuesday).filter((row) => row.region === "mega"), []);
 });
 
-test("legend targets：Mega 周本按 Europe/Paris 周二边界轮换", () => {
-  const beforeMidnightParis = Date.parse("2026-12-14T23:30:00Z"); // Tue 00:30 Paris
-  const afterMidnightParis = Date.parse("2026-12-15T23:30:00Z");  // Wed 00:30 Paris
-  const allBases = [150, 380, 381, 382, 383, 384, 719];
-  const owned = megaSave({
-    mons: allBases.map((id) => ({ uid: `base-${id}`, id, level: 100 })),
-    dex: Object.fromEntries(allBases.map((id) => [id, {}])),
-  });
-  const openRows = model.targets(owned, beforeMidnightParis).filter((row) => row.region === "mega");
-  assert.equal(openRows.find((row) => row.zone === 73821).rotation.active, true);
-  assert.equal(openRows.find((row) => row.zone === 73821).open, true);
-  const closedRows = model.targets(owned, afterMidnightParis).filter((row) => row.region === "mega");
-  assert.ok(closedRows.every((row) => row.open === false));
-  assert.ok(closedRows.every((row) => row.reason === "not-tuesday"));
-  assert.equal(closedRows.find((row) => row.zone === 77191).rotation.nextOpenDate, "2026-12-22");
+test("legend targets：Mega 轮换由游戏活动页提供，日期不改变离线目标", () => {
+  const save = megaSave();
+  const targetsAt = (date) => model.targets(save, Date.parse(date)).filter(row => row.region === "mega");
+  const tuesday = targetsAt("2026-12-22T10:00:00+08:00");
+  assert.equal(tuesday.length, 8);
+  assert.ok(tuesday.every(row => row.rotation == null && row.open == null));
+  assert.deepEqual(tuesday, targetsAt("2026-12-23T10:00:00+08:00"));
 });
 
 test("legend targets：Mega 宝石奖励与普通区 ✦ 奖励", () => {

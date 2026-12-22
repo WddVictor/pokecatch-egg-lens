@@ -155,7 +155,7 @@ test("区域 250 在第 21 章读取存档雷公的暴风雨并应用天气伤�
   }
 });
 
-test("区域 250 复用同一战斗环境，游走到期后重新模拟", options, async () => {
+test("区域 250 复用游走到期前的结果，生效树果到期后重新模拟", options, async () => {
   const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const { createTeamCache } = await import("../underground-predictor/team-cache.mjs");
@@ -180,7 +180,7 @@ test("区域 250 复用同一战斗环境，游走到期后重新模拟", option
   const before = await computeAt(request.save, 10, asOf);
   assert.equal((await computeAt(request.save, 10, time("23:04"))).avgHp, before.avgHp);
   const after = await computeAt(request.save, 10, time("23:16"));
-  assert.notEqual(before.avgHp, after.avgHp);
+  assert.deepEqual(after, before);
 
   const battleData = require("../battle-data.js");
   const content = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
@@ -212,17 +212,19 @@ test("区域 250 复用同一战斗环境，游走到期后重新模拟", option
   assert.equal(calls.length, 1);
   asOf = time("23:16");
   controller.updateSave(request.save);
+  assert.equal((await controller.evaluate(250, 1)).results[250].current.avgHp, before.avgHp);
   assert.equal(calls.length, 1);
+  asOf = time("23:56");
   const refreshed = await controller.evaluate(250, 1);
   assert.equal(refreshed.stale, false);
-  assert.equal(refreshed.results[250].current.avgHp, after.avgHp);
-  assert.deepEqual(calls, [time("23:00"), time("23:16")]);
+  assert.equal(refreshed.results[250].current.runs.length, 10);
+  assert.deepEqual(calls, [time("23:00"), time("23:56")]);
   assert.equal(cache.stats.battlesSimulated, 20);
   assert.equal(cache.stats.battlesReused, 30);
 });
 
 for (const placement of ["missing", "expired"]) {
-  test(`same weather cache key gives the same ${placement} roaming placement and battle`, options, async () => {
+  test(`same hour gives the same ${placement} roaming placement and battle`, options, async () => {
     const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
     const { loadEngine } = await import("../underground-predictor/engine.mjs");
     const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
@@ -562,8 +564,15 @@ test("第 6 档进入客户端异色战并对普通区域应用 ELITE_CHROMA", o
     request.seeds = 1;
     request.save.elite = { 250: { r: { t: 5 } } };
     const engine = loadEngine(source, request);
-    const { Adventure, Game } = engine.game;
+    const { Adventure, Game, LegendZones } = engine.game;
+    const snapshot = JSON.stringify([request.save, Game.S]);
     const step = Adventure.step;
+    const eliteKnobs = LegendZones.eliteKnobs;
+    const knobCalls = [];
+    LegendZones.eliteKnobs = (...args) => {
+      knobCalls.push(args);
+      return eliteKnobs(...args);
+    };
     let observed = null;
     Adventure.step = () => {
       const events = step();
@@ -579,12 +588,17 @@ test("第 6 档进入客户端异色战并对普通区域应用 ELITE_CHROMA", o
     };
     const { results: [row] } = await simulateLegend(engine, request);
     assert.equal(row.runs.length, 1);
+    assert.deepEqual(knobCalls, [[250, 250, 5, tier === 6]]);
+    assert.equal(JSON.stringify([request.save, Game.S]), snapshot);
     return observed;
   };
   const five = await capture(5);
   const six = await capture(6);
+  assert.equal(five.zone.elite, 5);
+  assert.equal(five.zone.chroma, undefined);
+  assert.equal(five.enemyShiny, false);
   assert.equal(six.zone.elite, 5);
-  assert.equal(six.zone.chroma, 1);
+  assert.equal(six.zone.chroma, 2);
   assert.equal(six.enemyShiny, true);
   assert.notEqual(six.enemyHp, five.enemyHp);
 });
@@ -612,12 +626,13 @@ for (const progress of ["caught", "won"]) {
       if (events.some(event => event.type === "battleStart")) {
         const { zone, battle } = Game.S.adv;
         const [enemy] = battle.enemies;
+        assert.deepEqual(structuredClone(Game.S.elite[386].cxf), { 38602: { caught: 1 } });
         starts.push([zone.elite, zone.chroma, enemy.id, enemy.shiny, LegendZones.chromaStage(386, 38602)]);
       }
       return events;
     };
     await simulateLegend(engine, request);
-    assert.deepEqual(starts, [[5, 1, 38603, true, 3]]);
+    assert.deepEqual(starts, [[5, 2, 38603, true, 3]]);
     assert.equal(JSON.stringify([request.save, Game.S]), snapshot);
   });
 }
@@ -723,4 +738,49 @@ test("Mega 沙箱回退旧版进度，战斗抛错后仍恢复存档与门槛", 
     assert.equal(JSON.stringify(Game.S), snapshot);
     assert.equal(JSON.stringify(LegendZones.ELITE_CHROMA), chroma);
   }
+});
+
+test("legend seed helpers：汇总结果保持 runs 顺序并计算胜负与血量", async () => {
+  const { legendTeamResult } = await import("../underground-predictor/legend-sim.mjs");
+  const runs = [
+    { win: true, hp: 0.75, turns: 5 },
+    { win: false, hp: 0.1, turns: 3 },
+    { win: false, hp: 0.25, turns: 4 },
+  ];
+  const teamSpec = { team: [{ id: 1, uid: "a" }], order: ["a"], source: "client" };
+  const row = legendTeamResult(teamSpec, runs, 3);
+  assert.deepEqual(row, {
+    team: teamSpec.team,
+    order: ["a"],
+    source: "client",
+    seeds: 3,
+    wins: 1,
+    worstHp: 0.1,
+    avgHp: (runs[0].hp + runs[1].hp + runs[2].hp) / 3,
+    runs,
+  });
+  const noSource = legendTeamResult({ team: [], order: [] }, [{ win: true, hp: 1, turns: 1 }], 1);
+  assert.equal(Object.hasOwn(noSource, "source"), false);
+});
+
+test("legend seed helpers：准备、单种子模拟与 batch 单区结果一致", options, async () => {
+  const {
+    prepareLegendEntry, simulateLegendRuns, legendTeamResult, validateLegendRequest, legendBattleEntry, simulateLegend,
+  } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const request = makeRequest(250, [464, 369, 526, 248, 409, 377]);
+  const zoneSpec = { zone: 250, tier: 1, teams: request.teams };
+  const source = fs.readFileSync(bundle, "utf8");
+  const loaded = loadEngine(source, request);
+  loaded.assertSnapshot(request);
+  const battle = legendBattleEntry(loaded, { zone: 250, tier: 1 });
+  assert.equal(battle.zone, 250);
+  assert.equal(battle.tier, 1);
+  const entry = prepareLegendEntry(loaded, request, zoneSpec);
+  assert.equal(entry.teams.length, 1);
+  const runs = simulateLegendRuns(loaded, entry, entry.teams[0].order, [0, 1], null);
+  const expected = (await simulateLegend(loaded, request)).results[0];
+  assert.deepEqual(legendTeamResult(entry.teams[0], runs, 2), expected);
+  assert.doesNotThrow(() => validateLegendRequest({ ...request, zones: [zoneSpec] }));
+  assert.throws(() => validateLegendRequest({ ...request, zones: [zoneSpec], seeds: 0 }), /seeds/);
 });

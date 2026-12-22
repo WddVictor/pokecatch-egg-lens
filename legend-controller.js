@@ -3,6 +3,7 @@
   else root.PokecatchLegendController = factory();
 })(typeof self !== "undefined" ? self : this, function () {
   const SETTINGS_KEY = "legendSettings";
+  const PREVIEW_SEEDS = 5;
   const limits = { seeds: [10, 60, 10], candidates: [1, 6, 1] };
   const REGIONS = new Set(["all", "kanto", "johto", "hoenn", "sinnoh", "unova", "kalos", "mega"]);
   const SORTS = new Set(["region", "win-desc", "win-asc"]);
@@ -38,8 +39,10 @@
     let active = null;
     let writes = Promise.resolve();
     let storedCache = null;
-    let cacheLoaded = false;
+    let cacheLoaded = !cache?.load;
     let cacheApplied = false;
+    let cacheWritePending = false;
+    let cacheWrite = null;
     let forceCompute = false;
     const editedSettings = new Set();
     let loadingSettings;
@@ -62,17 +65,15 @@
     }
 
     if (cache?.load) {
+      const finish = data => {
+        storedCache = data;
+        cacheLoaded = true;
+        maybeApplyCache();
+        onChange?.();
+      };
       Promise.resolve()
         .then(() => cache.load())
-        .then(data => {
-          storedCache = data;
-          cacheLoaded = true;
-          maybeApplyCache();
-          onChange?.();
-        })
-        .catch(() => {
-          cacheLoaded = true;
-        });
+        .then(finish, () => finish(null));
     }
 
     function contextKey(key = saveKey) {
@@ -115,22 +116,37 @@
       return { current, ...(warnings !== undefined ? { warnings } : {}) };
     }
 
+    const teamRuns = entry => entry?.leagueRuns ?? entry?.runs;
+    const sampleCount = entry => teamRuns(entry)?.length ?? entry?.seeds ?? 0;
+    const teamSampleCount = teams => teams?.length ? Math.min(...teams.map(sampleCount)) : 0;
+
+    function teamAtSeedCount(entry, seeds) {
+      if (!entry) return null;
+      const source = teamRuns(entry);
+      if (!Array.isArray(source)) return entry.seeds == null || entry.seeds === seeds ? entry : null;
+      if (source.length < seeds) return null;
+      const runs = source.slice(0, seeds);
+      if (Array.isArray(entry.leagueRuns) || Object.hasOwn(entry, "clears")) {
+        const failures = new Map();
+        let clears = 0;
+        for (const run of runs) {
+          if (run.cleared) clears++;
+          else failures.set(run.furthest, (failures.get(run.furthest) ?? 0) + 1);
+        }
+        const mostCommonFurthest = [...failures].sort((left, right) => right[1] - left[1] || left[0] - right[0])[0]?.[0]
+          ?? runs[0]?.furthest ?? entry.mostCommonFurthest;
+        return { ...entry, [entry.leagueRuns ? "leagueRuns" : "runs"]: runs, seeds, clears, mostCommonFurthest,
+          worstHp: runs.length ? Math.min(...runs.map(run => run.worstHp)) : 0,
+          avgHp: runs.length ? runs.reduce((sum, run) => sum + run.avgHp, 0) / runs.length : 0 };
+      }
+      return { ...entry, runs, seeds, wins: runs.filter(run => run.win).length,
+        worstHp: runs.length ? Math.min(...runs.map(run => run.hp)) : 0,
+        avgHp: runs.length ? runs.reduce((sum, run) => sum + run.hp, 0) / runs.length : 0 };
+    }
+
     function withSeedCount(result, seeds) {
       if (!result) return null;
-      const row = entry => {
-        if (!entry) return null;
-        if (!Array.isArray(entry.runs)) return entry.seeds == null || entry.seeds === seeds ? entry : null;
-        if (entry.runs.length < seeds) return null;
-        const runs = entry.runs.slice(0, seeds);
-        return {
-          ...entry,
-          runs,
-          seeds,
-          wins: runs.filter(run => run.win).length,
-          worstHp: runs.length ? Math.min(...runs.map(run => run.hp)) : 0,
-          avgHp: runs.length ? runs.reduce((sum, run) => sum + run.hp, 0) / runs.length : 0,
-        };
-      };
+      const row = entry => teamAtSeedCount(entry, seeds);
       const teams = Array.isArray(result.teams) ? result.teams.map(row).filter(Boolean) : undefined;
       if (teams && teams.length !== result.teams.length) return null;
       const current = result.current ? row(result.current) : result.current;
@@ -138,30 +154,72 @@
       return { ...result, ...(teams ? { teams } : {}), ...(result.current ? { current } : {}) };
     }
 
+    function preserveSamples(runState, zone, result) {
+      if (!Array.isArray(result.teams)) return result;
+      const tier = resultTier(zone, result, runState.rows);
+      const entry = tierCache.get(`${zone}/${tier}`);
+      const previous = entry?.key === runState.key ? entry.result : null;
+      if (!runState.preview) {
+        if (!previous?.teams?.length || result.preview) return result;
+        const teams = result.teams.map(team => {
+          if (!Array.isArray(team?.order)) return team;
+          const match = previous.teams.find(row => row.order?.length === team.order.length
+            && row.order.every((uid, index) => uid === team.order[index]));
+          return sampleCount(match) > sampleCount(team) ? match : team;
+        });
+        return teams.every((team, index) => team === result.teams[index]) ? result : { ...result, teams };
+      }
+      const retained = teamSampleCount(previous?.teams) > teamSampleCount(result.teams) ? previous.teams : result.teams;
+      const teams = retained.map(entry => {
+        const count = sampleCount(entry);
+        return entry && count !== entry.seeds ? teamAtSeedCount(entry, count) ?? entry : entry;
+      });
+      const { preview, ...recommendation } = result;
+      const evaluation = Object.hasOwn(result, "current") ? {} : cachedEvaluation(entry, runState.saveKey, runState.save);
+      return { ...evaluation, ...recommendation, teams, ...(teamSampleCount(teams) < settings.seeds && { preview: true }) };
+    }
+
     function maybeApplyCache() {
       if (cacheApplied || !cacheLoaded || !save || loadingSettings) return;
       cacheApplied = true;
-      if (!Array.isArray(storedCache?.entries)) return;
       const key = contextKey();
+      const liveZones = new Set(Object.keys(results));
       let applied = false;
-      for (const entry of storedCache.entries) {
+      for (const entry of Array.isArray(storedCache?.entries) ? storedCache.entries : []) {
         if (typeof entry.key !== "string" || entry.zone == null || entry.tier == null) continue;
         const result = entry.key === key ? currentResult(entry) : cachedEvaluation(entry, saveKey);
         if (!result || !Object.keys(result).length) continue;
-        tierCache.set(`${entry.zone}/${entry.tier}`, { ...entry, key, result });
-        results[entry.zone] = result;
+        const zoneKey = `${entry.zone}/${entry.tier}`;
+        const live = tierCache.get(zoneKey);
+        if (live) {
+          if (live.key !== key) continue;
+          const combined = { ...result, ...live.result };
+          if (teamSampleCount(result.teams) > teamSampleCount(live.result.teams)) {
+            combined.teams = result.teams;
+            if (result.preview || (live.result.preview && teamSampleCount(result.teams) < settings.seeds)) combined.preview = true;
+            else delete combined.preview;
+          }
+          const evaluationKey = Object.hasOwn(live.result, "current") ? live.evaluationKey : entry.evaluationKey;
+          tierCache.set(zoneKey, { ...live, evaluationKey, result: combined });
+          if (resultTier(entry.zone, results[entry.zone] ?? {}, targetRows) === entry.tier) results[entry.zone] = combined;
+        } else {
+          tierCache.set(zoneKey, { ...entry, key, result });
+          if (!liveZones.has(String(entry.zone))) results[entry.zone] = result;
+        }
         applied = true;
       }
-      if (!applied) return;
-      scanParts = storedCache.parts && typeof storedCache.parts === "object" ? storedCache.parts : null;
-      at = Number.isFinite(storedCache.at) ? storedCache.at : now();
-      if (!active) status = "ready";
+      if (applied && at === null) {
+        scanParts = storedCache.parts && typeof storedCache.parts === "object" ? storedCache.parts : null;
+        at = Number.isFinite(storedCache.at) ? storedCache.at : now();
+        if (!active) status = "ready";
+      }
+      if (cacheWritePending) persistCache();
     }
 
     function forCache(result) {
       const row = entry => entry ? {
         ...entry,
-        ...(Array.isArray(entry.runs)
+        ...(Array.isArray(entry.runs) && !Object.hasOwn(entry, "clears")
           ? { runs: entry.runs.map(run => ({ win: !!run.win, hp: run.hp })) }
           : {}),
       } : entry;
@@ -174,14 +232,25 @@
 
     function persistCache() {
       if (!cache?.save) return;
+      if (!cacheLoaded) {
+        cacheWritePending = true;
+        return;
+      }
+      cacheWritePending = false;
       const key = contextKey();
       const entries = [...tierCache.values()]
         .filter(entry => entry.key === key)
         .map(entry => ({ ...entry, result: forCache(entry.result) }));
       if (!entries.length) return;
-      Promise.resolve(cache.save({
+      const data = {
         version: 1, at: at ?? now(), ...(scanParts ? { parts: scanParts } : {}), entries,
-      })).catch(() => {});
+      };
+      const write = async () => cache.save(data);
+      const pending = (cacheWrite ? cacheWrite.then(write) : write()).catch(() => {});
+      cacheWrite = pending;
+      pending.then(() => {
+        if (cacheWrite === pending) cacheWrite = null;
+      });
     }
 
     function resultTier(zone, result, rows) {
@@ -195,15 +264,23 @@
     }
 
     function displayResult(result) {
-      return { ...result,
-        ...(Array.isArray(result.teams) ? withSeedCount({ teams: result.teams }, settings.seeds) : {}),
+      const { preview, ...visible } = result;
+      const asPreview = preview && teamSampleCount(result.teams) < settings.seeds;
+      return { ...visible,
+        ...(asPreview && { preview: true }),
+        ...(Array.isArray(result.teams) && !asPreview ? withSeedCount({ teams: result.teams }, settings.seeds) : {}),
         ...(Object.hasOwn(result, "current") ? withSeedCount({ current: result.current }, settings.seeds) : {}),
       };
     }
 
     function scannablePairs(rows) {
-      return JSON.stringify(rows.filter(row => !row.complete && row.boss != null)
+      return JSON.stringify(rows.filter(row => !row.complete && (row.boss != null || row.members?.length))
         .map(({ zone, nextTier }) => [zone, nextTier]).sort());
+    }
+
+    function staleTeams(result, entryKey, key) {
+      return Array.isArray(result.teams) && (entryKey !== key
+        || (!result.preview && !withSeedCount({ teams: result.teams }, settings.seeds)));
     }
 
     function snapshot() {
@@ -219,21 +296,22 @@
       };
       for (const entry of tierCache.values()) {
         assign(entry.zone, entry.tier, currentResult(entry));
-        if (Array.isArray(entry.result.teams) &&
-          (entry.key !== key || !withSeedCount({ teams: entry.result.teams }, settings.seeds))) {
+        if (staleTeams(entry.result, entry.key, key)) {
           (staleTeamsByTier[entry.zone] ??= {})[entry.tier] = true;
-          stale ||= scanTiers.get(String(entry.zone)) === entry.tier;
         }
       }
       const partial = {};
       for (const [zone, result] of Object.entries(active?.partial ?? {})) {
         const tier = resultTier(zone, result, active.rows);
-        partial[zone] = currentResult(entryOf(zone, tier, active.key, result, active.save));
-        assign(zone, tier, partial[zone]);
+        const visible = currentResult(entryOf(zone, tier, active.key, result, active.save));
+        partial[zone] = displayResult(visible);
+        assign(zone, tier, visible);
         if (tier != null && Array.isArray(result.teams)) {
-          (staleTeamsByTier[zone] ??= {})[tier] = active.key !== key || !withSeedCount({ teams: result.teams }, settings.seeds);
+          if (staleTeams(result, active.key, key)) (staleTeamsByTier[zone] ??= {})[tier] = true;
+          else if (staleTeamsByTier[zone]) delete staleTeamsByTier[zone][tier];
         }
       }
+      stale ||= [...scanTiers].some(([zone, tier]) => staleTeamsByTier[zone]?.[tier]);
       const normalized = Object.fromEntries(Object.entries(results)
         .map(([zone, result]) => {
           const entry = tierCache.get(`${zone}/${resultTier(zone, result, targetRows)}`);
@@ -322,7 +400,7 @@
       return snapshot();
     }
 
-    async function run(action, zone, tier, { force = false } = {}) {
+    async function run(action, zone, tier, { force = false, preview = false } = {}) {
       const asOf = now();
       syncSave(save, asOf);
       if (save == null) return snapshot();
@@ -330,16 +408,20 @@
       const startingSave = structuredClone(save);
       const startingKey = saveKey;
       const runState = { abort: new AbortController(), partial: {}, complete: new Set(), rows: targetRows,
-        save: startingSave, key: null, parts: null };
+        save: startingSave, saveKey: startingKey, key: null, parts: null, preview: preview === true };
       active = runState;
       status = "computing";
       error = null;
       const signal = runState.abort.signal;
+      let reused = false;
+      const markCached = () => { reused = true; };
       const publish = (update, partial) => {
         if (active !== runState) return;
         progress = { ...progress, ...update };
         if (partial) {
-          runState.partial = { ...runState.partial, ...partial };
+          for (const [zone, result] of Object.entries(partial)) {
+            runState.partial[zone] = preserveSamples(runState, zone, result);
+          }
           const zones = Object.keys(partial);
           const target = update?.zone ?? update?.region;
           if (target != null && Number.isInteger(update.teamCompleted) && update.teamCompleted === update.teamTotal) {
@@ -361,18 +443,24 @@
         let computed = true;
         if (action === "scan") {
           const region = settings.region;
+          const scanSettings = runState.preview ? { ...settings, seeds: PREVIEW_SEEDS } : settings;
           const cached = {};
-          for (const { zone, nextTier } of runState.rows) {
+          for (const row of runState.rows) {
+            if (runState.preview && (row.complete || !matchesRegion(row, region))) continue;
+            const { zone, nextTier } = row;
             const entry = tierCache.get(`${zone}/${nextTier}`);
             const evaluation = cachedEvaluation(entry, startingKey, startingSave);
             const recommendation = entry?.result?.teams;
-            const reusable = !forceCompute && entry?.key === key && Array.isArray(recommendation)
-              ? withSeedCount({ teams: recommendation }, settings.seeds) : null;
+            const short = entry?.result?.preview && teamSampleCount(recommendation) < scanSettings.seeds;
+            const reusable = !forceCompute && entry?.key === key && Array.isArray(recommendation) && (!short || runState.preview)
+              ? runState.preview && teamSampleCount(recommendation) >= PREVIEW_SEEDS
+                ? { teams: recommendation }
+                : withSeedCount({ teams: recommendation }, scanSettings.seeds) : null;
             if (reusable || Object.hasOwn(evaluation, "current")) {
               cached[zone] = { ...evaluation, ...reusable, tier: nextTier };
             }
           }
-          const scanned = await computeScan(startingSave, settings, publish, { asOf, signal, cached, ...(force && { force }) });
+          const scanned = await computeScan(startingSave, scanSettings, publish, { asOf, signal, cached, markCached, ...(force && { force }) });
           if (active !== runState) return snapshot();
           results = { ...cached, ...runState.partial, ...scanned };
           scanParts = runState.parts;
@@ -386,12 +474,13 @@
             if (entry.key !== key && !isHistorical(entry)) tierCache.delete(zoneKey);
           }
           for (const [zone, result] of Object.entries(results)) {
+            results[zone] = preserveSamples(runState, zone, result);
             const tier = resultTier(zone, result, runState.rows);
             if (tier == null) continue;
             const zoneKey = `${zone}/${tier}`;
             const previous = tierCache.get(zoneKey);
             const reused = previous?.key === key && Array.isArray(result.teams) && result.teams === cached[zone]?.teams;
-            if (reused) results[zone] = { ...result, teams: previous.result.teams };
+            if (reused && !runState.preview) results[zone] = { ...result, teams: previous.result.teams };
             tierCache.set(zoneKey, entryOf(zone, tier, key, results[zone], startingSave));
           }
         } else {
@@ -399,15 +488,21 @@
           const cached = tierCache.get(zoneKey);
           const current = cached?.key === key ? currentResult(cached, startingSave) : cachedEvaluation(cached, startingKey, startingSave);
           let result = current;
-          const forced = forceCompute && action === "recommend";
+          const forced = action === "recommend"
+            && (forceCompute || (current.preview && teamSampleCount(current.teams) < settings.seeds));
           const field = action === "evaluate" ? "current" : "teams";
           computed = forced || !Object.hasOwn(current, field) || !withSeedCount({ [field]: current[field] }, settings.seeds);
           if (computed) {
+            const mergeZone = patch => {
+              const combined = { ...current, ...patch, tier };
+              if (action === "recommend" && Array.isArray(patch.teams)) delete combined.preview;
+              return combined;
+            };
             const publishZone = (update, partial) => publish(update, partial?.[zone]
-              ? { [zone]: { ...current, ...partial[zone], tier } } : undefined);
-            const patch = await computeZone(startingSave, zone, tier, settings, publishZone, { action, asOf, signal });
+              ? { [zone]: mergeZone(partial[zone]) } : undefined);
+            const patch = await computeZone(startingSave, zone, tier, settings, publishZone, { action, asOf, signal, markCached });
             if (active !== runState) return snapshot();
-            result = { ...current, ...patch, tier };
+            result = preserveSamples(runState, zone, mergeZone(patch));
             tierCache.set(zoneKey, entryOf(zone, tier, key, result, startingSave));
             if (action === "recommend") forceCompute = false;
           }
@@ -416,7 +511,7 @@
         if (computed) {
           at = now();
           persistCache();
-        }
+        } else markCached();
         status = "ready";
       } catch (failure) {
         if (active !== runState) return snapshot();
@@ -425,7 +520,7 @@
       }
       active = null;
       progress = null;
-      return snapshot();
+      return status === "ready" && reused ? { ...snapshot(), cached: true } : snapshot();
     }
 
     return {
@@ -435,7 +530,7 @@
       setSeeds: value => setSetting("seeds", value), setCandidates: value => setSetting("candidates", value),
       setRegion: value => setSetting("region", value),
       setSort: value => setSetting("sort", value),
-      cancel, snapshot,
+      cancel, snapshot, readProgress: () => progress,
     };
   }
 

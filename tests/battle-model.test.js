@@ -73,3 +73,32 @@ test("blocBossPlan：结果确定且顺序会影响得分", () => {
     [reversed.step, reversed.pct, reversed.dmg],
   );
 });
+
+test("Bloc plans reuse stage stats and preserve damage, loot, and KO timing", () => {
+  const data = require("../battle-data.js");
+  let stageReads = 0;
+  const blocBoss = { ...data.blocBoss, get BST() { stageReads++; return data.blocBoss.BST; } };
+  const model = require("../battle-model.js").create({ ...data, blocBoss });
+  const team = [25, 6, 9, 65, 68, 94, 143, 149, 3, 12].map((id, index) => ({
+    id, uid: "pick-" + index, level: 100, rank: index % 3, shiny: index % 2 === 0,
+  }));
+  const first = model.blocBossPlan(team, 143, "all", "2026-12-07", () => 0.02);
+  const second = model.blocBossPlan(team, 143, "all", "2026-12-08", () => 0.02);
+  assert.deepEqual(first, {
+    step: 7, pct: 0.6805709023941068, dmg: 427987, got: 12, rb: 3, allKo: false, dur: 150,
+    items: { "taste-bitter": 3, "taste-sweet": 3, "mystery-candy": 3, "taste-spicy": 2, "taste-sour": 2, "taste-dry": 2 },
+  });
+  assert.deepEqual(second, { ...first, pct: 0.9273480662983425, dmg: 419947 });
+  assert.equal(stageReads, 8);
+  assert.deepEqual(model.blocBossPlan([{ uid: "weak", id: 10, level: 5 }], 143, "all", "2026-12-07"), {
+    step: 0, pct: 0.9996888888888888, dmg: 14, got: 0, rb: 0, allKo: true, dur: 5, items: {},
+  });
+});
+
+test("Bloc preserves the timing and seed of a lineup with an empty slot", () => {
+  const team = new Array(2);
+  team[1] = { uid: "weak", id: 10, level: 5 };
+  assert.deepEqual(battle.blocBossPlan(team, 143, "all", "2026-12-07"), {
+    step: 0, pct: 0.9998222222222222, dmg: 8, got: 0, rb: 0, allKo: true, dur: 5, items: {},
+  });
+});

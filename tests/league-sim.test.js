@@ -74,7 +74,9 @@ test("本地模拟器并行处理联盟地区并报告进度", { skip: options.s
   assert.equal(response.result.results.unova.length, 1);
   const progress = messages.filter(message => message.progress?.stage === "league").map(message => message.progress);
   assert.deepEqual(new Set(progress.map(event => event.region)), new Set(["kanto", "unova"]));
-  assert.ok(progress.every(event => event.teamIndex === 0 && event.teamTotal === 1 && event.done === 1 && event.total === 1));
+  assert.equal(progress.length, 2);
+  assert.ok(progress.every(event => event.teamIndex === 0 && event.teamTotal === 1 && event.total === 2));
+  assert.deepEqual(progress.map(event => event.done).sort((left, right) => left - right), [1, 2]);
 });
 
 test("本地模拟器并行地区使用请求级候选生成选项并报告进度", { skip: options.skip || process.platform !== "darwin" }, () => {
@@ -100,14 +102,16 @@ test("本地模拟器并行地区使用请求级候选生成选项并报告进�
   const response = messages.at(-1);
   assert.equal(response.ok, true, response.error);
   const progress = messages.filter(message => message.progress?.stage === "league").map(message => message.progress);
+  assert.equal(progress.length, 4);
+  assert.ok(progress.every(event => event.total === 4 && event.teamTotal === 2 && event.result?.source === "client"));
+  assert.deepEqual(progress.map(event => event.done).sort((left, right) => left - right), [1, 2, 3, 4]);
   for (const region of ["kanto", "unova"]) {
     const results = response.result.results[region];
     assert.equal(results.length, 2);
     assert.ok(results.every(result => result.source === "client" && result.team.length > 0));
     const events = progress.filter(event => event.region === region);
-    assert.deepEqual(events.map(event => event.teamIndex), [0, 1]);
-    assert.ok(events.every(event => event.teamTotal === 2 && event.total === 2 && event.result?.source === "client"));
-    assert.deepEqual(events.map(event => event.done), [1, 2]);
+    assert.deepEqual(events.map(event => event.teamIndex).sort((left, right) => left - right), [0, 1]);
+    assert.ok(events.every(event => event.teamTotal === 2 && event.total === 4 && event.result?.source === "client"));
   }
 });
 
@@ -434,4 +438,44 @@ test("league sim：入口拒绝、队伍替换与无法结束均报告 BLOCKED",
   const stuck = loadEngine(source, request);
   stuck.game.Adventure.step = () => [];
   await assert.rejects(simulateLeague(stuck, request), /BLOCKED.*exceeded.*Adventure.step/);
+});
+
+test("league seed helpers：全通关回退成员数并保持排序", async () => {
+  const { leagueTeamResult, sortLeagueResults } = await import("../underground-predictor/league-sim.mjs");
+  const run = (cleared, furthest, worstHp, avgHp, turns) => ({
+    cleared, battlesWon: cleared ? 6 : furthest - 1, furthest, worstHp, avgHp, turns,
+  });
+  const entry = { memberCount: 5 };
+  const runs = [run(true, 6, 0.8, 0.9, 10), run(true, 6, 0.7, 0.8, 12)];
+  const row = leagueTeamResult(entry, { team: [], order: ["a"], source: "client" }, runs, 2);
+  assert.equal(row.mostCommonFurthest, 5);
+  assert.equal(row.source, "client");
+  assert.equal(row.clears, 2);
+  assert.equal(row.worstHp, 0.7);
+  assert.equal(row.avgHp, (0.9 + 0.8) / 2);
+  assert.deepEqual(row.runs, runs);
+  assert.equal(leagueTeamResult(entry, { team: [], order: ["b"] }, runs, 2).source, "league");
+  const slow = { order: ["slow"], clears: 2, worstHp: 0.5, avgHp: 0.7, runs: [run(true, 6, 0.5, 0.7, 30)] };
+  const fast = { order: ["fast"], clears: 2, worstHp: 0.5, avgHp: 0.7, runs: [run(true, 6, 0.5, 0.7, 20)] };
+  const best = { order: ["best"], clears: 3, worstHp: 0.2, avgHp: 0.4, runs: [run(true, 6, 0.2, 0.4, 40)] };
+  assert.deepEqual(sortLeagueResults([slow, fast, best]).map(result => result.order[0]), ["best", "fast", "slow"]);
+});
+
+test("league seed helpers：准备、单种子模拟与单区结果一致", options, async () => {
+  const {
+    prepareLeagueEntry, simulateLeagueRuns, leagueTeamResult, validateLeagueRequest, simulateLeague,
+  } = await import("../underground-predictor/league-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const request = makeLeagueRequest("kanto", 1, [445, 448, 373, 376, 149, 94]);
+  request.seeds = 2;
+  const source = fs.readFileSync(bundle, "utf8");
+  const loaded = loadEngine(source, request);
+  loaded.assertSnapshot(request);
+  const entry = prepareLeagueEntry(loaded, request, request.regions[0]);
+  assert.equal(entry.memberCount, data.league.regions.kanto.members.length);
+  const runs = simulateLeagueRuns(loaded, entry, entry.teams[0].order, [0, 1], null);
+  const expected = (await simulateLeague(loaded, request)).results[0];
+  assert.deepEqual(leagueTeamResult(entry, entry.teams[0], runs, 2), expected);
+  assert.doesNotThrow(() => validateLeagueRequest(request));
+  assert.throws(() => validateLeagueRequest({ ...request, seeds: 0 }), /seeds/);
 });

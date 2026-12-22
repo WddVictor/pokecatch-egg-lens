@@ -13,30 +13,44 @@ export function createTeamCache({ candidates = [], battles = [] } = {}, persist 
     persist(kind, [[key, value]]);
     return value;
   }
+  function readBattle(key) {
+    if (!battleResults.has(key)) return undefined;
+    stats.battlesReused++;
+    return battleResults.get(key);
+  }
+  function storeBattle(key, value) {
+    stats.battlesSimulated++;
+    battleResults.set(key, value);
+  }
   return {
     stats,
-    select(inputs, selectOrders) {
+    select(inputs, selectOrders, defer) {
       const key = fingerprint(["candidate-v1", inputs]);
       if (candidateOrders.has(key)) {
         stats.candidatesReused++;
         return candidateOrders.get(key);
       }
-      stats.candidatesComputed++;
-      return remember(candidateOrders, "candidates", key, selectOrders());
+      const save = orders => {
+        stats.candidatesComputed++;
+        return remember(candidateOrders, "candidates", key, orders);
+      };
+      if (defer) return defer(save);
+      return save(selectOrders());
     },
-    run(inputs, seeds, simulate) {
-      const batch = fingerprint(["battle-v1", inputs]);
+    readBattle,
+    recordBattle(key, value) {
+      storeBattle(key, value);
+      persist("battles", [[key, value]]);
+    },
+    run(keyForSeed, seeds, simulate) {
       const fresh = [];
       try {
         return seeds.map(seed => {
-          const key = fingerprint([batch, seed]);
-          if (battleResults.has(key)) {
-            stats.battlesReused++;
-            return battleResults.get(key);
-          }
+          const key = keyForSeed(seed);
+          const cached = readBattle(key);
+          if (cached !== undefined) return cached;
           const value = simulate(seed);
-          stats.battlesSimulated++;
-          battleResults.set(key, value);
+          storeBattle(key, value);
           fresh.push([key, value]);
           return value;
         });
@@ -49,40 +63,46 @@ export function createTeamCache({ candidates = [], battles = [] } = {}, persist 
 
 export function candidateRosterKey(game, roster) {
   const { Game } = game;
-  const { zone, league, event } = Game.S.adv || {};
-  return [zone?.level, zone?.elite, Boolean(zone && !zone.mch), league?.tier, event?.level,
+  return [...signatures.rankedCaps(Game.S.adv),
     roster.map(member => [mon(member), Game.shinyStat?.(member)])];
 }
 
-export function rankedCandidates(engine, opponent, count, eligible, select) {
+export function rankedCandidates(engine, opponent, count, eligible, select, defer) {
   const { game, teamCache, hash } = engine;
   const { Game } = game;
   if (!teamCache || !hash) return select(eligible, count);
   const orders = teamCache.select([hash, opponent, count, candidateRosterKey(game, eligible)],
-    () => select(eligible, count).map(({ order }) => order));
-  return orders.map(order => ({ order, team: order.map(uid => Game.getMon(uid)), source: "client" }));
+    () => select(eligible, count).map(({ order }) => order), defer);
+  return orders?.map(order => ({ order, team: order.map(uid => Game.getMon(uid)), source: "client" }));
 }
 
-export function rankedBattleContext(game, { mode, asOf, timeZone }) {
-  const { Game, CONFIG } = game;
-  const { trainer, roam, travel, adv, link, buffs } = Game.S;
-  const expired = Object.entries(roam?.at || {}).filter(([, entry]) => entry?.until != null && entry.until <= asOf)
-    .map(([id]) => id).sort();
-  return [Math.floor(asOf / CONFIG.WEATHER.SLOT_MS), timeZone ?? process.env.TZ,
-    game.DAYTIME?.phase?.()?.key,
-    trainer?.id, trainer?.since, roam, expired, travel?.to,
-    adv?.chapter, adv?.unlocked, adv?.badges,
-    mode === "legend" && (adv?.league?.back ?? adv?.zone?.back ?? adv?.event?.back ?? adv?.chapter),
+export function rankedBattleContext(game, { asOf, timeZone }) {
+  const { trainer, travel, adv, link, buffs } = game.Game.S;
+  const phase = game.DAYTIME?.phase?.()?.key;
+  const night = phase ? phase === "night" : signatures.rankedNight(asOf);
+  // Weather changes are tolerated when reusing trials. The client also applies a separate night damage modifier.
+  return [timeZone ?? process.env.TZ, night,
+    ...signatures.rankedTrainer(trainer), travel?.to, adv?.unlocked, adv?.badges,
     link && [link.from, link.to, link.side, link.done, link.cleared],
     signatures.activeBuffs(buffs, asOf)];
 }
 
-export function rankedRuns(engine, opponent, context, order, seeds, seedOf, fight) {
-  const { game: { Game }, runLegendTrial, teamCache, hash } = engine;
-  const simulate = seed => runLegendTrial(seed, () => fight(seed));
-  const seedKeys = Array.from({ length: seeds }, (_, index) => seedOf(index));
+export function rankedSeedPrefix(mode, key, tier, order) {
+  return `${mode}|${key}|${tier}|${order.join()}|`;
+}
+
+export function rankedBattleKeys(engine, opponent, context, order) {
+  const { game: { Game }, teamCache, hash } = engine;
+  if (!teamCache || !hash) return null;
   const allies = order.map(uid => Game.getMon?.(uid));
-  if (!teamCache || !hash || allies.some(member => !member || Number(member.level) !== 100)) return seedKeys.map(simulate);
+  if (allies.some(member => !member || Number(member.level) !== 100)) return null;
   const team = allies.map(member => [mon(member), Game.shinyStat?.(member)]);
-  return teamCache.run([hash, opponent, context, team], seedKeys, simulate);
+  const batch = fingerprint(["battle-v2", [hash, opponent, context, team]]);
+  return seed => fingerprint([batch, seed]);
+}
+
+export function rankedRuns(engine, opponent, context, order, seeds, fight) {
+  const simulate = seed => engine.runLegendTrial(seed, () => fight(seed));
+  const keyForSeed = rankedBattleKeys(engine, opponent, context, order);
+  return keyForSeed ? engine.teamCache.run(keyForSeed, seeds, simulate) : seeds.map(simulate);
 }

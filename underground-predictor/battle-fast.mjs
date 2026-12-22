@@ -1,0 +1,212 @@
+import { battleShape } from "./battle-shape.mjs";
+
+export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
+export const CURRENT_REVIEWED_CLIENT = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
+const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
+
+const rankedShapes = new Set([
+  "2138bfc0a82a3b0fb76c7a603781c69af87915e32a33934f8334c20201c10691", // v0.6.292
+  "2d68af8853a5db2d589741ff6f65c1faa69f233f1afe416e8e7c6b09e819799a", // v0.6.27
+  "25cc3f70550e104a64962374236b74d71e9b4004a0d26660e1e124ed2e0c0295", // v0.6.26
+]);
+const undergroundShapes = new Set([
+  "dbc03fa0d3c0f47615abce17e4b72edf054eb1ec18f58615d0031e035c568629", // v0.6.292
+  "ef2d70aebc7708663bbc2c6469fab77165e2e4e3e7baab7516109d296d84f55b", // v0.6.27
+  "8236a5d40ad6e8ea5e4a953b55a3293e2aadf7a48bd4784a99a16616308e5599", // v0.6.26
+]);
+
+export function memoStats(stats, active, shared) {
+  const memo = new WeakMap();
+  return (member, raw) => {
+    if (raw || !active()) return stats(member, raw);
+    let entry = memo.get(member);
+    if (
+      !entry ||
+      entry.id !== member.id ||
+      entry.level !== member.level ||
+      entry.rank !== member.rank ||
+      entry.shiny !== member.shiny ||
+      entry.taste !== member.taste ||
+      entry.mult !== member.statMult
+    ) {
+      entry = {
+        id: member.id,
+        level: member.level,
+        rank: member.rank,
+        shiny: member.shiny,
+        taste: member.taste,
+        mult: member.statMult,
+        value: stats(member, raw),
+      };
+      memo.set(member, entry);
+    }
+    return shared ? entry.value : { ...entry.value };
+  };
+}
+
+export function cacheBattleMoves({ Game, WEATHER }, towerOnly) {
+  const learn = Game.learnOf;
+  const moves = new WeakMap();
+  Game.learnOf = mon => {
+    let entry = moves.get(mon);
+    if (!entry || entry.id !== mon.id || entry.level !== mon.level || entry.ban !== mon.ban) {
+      entry = { id: mon.id, level: mon.level, ban: mon.ban, value: learn(mon) };
+      moves.set(mon, entry);
+    }
+    return entry.value;
+  };
+  const damage = WEATHER.damageMult;
+  const modifiers = new WeakMap();
+  WEATHER.damageMult = (node, type) => {
+    if (!node || (towerOnly && !node.tower)) return damage(node, type);
+    let values = modifiers.get(node);
+    if (!values) modifiers.set(node, values = Object.create(null));
+    return values[type] ??= damage(node, type);
+  };
+}
+
+function cacheMoveValues({ Game }) {
+  for (const prop of ["movePower", "moveAcc", "minPower"]) {
+    const calculate = Game[prop];
+    const normal = Object.create(null);
+    const custom = Object.create(null);
+    Game[prop] = (id, mon) => (mon?.learn ? custom : normal)[id] ??= calculate(id, mon);
+  }
+}
+
+function indexRoster() {
+  let roster, positions;
+  return (mons, uid) => {
+    if (mons.length < 12) return mons.find(member => member.uid === uid);
+    if (mons !== roster) {
+      roster = mons;
+      positions = new Map();
+      for (let index = mons.length - 1; index >= 0; index--) positions.set(mons[index].uid, index);
+    }
+    const member = mons[positions.get(uid)];
+    if (member && member.uid === uid) return member;
+    const index = mons.findIndex(mon => mon.uid === uid);
+    if (index < 0) return undefined;
+    positions.set(uid, index);
+    return mons[index];
+  };
+}
+
+export function commonBattleSource(source) {
+  return source.replace("a.POKEDEX=", "a=Object.create(a,Object.getOwnPropertyDescriptors(yl));a.POKEDEX=")
+    .replace("{...lt,...It,hp:o.curHp(_e),maxHp:o.maxHp(_e)}", "Object.assign(lt,It,{hp:o.curHp(_e),maxHp:o.maxHp(_e)})")
+    .replace("{...ct,...It,hp:o.curHp(_e),maxHp:o.maxHp(_e)}", "Object.assign(ct,It,{hp:o.curHp(_e),maxHp:o.maxHp(_e)})")
+    + "(" + cacheMoveValues + ")(a);";
+}
+
+// These anchors are for exact SHA-256 builds, which load in several
+// workers. Repacked clients always use the scoped AST and its source positions.
+const reviewedBindings = new Map([
+  [CURRENT_REVIEWED_CLIENT, {
+    step: "yn", init: "Ea()", adv: "c", state: "d", find: "Me", uid: "h",
+    frame: "lt", log: "Nt", foe: "We", stats: "Na", config: "s",
+    cap: "Math.min(Vs(h),Gs?(Gs[h.uid]??=h.level)+s.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_027, {
+    step: "Ss", init: "Sa()", adv: "u", state: "p", find: "Se", uid: "g",
+    frame: "ct", log: "It", foe: "_e", stats: "Fa", config: "t",
+    cap: "Math.min(Ys(g),zs?(zs[g.uid]??=g.level)+t.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT, {
+    step: "Ms", init: "Pa()", adv: "u", state: "p", find: "Se", uid: "g",
+    frame: "lt", log: "It", foe: "_e", stats: "Ba", config: "t",
+    cap: "Math.min(Xs(g),Fs?(Fs[g.uid]??=g.level)+t.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+]);
+
+function reviewedHooks(source, bindings, ranked) {
+  const { step, init, adv, state, find: member, uid, frame: base, log, foe, stats, config, cap: capText } = bindings;
+  const one = anchor => {
+    const start = source.indexOf(anchor);
+    if (start < 0 || start !== source.lastIndexOf(anchor)) throw new Error("Missing or ambiguous battle anchor");
+    return start;
+  };
+  const bootHead = `function ${step}(){const ${adv}=${init};`;
+  const before = one(bootHead);
+  const start = before + bootHead.indexOf(init);
+  const mons = `${state}.mons`;
+  const find = `${mons}.find(${member}=>${member}.uid===${uid})`;
+  const roster = one(find + `||a.Raids?.allyMon(${uid})`);
+  const fields = `hp:o.curHp(${foe}),maxHp:o.maxHp(${foe})`;
+  const frameText = `{...${base},...${log},${fields}}`;
+  const frame = one(frameText);
+  const hooks = {
+    registry: "yl",
+    boot: { start, end: start + init.length, before, init, after: before + bootHead.length, state: adv, game: "o" },
+    roster: { start: roster, end: roster + find.length, mons, uid },
+    frame: { start: frame, end: frame + frameText.length, base, log, fields },
+  };
+  if (!ranked) {
+    const capHead = `Hs=${uid}=>`;
+    const cap = one(capHead + capText) + capHead.length;
+    hooks.cap = { start: cap, end: cap + capText.length, original: capText, mon: uid, config };
+    hooks.stats = { before: one("a.Game={"), name: stats, state };
+  }
+  return hooks;
+}
+
+function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
+  const { boot, roster, frame, registry, cap, stats } = hooks;
+  const fresh = stem => {
+    let name = stem;
+    while (hooks.names?.has(name) || prefix.includes(name) || source.includes(name)) name += "$";
+    return name;
+  };
+  const lookup = fresh("__simLookupRoster");
+  const ready = fresh("__simReadyNodes");
+  const assign = fresh("__simAssign");
+  const memo = fresh("__simMemoStats");
+  const adv = boot.game + ".S.adv";
+  const match = ranked ? adv + "?.battle&&" + adv + ".nodes?.length" : adv + "?.nodes?.length&&" + adv + ".nodes===" + ready;
+  const edits = [
+    [boot.start, boot.end, "(" + match + "?" + adv + ":" + boot.init + ")"],
+    [roster.start, roster.end, lookup + "(" + roster.mons + "," + roster.uid + ")"],
+    [frame.start, frame.end, assign + "(" + frame.base + "," + frame.log + ",{ " + frame.fields + "})"],
+  ];
+  if (!ranked) {
+    const limit = cap.config + ".MAX_LEVEL";
+    edits.push(
+      [boot.before, boot.before, "let " + ready + ";"],
+      [boot.after, boot.after, ";" + ready + "=" + boot.state + ".nodes;"],
+      [cap.start, cap.end, cap.mon + ".level>=" + limit + "?" + limit + ":" + cap.original],
+      [stats.before, stats.before, stats.name + "=" + memo + "(" + stats.name + ",()=>" + stats.state + ".adv?.battle,true);"],
+    );
+  }
+  let last = source.length;
+  for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) {
+    if (start < 0 || end < start || end > last) throw new Error("Overlapping or incomplete battle anchors");
+    source = source.slice(0, start) + text + source.slice(end);
+    last = start;
+  }
+  return "{const {Math,Object,Date,Array,Set,Map,String,Number}=globalThis;"
+    + namespace + "=Object.create(" + namespace + ",Object.getOwnPropertyDescriptors(" + registry + "));"
+    + "const " + assign + "=Object.assign," + lookup + "=(" + indexRoster + ")();"
+    + (ranked ? "" : "const " + memo + "=" + memoStats + ";") + source + "\nvoid 0;"
+    + "(" + cacheMoveValues + ")(" + namespace + ");"
+    + (ranked ? "" : "(" + cacheBattleMoves + ")(" + namespace + ",false);") + "}";
+}
+
+let cachedPatch;
+export function battleSource(source, hash, ranked, { prefix = "", namespace = "a" } = {}) {
+  const bindings = reviewedBindings.get(hash);
+  if (!bindings && !prefix) return source;
+  if (cachedPatch?.hash === hash && cachedPatch.ranked === ranked && cachedPatch.source === source && cachedPatch.prefix === prefix) {
+    return cachedPatch.prepared;
+  }
+  let prepared = source;
+  try {
+    const hooks = bindings ? reviewedHooks(source, bindings, ranked) : battleShape(prefix, source, namespace, ranked);
+    if (bindings || (ranked ? rankedShapes : undergroundShapes).has(hooks.hash)) {
+      prepared = applyBattleHooks(source, hooks, prefix, namespace, ranked);
+    }
+  } catch {
+    // Unreviewed logic and incomplete anchors both keep the stock client.
+  }
+  cachedPatch = { hash, ranked, source, prefix, prepared };
+  return prepared;
+}

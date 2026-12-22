@@ -139,6 +139,15 @@ const TASTE_STAT_NAMES = {
   spd: "特防",
   spe: "速度",
 };
+const REGION_NAMES = {
+  kanto: "关都",
+  johto: "城都",
+  hoenn: "丰缘",
+  sinnoh: "神奥",
+  unova: "合众",
+  kalos: "卡洛斯",
+};
+const ROMAN_TIERS = ["", "I", "II", "III", "IV", "V"];
 const STAT_BY_FLAVOR = {
   spicy: "atk",
   sour: "def",
@@ -207,7 +216,11 @@ function buildPlan(save, routeData = route) {
 
   const eliteTier = (id) => asInt(elite[String(id)]?.t);
   const eliteTierTotal = Object.values(elite).reduce((sum, entry) => sum + asInt(entry?.t), 0);
-  const leagueTiers = Object.values(league).reduce((sum, entry) => sum + asInt(entry?.t), 0);
+  const leagueRegions = route.eliteLeagueRegions || [];
+  const leagueByRegion = Object.fromEntries(
+    leagueRegions.map((region) => [region, asInt(league[region]?.t)]),
+  );
+  const leagueTiers = Object.values(leagueByRegion).reduce((sum, tier) => sum + tier, 0);
   const underBest = asInt(save.under?.best);
   const underSlots = Array.isArray(save.under?.slots) ? save.under.slots.length : 0;
   const towerTop = asInt(save.tower?.top);
@@ -453,11 +466,26 @@ function buildPlan(save, routeData = route) {
     });
   }
   if (leagueTiers < route.eliteLeagueTotal) {
-    nextSteps.push({
-      priority: 2,
-      title: "开打精英联盟 I 阶",
-      detail: `当前 ${leagueTiers}/${route.eliteLeagueTotal}；先打 5 个地区的 I 阶，5 场首通 = 5 宝石 + 相框。`,
-    });
+    const firstTierMissing = leagueRegions.filter((region) => (leagueByRegion[region] || 0) < 1);
+    if (firstTierMissing.length) {
+      nextSteps.push({
+        priority: 2,
+        title: "开打精英联盟 I 阶",
+        detail: `当前 ${leagueTiers}/${route.eliteLeagueTotal}；先打 ${firstTierMissing.length} 个未通 I 阶的地区，5 场首通 = 5 宝石 + 相框。`,
+      });
+    } else {
+      const nextTargets = leagueRegions
+        .map((region) => ({ region, next: (leagueByRegion[region] || 0) + 1 }))
+        .filter((item) => item.next > 1 && item.next < ROMAN_TIERS.length)
+        .sort((left, right) => left.next - right.next);
+      nextSteps.push({
+        priority: 2,
+        title: "继续推进精英联盟",
+        detail: nextTargets.length
+          ? `当前 ${leagueTiers}/${route.eliteLeagueTotal}；I 阶已全通，下一阶：${nextTargets.map((item) => `${REGION_NAMES[item.region] || item.region} ${ROMAN_TIERS[item.next]}`).join("、")}。`
+          : `当前 ${leagueTiers}/${route.eliteLeagueTotal}；I 阶已全通。`,
+      });
+    }
   }
 
   const keyCarryIds = new Set(route.keyCarries.map((carry) => carry.id));

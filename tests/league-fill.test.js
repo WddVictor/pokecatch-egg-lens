@@ -231,8 +231,10 @@ test("league rendering keeps matching registrations fillable and disables fill d
     shadow: { querySelector: () => slot },
     stopRecommendSpinner() {}, updateTeamActivity() {},
     leagueController: {
-      updateSave: value => calls.push(value),
-      snapshot: () => ({ targets: leagueModel.targets(save), results: {}, resultsByTier, tiers: { unova: 1 } }),
+      updateSave(value) {
+        calls.push(value);
+        return { targets: leagueModel.targets(value), results: {}, resultsByTier, tiers: { unova: 1 } };
+      },
     },
   });
   const start = content.indexOf("  function renderRecommend(");

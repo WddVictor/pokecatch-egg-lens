@@ -977,6 +977,58 @@ for (const [name, target, registration, otherRegistration] of [
   });
 }
 
+for (const mode of ["legend", "league"]) {
+  test(`${mode}：天气、普通图鉴与冒险资料变化后继续复用推荐缓存`, async () => {
+    const data = require("../battle-data.js");
+    const model = require(`../${mode}-model.js`).create({ data });
+    const zone = mode === "legend" ? 250 : "kanto";
+    const at = Date.parse("2026-12-22T10:59:00+08:00");
+    let time = at;
+    let calls = 0;
+    let stored;
+    const setup = () => create({
+      now: () => time,
+      targets: () => [{ zone, nextTier: 1 }],
+      signature: (save, asOf) => ({ key: model.simulationSignature(save, asOf), parts: model.simulationParts(save, asOf) }),
+      computeZone: async () => { calls++; return { teams: [{ order: ["starter"], seeds: 10 }] }; },
+      cache: { load: async () => stored, save: async entry => { stored = entry; } },
+    });
+    const save = {
+      mons: [{ id: 6, uid: "starter", level: 100, shiny: true }],
+      dex: { 6: { caught: 1, shiny: true } },
+      trainer: { id: "test", since: 123, name: "旧名字", frames: [] },
+      adv: { chapter: 21, unlocked: 29, badges: ["Forêt"] },
+      roam: { caught: [], at: { 243: { ch: 21, until: at + 30_000 } } },
+    };
+    const controller = setup();
+    controller.updateSave(save);
+    await controller.recommend(zone, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    time += 60_000;
+    const later = {
+      ...save,
+      mons: [...save.mons, { id: 19, uid: "caught", level: 5 }],
+      dex: { ...save.dex, 19: { caught: 1 } },
+      trainer: { ...save.trainer, name: "新名字", frames: ["new"] },
+      adv: { ...save.adv, chapter: 22, paidLeaders: { "22:trainer": 1 } },
+      roam: { caught: [], at: { 243: { ch: 22, until: time + 900_000 } } },
+    };
+    assert.equal(controller.updateSave(later).staleTeamsByTier[zone]?.[1], undefined);
+    assert.equal((await controller.recommend(zone, 1)).cached, true);
+    const restored = setup();
+    restored.updateSave(later);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await restored.recommend(zone, 1)).cached, true);
+    assert.equal(calls, 1);
+
+    time = Date.parse("2026-12-22T20:00:00+08:00");
+    assert.equal(restored.updateSave(later).staleTeamsByTier[zone][1], true);
+    time = at;
+    const withShiny = { ...later, dex: { ...later.dex, 19: { caught: 1, shiny: true } } };
+    assert.equal(restored.updateSave(withShiny).staleTeamsByTier[zone][1], true);
+  });
+}
+
 test("legend-controller：非满级盒子变化不会让缓存过期", async () => {
   const data = require("../battle-data.js");
   const legendModel = require("../legend-model.js").create({ data });

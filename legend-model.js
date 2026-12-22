@@ -7,7 +7,6 @@
 })(typeof self !== "undefined" ? self : this, function (defaultData, teamRules, saveSignatureModule) {
   const DAY_MS = 86_400_000;
   const WEEK_MS = 7 * DAY_MS;
-  const WEATHER_SLOT_MS = 3_600_000;
   const TEAM_SIZE = 6;
   const MAX_TIER = 5;
   const UNDERGROUND_BADGE = "Forêt";
@@ -26,9 +25,8 @@
   }
 
   function nightAt(save, asOf) {
-    const hour = new Date(asOf).getHours();
     const tutorial = save.adv?.chapter === 0 && !(save.adv.unlocked > 0);
-    return !tutorial && (hour >= 20 || hour < 8);
+    return !tutorial && saveSignatureModule.rankedNight(asOf);
   }
 
   function windowOpen(save, zone, asOf) {
@@ -57,7 +55,7 @@
     return region === "all" ? target?.region !== "mega" : target?.region === region;
   }
 
-  function create({ data, battle, weatherSlotMs = WEATHER_SLOT_MS }) {
+  function create({ data, battle }) {
     const dex = data.pokemon;
     const forms = data.forms || {};
     const species = Object.values(dex);
@@ -65,14 +63,10 @@
     const megaById = new Map(MEGA_ZONES.map((zone) => [zone.id, zone]));
     const zones = new Map([...ROAM_ZONES, ...ZONES, ...MEGA_ZONES].map((zone) => [zone.id, zone]));
     const chromaOn = Boolean(ELITE.CHROMA_CONFIG?.ON);
-    const megaCalendar = MEGA_RAID && new Intl.DateTimeFormat("en-CA", {
-      timeZone: MEGA_RAID.TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
-    });
     const itemRewards = new Set(Object.values(ELITE.ITEMS).map(([id, tier]) => `${id}:${tier}`));
     const regions = new Map((data.dailyRegions || []).map((region) => [region.key, region]));
     const teamRulesOf = teamRules.create({ data, distinguishShiny: false });
     const saveSignature = saveSignatureModule.create({ data });
-    const stable = value => JSON.stringify(value, saveSignature.sortKeys);
 
     function regionDone(save, key) {
       const region = regions.get(key);
@@ -190,49 +184,8 @@
       return entry ? gemFor(entry.boss ?? entry.id, 1, entry.mega ? 4 : 3) : null;
     }
 
-    function megaLocalDate(time) {
-      const { year, month, day } = Object.fromEntries(
-        megaCalendar.formatToParts(time).map(({ type, value }) => [type, value]),
-      );
-      return `${year}-${month}-${day}`;
-    }
-
-    function megaLocalMidnight(date) {
-      const utcMidnight = Date.parse(date);
-      // Bracket local midnight to account for the time zone's changing UTC offset.
-      let low = utcMidnight - DAY_MS;
-      let high = utcMidnight + DAY_MS;
-      while (low < high) {
-        const middle = low + Math.floor((high - low) / 2);
-        if (megaLocalDate(middle) < date) low = middle + 1;
-        else high = middle;
-      }
-      return low;
-    }
-
-    function megaBossFor(week) {
-      const { ANCHOR, BOSSES } = MEGA_RAID;
-      const index = Math.round((week - Date.parse(ANCHOR)) / WEEK_MS);
-      return BOSSES[((index % BOSSES.length) + BOSSES.length) % BOSSES.length];
-    }
-
-    function nextMegaOpen(zone, week) {
-      for (let offset = 1; offset <= MEGA_RAID.BOSSES.length; offset++) {
-        const candidate = week + offset * WEEK_MS;
-        if (megaBossFor(candidate) !== zone) continue;
-        const nextOpenDate = new Date(candidate).toISOString().slice(0, 10);
-        return { nextOpenDate, nextOpenAt: megaLocalMidnight(nextOpenDate) };
-      }
-      return { nextOpenDate: null, nextOpenAt: null };
-    }
-
-    function megaTargets(save, time, owned) {
+    function megaTargets(save, owned) {
       if (!MEGA_RAID?.ON || !megaById.size || !(regionDone(save, "kalos") || save.megaRaid?.ignoreLock)) return [];
-
-      const localDate = Number.isFinite(time) ? Date.parse(megaLocalDate(time)) : NaN;
-      const daysSinceOpen = (new Date(localDate).getUTCDay() - MEGA_RAID.WEEKDAY + 7) % 7;
-      const week = localDate - daysSinceOpen * DAY_MS;
-      const activeBoss = megaBossFor(week);
       return MEGA_RAID.BOSSES.flatMap((id) => {
         const zone = megaById.get(id);
         if (!zone) return [];
@@ -243,13 +196,6 @@
         const complete = capDone && maxCleared >= MAX_TIER && caught;
         const nextTier = !capDone ? 7 : complete ? 6 : Math.min(maxCleared + 1, 6);
         const reward = !capDone ? "capture" : nextTier === 6 ? "shiny" : MEGA_RAID.REWARDS[nextTier] ?? null;
-        const ownsBase = owned.has(zone.base);
-        const active = daysSinceOpen === 0 && activeBoss === id;
-        let reason = null;
-        if (complete) reason = "done";
-        else if (!ownsBase) reason = "missing-base";
-        else if (daysSinceOpen !== 0) reason = "not-tuesday";
-        else if (!active) reason = "not-this-week";
         return [{
           zone: id,
           boss: id,
@@ -258,17 +204,15 @@
           region: "mega",
           base: zone.base,
           baseName: dex[zone.base]?.name ?? String(zone.base),
-          ownsBase,
+          ownsBase: owned.has(zone.base),
           capDone,
           maxCleared,
           nextTier,
+          maxTier: 7,
           complete,
           gem: reward === "gem" ? gemFor(id, nextTier, 4) : null,
           reward,
           chromaStage: caught ? 3 : maxCleared >= MAX_TIER ? 2 : 0,
-          rotation: { active, ...nextMegaOpen(id, week) },
-          open: reason === null,
-          reason,
         }];
       });
     }
@@ -301,6 +245,7 @@
           region: zone.region,
           maxCleared,
           nextTier,
+          maxTier: finalTier,
           complete,
           gem: gemReward ? gemFor(boss, nextTier, 3) : null,
           reward,
@@ -309,7 +254,7 @@
           reason,
         });
       }
-      return rows.concat(megaTargets(save, time, owned));
+      return rows.concat(megaTargets(save, owned));
     }
 
     function usable(mon) {
@@ -326,18 +271,9 @@
       return list(save.mons).filter((mon) => usable(mon) && zoneAllowed(save, zone, mon));
     }
 
-    function legendFillBlock(save, zone, tier, order, target = save && targets(save).find(row => row.zone === Number(zone))) {
-      if (!target) return "该传说区域尚未通关或不可用";
-      if (target.region === "mega") {
-        if (target.reason === "done") {
-          if (!target.ownsBase) return `尚未拥有 ${target.baseName}，无法挑战`;
-          if (!target.rotation?.active) return "该团体战尚未开放";
-        } else if (!target.open) {
-          if (target.reason === "missing-base") return `尚未拥有 ${target.baseName}，无法挑战`;
-          if (target.reason === "not-tuesday") return "今日不是周二，团体战未开放";
-          if (target.reason === "not-this-week") return "本周不是该 Boss，无法前往";
-          return "该团体战尚未开放";
-        }
+    function legendFillBlock(save, zone, tier, order, target) {
+      if (!save || (!megaById.has(Number(zone)) && !target && !targets(save).some(row => row.zone === Number(zone)))) {
+        return "该传说区域尚未通关或不可用";
       }
       if (!Array.isArray(order) || order.length === 0) return "没有可填入的队伍";
       if (order.length > TEAM_SIZE) return `区域队伍最多 ${TEAM_SIZE} 只`;
@@ -515,43 +451,16 @@
       return { team: team.slice(0, TEAM_SIZE), source, warnings };
     }
 
-    function normalizedSave(save = {}) {
-      const dex = Object.fromEntries(Object.entries(save.dex || {}).map(([id, entry]) => [id, {
-        caught: Boolean(entry?.caught), shiny: Boolean(entry?.shiny),
-      }]));
-      const pension = { mons: list(save.pension?.mons).flatMap(({ mon }) =>
-        mon?.id == null ? [] : [{ mon: { id: mon.id } }]) };
-      const under = { slots: list(save.under?.slots).map(slot => ({
-        mons: list(slot?.mons).flatMap(mon => mon?.id == null ? [] : [{ id: mon.id }]),
-      })) };
-      return { mons: trackedMons(save), dex, pension, under,
-        link: save.link && { from: save.link.from, to: save.link.to, side: save.link.side } };
-    }
-
     function evaluationSignature(save, zone) {
       return saveSignature.evaluation(currentTeam(save, zone));
     }
 
-    function trackedMons(save = {}) {
-      const all = list(save.mons);
-      const maxed = all.filter(mon => Number(mon?.level) === 100);
-      return [...maxed].sort((left, right) =>
-        String(left.uid ?? left.id ?? "").localeCompare(String(right.uid ?? right.id ?? "")));
+    function signature(save, zone, tier, order, seeds) {
+      return saveSignature.rankedSignature(save, [zone, tier, order, seeds]);
     }
 
-    function signature(save = {}, zone, tier, order, seeds) {
-      return saveSignature.signature(normalizedSave(save), [zone, tier, order, seeds]);
-    }
-
-    function signatureParts(save = {}) {
-      const saved = saveSignature.save(normalizedSave(save));
-      return {
-        "盒子": stable(saved.mons),
-        "图鉴": stable(saved.dex),
-        "连线": stable(saved.link),
-        "培育屋": stable(saved.pension),
-        "地下通道": stable(saved.under),
-      };
+    function signatureParts(save) {
+      return saveSignature.rankedParts(save);
     }
 
     function rotationKey(rows = []) {
@@ -559,28 +468,12 @@
       return bosses.length ? `:${JSON.stringify(bosses)}` : "";
     }
 
-    function simulationEnvironment(save, asOf) {
-      const { trainer, roam, travel, adv, buffs } = save;
-      const expired = Object.entries(roam?.at || {})
-        .filter(([, entry]) => entry?.until != null && entry.until <= asOf)
-        .map(([id]) => id);
-      return {
-        "天气时段": String(Math.floor(asOf / weatherSlotMs)),
-        "漫游到期": stable(expired),
-        "训练家": stable(trainer),
-        "漫游": stable(roam),
-        "旅行": stable(travel),
-        "战斗地点": stable([adv?.chapter, adv?.unlocked, adv?.badges, adv?.league?.back ?? adv?.zone?.back ?? adv?.event?.back]),
-        "生效树果": stable(saveSignatureModule.activeBuffs(buffs, asOf)),
-      };
-    }
-
     function simulationSignature(save, asOf = Date.now()) {
-      return stable([signature(save), simulationEnvironment(save, asOf)]);
+      return saveSignature.rankedSignature(save, [], asOf);
     }
 
     function simulationParts(save, asOf = Date.now()) {
-      return { ...signatureParts(save), ...simulationEnvironment(save, asOf) };
+      return saveSignature.rankedParts(save, asOf);
     }
 
     return { stateOf, targets, currentTeam, eligible, candidates, gemOf, signature, evaluationSignature, signatureParts, rotationKey,

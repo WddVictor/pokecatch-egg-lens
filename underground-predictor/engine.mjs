@@ -1,7 +1,10 @@
+import { towerSource } from "./tower-fast.mjs";
+import { battleSource, REVIEWED_CLIENT, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
+import { clientBounds } from "./battle-shape.mjs";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { createContext, runInContext } from "node:vm";
+import { createContext, runInContext, Script } from "node:vm";
 
 const ENVIRONMENT = `
   class Node {}
@@ -48,28 +51,66 @@ const ENVIRONMENT = `
   });
 `;
 
-export function loadEngine(source, request) {
+let lastBounds;
+function entries(source, hash, endProperty) {
+  if (lastBounds?.hash === hash && lastBounds.endProperty === endProperty) return lastBounds.bounds;
+  let bounds;
+  if (hash === REVIEWED_CLIENT || hash === CURRENT_REVIEWED_CLIENT) {
+    const clock = source.indexOf("a.TabLock=function");
+    const dex = source.indexOf("a.POKEDEX=", clock);
+    const end = source.indexOf("a." + endProperty + "=function", dex);
+    if (clock >= 0 && dex > clock && end > dex) bounds = { namespace: "a", clock, dex, end };
+  } else {
+    try {
+      bounds = clientBounds(source, endProperty);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  lastBounds = { hash, endProperty, bounds };
+  return bounds;
+}
+
+function matchesBuild(hash, build) {
+  if (typeof build !== "string" || !/^(?:[a-f0-9]{10}|[a-f0-9]{64})$/.test(build)) return false;
+  if (build.length === 64) return hash === build;
+  const known = [REVIEWED_CLIENT, CURRENT_REVIEWED_CLIENT].find(reviewed => reviewed.startsWith(build));
+  return known ? hash === known : hash.startsWith(build);
+}
+
+export function loadEngine(source, request, { accelerate = true } = {}) {
   const hash = createHash("sha256").update(source).digest("hex");
-  if (request.build && !hash.startsWith(request.build)) throw new Error("游戏版本不匹配，请更新模拟器的本地游戏脚本");
-  const clock = source.indexOf("a.TabLock=function");
-  const dex = source.indexOf("a.POKEDEX=", clock);
-  const simulation = request.mode === "legend" || request.mode === "league";
-  const end = source.indexOf(simulation ? "a.MegaChapters=function" : "a.Events=function", dex);
-  if (!source.startsWith("(function(){") || clock < 0 || dex < 0 || end < 0) {
+  if (request.build !== undefined && !matchesBuild(hash, request.build)) throw new Error("游戏版本不匹配，请更新模拟器的本地游戏脚本");
+  const tower = request.mode === "tower";
+  const simulation = tower || request.mode === "legend" || request.mode === "league";
+  const bounds = entries(source, hash, simulation ? "MegaChapters" : "Events");
+  if (!bounds) {
     throw new Error("不支持此游戏脚本结构，请使用匹配版本的官方 app.js");
   }
+  const { namespace, clock, dex, end } = bounds;
   const context = createContext({}, { codeGeneration: { strings: false, wasm: false } });
   const run = script => runInContext(script, context, { timeout: 5000 });
   context.inputText = JSON.stringify(request.save);
   context.requestTime = request.asOf;
   run(ENVIRONMENT + "Date.now = () => requestTime;");
-  run(source.slice(0, clock) + "a.Clock={now:()=>requestTime};" + source.slice(dex, end)
-    + "globalThis.game = a;})();");
+  const prefix = source.slice(0, clock) + namespace + ".Clock={now:()=>requestTime};";
+  const client = source.slice(dex, end);
+  const prepared = !accelerate ? client : tower ? towerSource(client, hash) : battleSource(client, hash, simulation, { prefix, namespace });
+  const compile = body => new Script(prefix + body + "\nglobalThis.game = " + namespace + ";})();");
+  let script;
+  try {
+    script = compile(prepared);
+  } catch (error) {
+    if (prepared === client || !(error instanceof SyntaxError)) throw error;
+    script = compile(client);
+  }
+  script.runInContext(context, { timeout: 5000 });
   const { Game, Underground, CONFIG } = context.game;
   if (simulation) {
     for (const [module, method] of [
       ["Game", "sandbox"], ["Game", "setDice"], ["Game", "awayDice"], ["Game", "stopSaving"],
-      ["Adventure", request.mode === "league" ? "startLeague" : "startZone"],
+      ...(tower ? [["Tower", "run"], ["Tower", "levelOf"], ["Tower", "left"]] : []),
+      ["Adventure", tower ? "startTower" : request.mode === "league" ? "startLeague" : "startZone"],
       ["Adventure", "step"], ["LegendZones", "get"], ["Roaming", "weatherAt"],
     ]) {
       if (typeof context.game[module]?.[method] !== "function") {
@@ -91,7 +132,7 @@ export function loadEngine(source, request) {
     delete globalThis.inputText;
     callbacks.clear();
   `);
-  const version = /a\.CHANGELOG=\[\{[^}]{0,300}?title:"[^"\r\n]*?v(\d+(?:\.\d+)+)/.exec(source)?.[1] ?? null;
+  const version = /\.\s*CHANGELOG\s*=\s*\[\s*\{[^}]{0,300}?title\s*:\s*["'][^"'\r\n]*?v(\d+(?:\.\d+)+)/.exec(source)?.[1] ?? null;
 
   async function simulate(team, theme, start, seed, withLoot = false) {
     let settled = false;

@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 
 const VERSION = "trials-floor-v2";
-const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const TEAM_FIELDS = ["uid", "id", "level", "xp", "shiny", "rank", "taste", "statMult", "hpMult", "mega", "form"];
+const digest = value => hash("sha256", JSON.stringify(value));
+const TEAM_FIELDS = ["uid", "id", "level", "xp", "shiny", "rank", "taste", "statMult", "hpMult", "mega", "form"].sort();
 const stable = value => Array.isArray(value)
   ? value.map(stable)
   : value && typeof value === "object"
@@ -10,9 +10,14 @@ const stable = value => Array.isArray(value)
     : value;
 
 function teamFingerprint(team) {
-  return stable(team.map(mon => Object.fromEntries(TEAM_FIELDS
-    .filter(key => mon?.[key] !== undefined)
-    .map(key => [key, mon[key]]))));
+  return team.map(mon => {
+    const fields = {};
+    for (const key of TEAM_FIELDS) {
+      const value = mon?.[key];
+      if (value !== undefined) fields[key] = stable(value);
+    }
+    return fields;
+  });
 }
 
 export function trialContext(_request, { hash }) {
@@ -25,27 +30,30 @@ export function createTrialSimulation(context, entries, simulateBatch, persist) 
   return {
     stats,
     async simulateBatch(team, theme, start, seeds, tick) {
+      if (!seeds.length) return [];
       const batch = digest([context, teamFingerprint(team), theme.key, start]);
-      const keys = seeds.map(seed => digest([batch, seed]));
-      const runs = keys.map(key => cache.get(key));
+      const runs = new Array(seeds.length);
       const missing = [];
-      for (const [index, run] of runs.entries()) {
-        if (run === undefined) missing.push(index);
+      for (const [index, seed] of seeds.entries()) {
+        const key = digest([batch, seed]);
+        const run = cache.get(key);
+        if (run === undefined) missing.push({ index, key });
         else {
+          runs[index] = run;
           stats.reused++;
           tick();
         }
       }
       if (missing.length) {
-        const fresh = await simulateBatch(team, theme, start, missing.map(index => seeds[index]), () => {
+        const fresh = await simulateBatch(team, theme, start, missing.map(({ index }) => seeds[index]), () => {
           stats.simulated++;
           tick();
         });
-        persist(missing.map((index, position) => {
+        persist(missing.map(({ index, key }, position) => {
           const run = fresh[position];
           runs[index] = run;
-          cache.set(keys[index], run);
-          return [keys[index], run];
+          cache.set(key, run);
+          return [key, run];
         }));
       }
       return runs;

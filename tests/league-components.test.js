@@ -42,13 +42,15 @@ test("league panel：推荐队与填入直接可见，对手完整阵容按需�
   assert.equal(components.recommendPanel({ tab: "league" }), components.leaguePanel({ tab: "league" }));
 });
 
-test("league panel：已全通不提供扫描和填入", () => {
+test("league panel：已全通仍可模拟，游戏没有选队入口时不显示填入", () => {
   const html = components.leaguePanel({
-    tab: "league", status: "ready", targets: [{ region: "kanto", nextTier: 5, complete: true, members: [] }],
+    tab: "league", status: "ready", targets: [{ region: "kanto", nextTier: 5, complete: true, members: [{ team: [87] }] }],
     tiers: { kanto: 4 }, resultsByTier: { kanto: { 4: { teams: [{ clears: 10, seeds: 10, worstHp: 0.2 }] } } },
   });
   assert.match(html, /已全通/);
-  assert.doesNotMatch(html, /data-league-(?:recommend|evaluate|fill)/);
+  assert.match(html, /data-league-recommend="kanto">/);
+  assert.match(html, /data-league-evaluate="kanto">/);
+  assert.doesNotMatch(html, /data-league-fill/);
   assert.match(html, /<option value="4" selected>精英 IV/);
   assert.match(html, /全通 10\/10/);
 });
@@ -112,10 +114,11 @@ test("league panel：六名成员、全通血量与所选阶结果", () => {
   });
   assert.match(html, /甲[\s\S]*乙[\s\S]*丙[\s\S]*丁[\s\S]*戊[\s\S]*己/);
   assert.match(html, /全通 10\/10 · 最差血量 18%/);
-  assert.doesNotMatch(html, /data-league-fill/);
+  assert.match(html, /data-league-fill="unova" data-league-tier="1"/);
   assert.match(html, /data-league-tier="unova">/);
-  assert.match(html, /data-league-evaluate="unova" disabled/);
-  assert.match(html, /data-league-recommend="unova" disabled/);
+  assert.match(html, /data-league-evaluate="unova">/);
+  assert.match(html, /data-league-recommend="unova">/);
+  assert.match(html, /<option value="5">精英 V<\/option>/);
 });
 
 test("league panel：计算中显示进度和取消并禁用控件", () => {

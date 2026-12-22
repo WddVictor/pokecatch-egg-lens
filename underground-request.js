@@ -24,14 +24,13 @@
       (Number.isInteger(slot.bay) ? slot.bay : index) === bay) ?? null;
   }
 
-  function fillBlock(save, slot, start, now = Date.now()) {
+  function fillBlock(save, slot, now = Date.now()) {
     const { bay, team } = slot;
     const uids = team.map(mon => mon.uid);
     if (!save || !Number.isInteger(bay) || bay < 0 || bay >= Math.min(4, 1 + (Number(save.under?.extra) || 0))) {
       return "目标槽位不可用，请重新计算";
     }
     if (expeditionAt(save, bay)) return `槽位 ${bay + 1} 已出发，未填入`;
-    if (save.under?.next?.[bay] !== slot.theme || start !== slot.start) return "洞窟主题或起始层已变，请重新计算";
     if (uids.length !== 3 || new Set(uids).size !== 3) return "推荐队伍不完整，请重新计算";
     const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
     if (save.under?.day === day && uids.some(uid => save.under.used?.[uid])) return "推荐队员今天已派出，请重新计算";
@@ -75,5 +74,10 @@
     return out;
   }
 
-  return { snapshot, themes, pageBuild, expeditionAt, fillBlock };
+  function previewKey({ updatedAt, ...inputs }, build, settings) {
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(Date.now());
+    return JSON.stringify([day, build, settings, inputs]);
+  }
+
+  return { snapshot, themes, pageBuild, expeditionAt, fillBlock, previewKey };
 });

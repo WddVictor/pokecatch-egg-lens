@@ -118,6 +118,67 @@ for (const cancellation of ["disconnect", "SIGTERM", "SIGKILL"]) {
   });
 }
 
+function leagueFixture() {
+  const leagueTeam = [445, 448, 373, 376, 149, 94].map(id => ({ id, uid: `league-${id}`, level: 100, rank: 5 }));
+  const order = leagueTeam.map(mon => mon.uid);
+  return {
+    save: {
+      v: 2, trainer: { id: "league-test", since: 1700000000000 }, mons: leagueTeam, team: order,
+      eventTeams: { "league:kanto": order }, eliteLeague: {}, items: {}, dex: {}, stats: {},
+      under: { best: 200, slots: [] }, roam: { at: {}, caught: [] }, travel: { to: [] },
+      adv: {
+        layout: 6, chapter: 13, unlocked: 14, badges: ["Maître", "Forêt"],
+        gifts: {}, kept: {}, paidLeaders: {}, deaths: {}, nodes: [], node: 0,
+        battle: null, pending: null, loops: [],
+      },
+    },
+    team: { team: leagueTeam, order },
+  };
+}
+
+for (const mode of ["legend", "league"]) {
+  for (const cancellation of ["disconnect", "SIGTERM", "SIGKILL"]) {
+    test(`native worker exits on host ${cancellation} (${mode} single-zone array)`, { skip: !fs.existsSync(bundle) || process.platform !== "darwin", timeout: 8000 }, async t => {
+      const host = spawn(process.execPath, [path.join(__dirname, "../underground-predictor/predict.mjs"), "--native", "--bundle", bundle]);
+      const fixture = mode === "league" ? leagueFixture() : null;
+      const request = mode === "league"
+        ? { mode: "league", save: fixture.save, asOf, seeds: 2000, progress: true, cancelOnDisconnect: true,
+          regions: [{ region: "kanto", tier: 1, teams: [fixture.team] }] }
+        : { mode: "legend", save, asOf, seeds: 2000, progress: true, cancelOnDisconnect: true,
+          zones: [{ zone: 250, tier: 2, teams: [{ team, order: team.map(mon => mon.uid) }] }] };
+      const body = Buffer.from(JSON.stringify(request));
+      const header = Buffer.alloc(4);
+      header[endianness() === "LE" ? "writeUInt32LE" : "writeUInt32BE"](body.length);
+      let worker;
+      t.after(() => {
+        host.kill("SIGKILL");
+        if (worker) { try { process.kill(worker, "SIGKILL"); } catch {} }
+      });
+      host.stdin.write(Buffer.concat([header, body]));
+      await once(host.stdout, "data");
+      worker = Number(spawnSync("pgrep", ["-P", String(host.pid)], { encoding: "utf8" }).stdout.trim());
+      assert.ok(worker > 0, "worker started");
+      const poolThreads = () => {
+        const out = spawnSync("ps", ["-M", "-p", String(worker)], { encoding: "utf8" });
+        return out.status === 0 ? out.stdout.trim().split("\n").filter(Boolean).length : 0;
+      };
+      for (let attempt = 0; attempt < 100 && poolThreads() < 12; attempt++) await delay(50);
+      assert.ok(poolThreads() >= 12, "pool workers started");
+      if (cancellation === "disconnect") host.stdin.end();
+      else host.kill(cancellation);
+      for (let attempt = 0; attempt < 50; attempt++) {
+        try { process.kill(worker, 0); } catch (error) {
+          assert.equal(error.code, "ESRCH");
+          worker = null;
+          return;
+        }
+        await delay(20);
+      }
+      assert.fail(`worker survived ${cancellation}`);
+    });
+  }
+}
+
 test("legend batch：原生大结果压缩后完整返回", { skip: !fs.existsSync(bundle) || process.platform !== "darwin" }, () => {
   const oversized = [{ ...team[0], note: "x".repeat(550_000) }, ...team.slice(1)];
   const teams = [{ team: oversized, order: team.map(mon => mon.uid) }];
@@ -138,6 +199,20 @@ test("legend batch：原生大结果压缩后完整返回", { skip: !fs.existsSy
     assert.deepEqual(results[zone][0].team, oversized);
     assert.equal(results[zone][0].runs.length, 1);
   }
+});
+
+test("legend batch：单区数组请求走原生并行池并返回完整结果", { skip: !fs.existsSync(bundle) || process.platform !== "darwin" }, () => {
+  const zones = [{ zone: 250, tier: 1, teams: [{ team, order: team.map(mon => mon.uid) }] }];
+  const body = Buffer.from(JSON.stringify({ mode: "legend", save, asOf, seeds: 2, zones }));
+  const header = Buffer.alloc(4);
+  header[endianness() === "LE" ? "writeUInt32LE" : "writeUInt32BE"](body.length);
+  const host = path.join(__dirname, "..", "underground-predictor", "predict.mjs");
+  const child = spawnSync(process.execPath, [host, "--native", "--bundle", bundle], { input: Buffer.concat([header, body]) });
+  assert.equal(child.status, 0, String(child.error || child.stderr));
+  const response = JSON.parse(child.stdout.subarray(4));
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.result.results[250].length, 1);
+  assert.equal(response.result.results[250][0].runs.length, 2);
 });
 
 test("legend batch：Base64 压缩结果超过原生上限时同一请求分片返回", { skip: !fs.existsSync(bundle) || process.platform !== "darwin" }, () => {

@@ -430,13 +430,13 @@ test("wiring：四天王面板接收填队操作并识别联盟登记队伍", ()
   assert.match(content, /kind\.startsWith\("league:"\)/);
 });
 
-test("wiring：队伍面板按顺序渲染五个标签并选中四天王", () => {
+test("wiring：队伍面板按顺序渲染六个标签并选中四天王", () => {
   const components = require("../components.js").create({
     formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "",
   });
   const html = components.recommendPanel({ tab: "league" });
   const tabs = Array.from(html.matchAll(/data-rec-tab="([^"]+)"/g), match => match[1]);
-  assert.deepEqual(tabs, ["candy", "bloc", "under", "legend", "league"]);
+  assert.deepEqual(tabs, ["candy", "bloc", "under", "legend", "league", "tower"]);
   assert.match(html, /data-rec-tab="league"[^>]*aria-pressed="true"/);
 });
 
@@ -483,7 +483,7 @@ test("wiring：队伍标签各自恢复滚动位置与详情状态", () => {
     teamJobCenter: require("../team-job-center.js").create(),
     shadow: { querySelector: () => slot },
     legendController: {
-      updateSave: value => { assert.equal(value, save); order.push("save"); },
+      updateSave(value) { assert.equal(value, save); order.push("save"); return this.snapshot(); },
       snapshot: () => { order.push("snapshot"); return { status: "ready", targets: [], results: {} }; },
     },
     recommendModel: () => ({ tab: "candy", status: "idle" }),
@@ -513,6 +513,41 @@ test("wiring：队伍标签各自恢复滚动位置与详情状态", () => {
   context.renderRecommend(save);
   assert.equal(details.open, true);
   assert.equal(slot.scrollTop, 42);
+});
+
+test("wiring：图鉴直达巡猎设置基础形态，返回图鉴保留位置和上游任务", () => {
+  const view = { scrollTop: 84, querySelector: () => null };
+  const context = vm.createContext({
+    screen: "dex", questReturn: { questId: "missing" }, huntReturn: null, pokemonData: { 1: {} },
+    shadow: { querySelector: () => view }, CSS: { escape: value => value },
+    setHuntTarget(id) { context.id = id; },
+    showScreen(next) { context.screen = next; view.scrollTop = 0; context.questReturn = null; },
+  });
+  vm.runInContext(content.slice(content.indexOf("function openDexFor("), content.indexOf("// ---- 游走挂机")), context);
+  context.openHuntFromDex({ dataset: { dexHunt: "1" }, closest: () => ({ dataset: { dexAction: "species:3" } }) });
+  assert.equal(context.id, 1);
+  assert.equal(context.screen, "hunt");
+  context.backFromAssistant();
+  assert.equal(context.screen, "dex");
+  assert.equal(view.scrollTop, 84);
+  assert.equal(context.questReturn.questId, "missing");
+});
+
+test("wiring：首页直达六个玩法，未读任务优先定位，其他情况只打开对应页面", () => {
+  const calls = [];
+  const context = vm.createContext({
+    teamJobCenter: { forTab: tab => tab === "league" ? { id: "result", seen: false } : null },
+    focusTeamJob(id) { calls.push(id); }, showScreen(screen) { calls.push([screen, context.recommendTab]); },
+    recommendTab: "candy",
+  });
+  const start = content.indexOf("function openTeamShortcut(");
+  assert.ok(start > 0);
+  vm.runInContext(content.slice(start, content.indexOf("\n  function ", start + 1)), context);
+  for (const tab of ["candy", "bloc", "under", "legend", "league", "tower"]) {
+    context.openTeamShortcut(tab);
+    assert.deepEqual(calls.pop(), tab === "league" ? "result" : ["recommend", tab]);
+  }
+  assert.match(content, /data-team-shortcut=/);
 });
 
 test("wiring：从任务查看缺少的宝可梦后回到原任务与视口位置", () => {
@@ -691,6 +726,25 @@ test("wiring：任务查看回到对应地区并展开结果", async () => {
   assert.equal(details.open, true);
   assert.equal(details.scrolled, true);
   assert.equal(center.get(job.id).seen, true);
+});
+
+test("wiring：返回助手首页时焦点回到刚才使用的功能", () => {
+  let focused;
+  const context = vm.createContext({
+    shadow: { querySelector: selector => ({
+      classList: { toggle() {} }, dataset: {}, setAttribute() {}, focus() { focused = selector; },
+    }) },
+    recommendTab: "candy", huntReturn: null, rememberRecommendPosition() {}, stopRecommendSpinner() {}, hideRecommendToast() {},
+    closeTeamFillDialog() {}, unpinAndHide() {}, render() {}, undergroundPanelOpen: () => false,
+    renderQuest() {}, readSave() {}, bgSupported: () => false, applyPanelSize() {}, applyAssistantPosition() {},
+  });
+  const start = content.indexOf("function showScreen(");
+  vm.runInContext(content.slice(start, content.indexOf("\n  function ", start + 1)), context);
+  for (const screen of ["recommend", "hunt", "quest", "loop", "dex", "roam", "eggs", null]) {
+    context.screen = screen;
+    context.showScreen("menu");
+    assert.equal(focused, `[data-act="show-${screen || "eggs"}"]`);
+  }
 });
 
 test("wiring：显式取消传说扫描与离开传说标签是独立操作", () => {
@@ -932,7 +986,7 @@ test("wiring：切入计算中的传说标签停止旋转，重复渲染也不�
     shadow: { querySelector: () => slot },
     components: { recommendPanel: model => `${model.tab}:${model.status}` },
     recommendModel: () => ({ tab: "candy", status: "computing" }),
-    legendController: { updateSave: () => {}, snapshot: () => ({ status: "computing" }) },
+    legendController: { updateSave: () => ({ status: "computing" }) },
     startRecommendSpinner: () => { starts++; spinning = true; },
     stopRecommendSpinner: () => { spinning = false; },
     updateTeamActivity() {},
@@ -1030,7 +1084,7 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
       matchesRegion: (target, region) => !region || region === "all"
         ? target?.region !== "mega" : target?.region === region,
       targets: () => [
-        { zone: 250, nextTier: 2, boss: 250, open: false, reason: "time-window" },
+        { zone: 250, nextTier: 2, maxTier: 6, boss: 250, open: false, reason: "time-window" },
         { zone: 249, nextTier: 1, boss: 249, open: false, reason: "elite-locked" },
         { zone: 382, nextTier: 1, boss: 382, open: true },
         { zone: 386, nextTier: 1, boss: null, open: false, reason: "form-pending" },
@@ -1080,13 +1134,13 @@ test("wiring：传说预览以一个批次覆盖时间关闭和入口未解锁�
   assert.equal(Object.hasOwn(results[382], "current"), false);
   assert.equal(Object.hasOwn(progress.find(({ rows }) => rows?.[250]).rows[250], "current"), false);
   assert.deepEqual(progress.flatMap(({ event }) => event.done == null ? [] : [event.done]), [0, 1, 2, 3]);
-  await assert.rejects(context.computeLegendZone(save, 250, 3, settings, () => {}, { ...options, action: "evaluate" }), /当前不可用/);
+  await assert.rejects(context.computeLegendZone(save, 250, 7, settings, () => {}, { ...options, action: "evaluate" }), /当前不可用/);
 
   for (const action of ["evaluate", "recommend"]) {
-    await context.computeLegendZone(save, 250, 1, settings, () => {}, { ...options, action });
+    await context.computeLegendZone(save, 250, 6, settings, () => {}, { ...options, action });
   }
   assert.deepEqual(requests.slice(1).map(({ request }) => Array.from(request.zones, ({ zone, tier, teams }) => [zone, tier, teams.length])), [
-    [[250, 1, 1]], [[250, 1, 0]],
+    [[250, 6, 1]], [[250, 6, 0]],
   ]);
   assert.equal(requests[2].request.zones[0].generate, "client");
 });
@@ -1280,14 +1334,36 @@ test("wiring：Mega 周本任务使用中文地区标签", () => {
   assert.equal(context.teamScopeLabel({ region: "johto" }), "城都");
 });
 
+test("wiring：Mega 周本读取 Raid 的当期和预告 Boss", () => {
+  let active = true;
+  let preview = null;
+  const raid = { querySelector(selector) {
+    if (selector === "[data-mr-tease]") return preview;
+    if (selector === ".rh-hb.mr:not(.next) img.mr-boss") {
+      return { getAttribute: () => "assets/pokemon/art/73801.gif" };
+    }
+    return null;
+  } };
+  const context = vm.createContext({
+    document: { querySelector: selector => active && selector === "#screen-raid.active" ? raid : null },
+    self: { PokecatchBattleData: require("../battle-data.js") },
+  });
+  vm.runInContext(content.slice(content.indexOf("function isMegaZone("), content.indexOf("async function openMegaRaidDetails(")), context);
+  assert.deepEqual({ ...context.readMegaRaidAnnouncement() }, { zone: 73801, upcoming: false });
+  preview = { dataset: { mrTease: "73821" } };
+  assert.deepEqual({ ...context.readMegaRaidAnnouncement() }, { zone: 73821, upcoming: true });
+  active = false;
+  assert.equal(context.readMegaRaidAnnouncement(), null);
+});
+
 test("wiring：传说渲染使用已过滤目标并显示 Mega 周本地区选项", () => {
   const targets = [{ zone: 71501, region: "mega" }];
   let model;
   const context = vm.createContext({
     shadow: { querySelector: () => ({ hidden: false }) },
     recommendTab: "legend",
-    legendController: { updateSave() {}, snapshot: () => ({ targets, settings: { region: "mega" } }) },
-    legendTiers: {}, dexRegions: { johto: "城都" },
+    legendController: { updateSave: () => ({ targets, settings: { region: "mega" } }) },
+    legendTiers: {}, dexRegions: { johto: "城都" }, readMegaRaidAnnouncement: () => null,
     teamJobCenter: { snapshot: () => ({ jobs: [] }) },
     components: { recommendPanel: value => { model = value; return ""; } },
     lastRecommendHtml: "", stopRecommendSpinner() {},
@@ -1303,7 +1379,7 @@ test("wiring：传说渲染使用已过滤目标并显示 Mega 周本地区选�
 });
 
 test("wiring：只评估过当前队的传说区域仍会扫描并保留当前队", async () => {
-  const targets = () => [{ zone: 250, boss: 250, nextTier: 1 }];
+  const targets = () => [{ zone: 250, boss: 250, nextTier: 1, maxTier: 6 }];
   const team = [{ uid: "starter" }];
   const requests = [];
   const context = legendScanContext({
@@ -1322,7 +1398,8 @@ test("wiring：只评估过当前队的传说区域仍会扫描并保留当前�
   const scan = await controller.scan();
   assert.equal(scan.results[250].current.wins, 7);
   assert.equal(scan.results[250].teams[0].wins, 9);
-  await controller.scan();
+  assert.equal(scan.cached, undefined);
+  assert.equal((await controller.scan()).cached, true);
   assert.deepEqual(requests, ["evaluate", "client"]);
 });
 
@@ -1390,9 +1467,9 @@ function leagueScanContext(overrides = {}) {
     applyUndergroundResponse: () => {},
     leagueModel: {
       targets: () => [
-        { zone: "kanto", region: "kanto", nextTier: 1, members: Array(5).fill({}) },
-        { zone: "unova", region: "unova", nextTier: 2, members: Array(6).fill({}) },
-        { zone: "kalos", region: "kalos", nextTier: 5, complete: true, members: Array(5).fill({}) },
+        { zone: "kanto", region: "kanto", nextTier: 1, maxTier: 5, members: Array(5).fill({}) },
+        { zone: "unova", region: "unova", nextTier: 2, maxTier: 5, members: Array(6).fill({}) },
+        { zone: "kalos", region: "kalos", nextTier: 5, maxTier: 5, complete: true, members: Array(5).fill({}) },
       ],
       currentTeam: () => ({ team: [{ uid: "starter" }], source: "active", warnings: ["removed"] }),
     },
@@ -1515,7 +1592,7 @@ test("wiring：联盟单区评估只发送当前队，推荐按 clears 和血量
   assert.equal(recommended.teams.length, 1);
   assert.equal(recommended.teams[0].order[0], "fast");
   assert.equal(Object.hasOwn(recommended, "current"), false);
-  await assert.rejects(context.computeLeagueRegion({}, "kanto", 2, leagueSettings, () => {},
+  await assert.rejects(context.computeLeagueRegion({}, "kanto", 6, leagueSettings, () => {},
     { ...leagueOptions(), action: "evaluate" }), /当前不可用/);
   await assert.rejects(context.computeLeagueRegion({}, "missing", 1, leagueSettings, () => {},
     { ...leagueOptions(), action: "recommend" }), /当前不可用/);
@@ -1551,20 +1628,18 @@ test("wiring：手动联盟扫描重算已有推荐的地区，按地区发布�
   assert.equal(fixture.requests.length, count);
 });
 
-test("wiring：联盟仅允许在下一阶发起单区模拟", async () => {
+test("wiring：联盟接受任一合法阶，已全通也可单独重测", async () => {
   const { context, requests } = leagueScanContext({
     sendBgMessage: async ({ request }) => ({ ok: true, result: { results: {
-      unova: request.regions[0].generate ? [] : [{ order: ["starter"] }],
+      [request.regions[0].region]: request.regions[0].generate ? [] : [{ order: ["starter"] }],
     } } }),
   });
   for (const action of ["evaluate", "recommend"]) {
-    for (const [region, tier] of [["unova", 1], ["kalos", 5]]) {
-      await assert.rejects(context.computeLeagueRegion({}, region, tier, leagueSettings, () => {},
-        { ...leagueOptions(), action }), /当前不可用/);
+    for (const [region, tier] of [["unova", 1], ["unova", 5], ["kalos", 4]]) {
+      await context.computeLeagueRegion({}, region, tier, leagueSettings, () => {}, { ...leagueOptions(), action });
     }
-    await context.computeLeagueRegion({}, "unova", 2, leagueSettings, () => {}, { ...leagueOptions(), action });
   }
-  assert.deepEqual(requests.map(({ request }) => request.regions[0].tier), [2, 2]);
+  assert.deepEqual(requests.map(({ request }) => request.regions[0].tier), [1, 5, 4, 1, 5, 4]);
 });
 
 test("wiring：联盟请求检查安装与结果格式，取消后忽略晚到结果与进度", async () => {
@@ -1636,11 +1711,10 @@ function leagueControllerContext(stored = {}, overrides = {}, existingContext) {
   return { context, controller: context.controller };
 }
 
-test("wiring：同一范围连续手动刷新发起原生推荐请求并保留当前队评估", async () => {
+test("wiring：四天王重复扫描复用当前阶，通关后只计算新的阶数", async () => {
   let save = { adv: { unlocked: 1000, badges: ["Forêt"] }, team: ["starter"],
     mons: [{ uid: "starter", id: 445, level: 100 }] };
   let generated = 0;
-  const partials = [];
   const fixture = leagueScanContext({
     leaguePanelOpen: () => true,
     readSave: () => save,
@@ -1657,28 +1731,23 @@ test("wiring：同一范围连续手动刷新发起原生推荐请求并保留�
   const { controller } = leagueControllerContext({}, {
     computeLeagueScan: context.computeLeagueScan,
     computeLeagueRegion: context.computeLeagueRegion,
-    renderLeagueIfOpen: () => { if (context.controller) partials.push(context.controller.snapshot()); },
   }, context);
   controller.setRegion("unova");
   controller.updateSave(save);
   await context.refreshLeague();
   await controller.evaluate("unova", 1);
-  partials.length = 0;
   await context.refreshLeague();
   assert.deepEqual(requests.map(({ request }) => Array.from(request.regions, ({ region, tier, generate }) =>
-    [region, tier, generate])), [[["unova", 1, "client"]], [["unova", 1, undefined]], [["unova", 1, "client"]]]);
+    [region, tier, generate])), [[["unova", 1, "client"]], [["unova", 1, undefined]]]);
   const refreshed = controller.snapshot().resultsByTier.unova[1];
-  assert.equal(refreshed.teams[0].order[0], "recommend-2");
+  assert.equal(refreshed.teams[0].order[0], "recommend-1");
   assert.equal(refreshed.current.order[0], "starter");
-  const partial = partials.find(snapshot => snapshot.status === "computing"
-    && snapshot.results.unova?.teams?.[0]?.order[0] === "recommend-2");
-  assert.equal(partial?.results.unova.current.order[0], "starter");
   await controller.evaluate("unova", 1);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
   save = { ...save, eliteLeague: { unova: { t: 1 } } };
   await context.refreshLeague();
-  assert.equal(requests[3].request.regions[0].tier, 2);
-  assert.equal(controller.snapshot().resultsByTier.unova[1].teams[0].order[0], "recommend-2");
+  assert.equal(requests[2].request.regions[0].tier, 2);
+  assert.equal(controller.snapshot().resultsByTier.unova[1].teams[0].order[0], "recommend-1");
 });
 
 test("wiring：联盟控制器隔离设置并限制种子和候选数", async () => {
@@ -1754,10 +1823,8 @@ test("wiring：联盟缓存保留完整 runs，种子变化重算，模拟环境
   assert.equal(calls, 2);
   for (const save of [
     { eliteLeague: { unova: { t: 1 } } },
-    { adv: { league: { reg: "unova", team: ["new"] } } },
+    { adv: { league: { reg: "unova", tier: 2, team: ["new"] } } },
     { adv: { badges: ["Forêt"] } },
-    { adv: { paidLeaders: { "13:1": true } } },
-    { roam: { at: { 1: { until: 1 } } } },
     { travel: { to: ["johto"] } },
   ]) {
     assert.equal(restored.updateSave(baseSave).stale, false);
@@ -1790,7 +1857,7 @@ test("wiring：联盟渲染实时队伍与警告且刷新隔离，不自动扫�
       querySelector: () => null, querySelectorAll: () => [], innerHTML: "", scrollTop: 0,
     }) },
     leagueController: {
-      updateSave: () => {}, scan: async () => { scans++; return { status: "ready" }; },
+      updateSave() { return this.snapshot(); }, scan: async () => { scans++; return { status: "ready" }; },
       evaluate: async (region, tier) => { actions.push(["evaluate", region, tier]); return { status: "ready" }; },
       recommend: async (region, tier) => { actions.push(["recommend", region, tier]); return { status: "ready" }; },
       snapshot: () => ({ status: "computing", settings: { region: "unova" }, targets: [{ region: "kanto" }, { region: "unova" }] }),
@@ -1955,4 +2022,23 @@ test("wiring：缺少当前游戏脚本时进入自动准备状态，失败后�
   status = { ok: true, installed: true, progress: true, ready: false };
   await context.refreshUndergroundSetup();
   assert.equal(context.undergroundSetupState, "check");
+});
+
+test("地下单槽快速预览保留相同输入的完整结果，换 Box 后重新发起短算", async () => {
+  const { context } = undergroundJobContext();
+  context.self.PokecatchUndergroundRequest = require("../underground-request.js");
+  const save = { mons:[{ id:1, uid:"synthetic", level:100, rank:0 }] };
+  context.readSave = () => save;
+  const calls = [];
+  context.simulationClientOf = () => ({ request:async ({ request }) => {
+    calls.push(!!request.preview);
+    return { ok:true, result:{ theme:"flooded", preview:!!request.preview, seeds:Array(request.preview ? 5 : 40) } };
+  } });
+  await context.predictUnderground();
+  await context.predictUnderground(true);
+  assert.equal(context.undergroundReport.result.seeds.length,40);
+  save.mons[0].rank = 1;
+  await context.predictUnderground(true);
+  assert.deepEqual(calls,[false,true]);
+  assert.equal(context.undergroundReport.result.seeds.length,5);
 });

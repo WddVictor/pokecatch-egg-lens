@@ -1,12 +1,13 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./team-rules.js"), require("./save-signature.js"));
+    module.exports = factory(require("./team-rules.js"), require("./save-signature.js"), require("./training.js"));
   } else {
-    root.PokecatchRecommend = factory(root.PokecatchTeamRules, root.PokecatchSaveSignature);
+    root.PokecatchRecommend = factory(root.PokecatchTeamRules, root.PokecatchSaveSignature, root.PokecatchTraining);
   }
-})(typeof self !== "undefined" ? self : this, function (teamRules, signatures) {
+})(typeof self !== "undefined" ? self : this, function (teamRules, signatures, trainingTools) {
   const CANDY_SIZE = 6;
   const CANDY_FLOORS = 20;
+  const TRAINING_BATCH_SIZE = 64;
 
   function create({ data, battle, regions, gameBuild = () => null }) {
     const cfg = data.config;
@@ -17,6 +18,8 @@
     const keyOfInputs = inputs => JSON.stringify(inputs, signatures.sortKeys);
     const candidateCache = new Map();
     const battleCache = new Map();
+    const candyWindowCache = new Map();
+    const candyScoreCache = new Map();
 
     function memo(cache, limit, build, inputs, compute) {
       if (!build) return compute();
@@ -33,7 +36,7 @@
       return value;
     }
 
-    function candidateKey(pool, memberKey = member => keyOfInputs(mon(member))) {
+    function candidateKey(pool, memberKey) {
       return pool.map(memberKey).sort();
     }
 
@@ -95,9 +98,9 @@
       return (Array.isArray(uids) ? uids : []).map((uid) => byUid.get(uid)).filter(Boolean).slice(0, size);
     }
 
-    function candyFloors(save, context) {
-      const cap = maxDex(save);
+    function candyFloors(context, cap) {
       const floors = [];
+      const enemies = new Map();
       for (let offset = 0; offset < CANDY_FLOORS; offset++) {
         const number = (Number(context.floor) || 1) + offset;
         if (number % (data.candyRun?.STEP || 5) === 0) continue;
@@ -107,62 +110,95 @@
         for (const id of floor.team) {
           const entry = dex[id];
           if (!entry) continue;
-          floors.push({
-            mon: { id, level: floor.level, rank: floor.rank, statMult: floor.statMult },
-            types: entry.types,
-            weight,
-          });
+          const key = JSON.stringify([id, floor.level, floor.rank, floor.statMult]);
+          if (!enemies.has(key)) enemies.set(key, { id, level: floor.level, rank: floor.rank, statMult: floor.statMult });
+          floors.push({ mon: enemies.get(key), weight });
         }
       }
       return floors;
     }
 
-    function matchupScore(mon, enemy) {
-      const enemyMon = enemy.mon;
-      const enemyTypes = enemy.types || dex[enemyMon.id]?.types || [];
-      const ownTypes = dex[mon.id]?.types || [];
-      const own = battle.statsOf(mon);
-      const foe = battle.statsOf(enemyMon);
-      const attack = battle.bestMoveAgainst(mon, enemyTypes);
-      const counter = battle.bestMoveAgainst(enemyMon, ownTypes);
-      const stab = ownTypes.includes(attack.type) ? 1.5 : 1;
-      const effect = battle.typeMultiplier(attack.type, enemyTypes);
-      const offense = attack.power * (attack.acc / 100) * Math.max(0, effect) * stab *
-        (attack.cat === "phys" ? own.atk : own.spa) /
-        Math.max(1, attack.cat === "phys" ? foe.def : foe.spd);
-      const incomingStab = enemyTypes.includes(counter.type) ? 1.5 : 1;
-      const incomingEffect = battle.typeMultiplier(counter.type, ownTypes);
-      const threat = counter.power * (counter.acc / 100) * Math.max(0, incomingEffect) * incomingStab *
-        (counter.cat === "phys" ? foe.atk : foe.spa) /
-        Math.max(1, counter.cat === "phys" ? own.def : own.spd);
-      return offense / Math.max(1, battle.maxHp(enemyMon)) -
-        threat / Math.max(1, battle.maxHp(mon)) * 0.35 +
-        Math.max(-1, Math.min(1, (own.spe - foe.spe) / 100)) * 0.05;
-    }
-
-    function candyScorer(build) {
-      if (!build) return matchupScore;
-      const keys = new WeakMap();
-      function keyOfEntity(entity, member = false) {
-        if (!keys.has(entity)) keys.set(entity, keyOfInputs(member ? mon(entity) : entity));
-        return keys.get(entity);
+    function candyFighter(member) {
+      const types = dex[member.id]?.types || [];
+      const stats = battle.statsOf(member);
+      const hp = Math.max(1, battle.maxHp(member));
+      const typeKey = JSON.stringify(types);
+      const attacks = new Map();
+      function damageAgainst(foe) {
+        if (!attacks.has(foe.typeKey)) {
+          const attack = battle.bestMoveAgainst(member, foe.types);
+          const physical = attack.cat === "phys";
+          const stab = types.includes(attack.type) ? 1.5 : 1;
+          const effect = battle.typeMultiplier(attack.type, foe.types);
+          const power = attack.power * (attack.acc / 100) * Math.max(0, effect) * stab *
+            (physical ? stats.atk : stats.spa);
+          attacks.set(foe.typeKey, { power, physical });
+        }
+        const { power, physical } = attacks.get(foe.typeKey);
+        return power / Math.max(1, physical ? foe.stats.def : foe.stats.spd) / foe.hp;
       }
-      return (member, enemy) => memo(battleCache, 4096, build,
-        ["candy", keyOfEntity(member, true), keyOfEntity(enemy.mon), enemy.types], () => matchupScore(member, enemy));
+      return { types, typeKey, stats, hp, damageAgainst };
     }
 
-    function blocPlanner(build, context, shinyBonusOf) {
+    function candyWindow(context, cap) {
+      const floors = candyFloors(context, cap);
+      const foes = new Map();
+      return member => {
+        if (!floors.length) return { score: 0 };
+        const own = candyFighter(member);
+        const matchups = new Map();
+        let score = 0;
+        for (const { mon: enemy, weight } of floors) {
+          if (!matchups.has(enemy)) {
+            if (!foes.has(enemy)) foes.set(enemy, candyFighter(enemy));
+            const foe = foes.get(enemy);
+            const matchup = own.damageAgainst(foe) - foe.damageAgainst(own) * 0.35 +
+              Math.max(-1, Math.min(1, (own.stats.spe - foe.stats.spe) / 100)) * 0.05;
+            matchups.set(enemy, matchup);
+          }
+          score += matchups.get(enemy) * weight;
+        }
+        return { score, lead: matchups.get(floors[0].mon) };
+      };
+    }
+
+    function candyScorer(build, context, cap, memberKey) {
+      const inputs = [context.day, context.type, Number(context.floor) || 1, cap];
+      const evaluate = memo(candyWindowCache, 8, build, inputs, () => candyWindow(context, cap));
+      return member => build
+        ? memo(candyScoreCache, 4096, build, [...inputs, memberKey(member)], () => evaluate(member))
+        : evaluate(member);
+    }
+
+    function blocPlanner(build, context, shinyBonusOf, seed) {
       const keys = new WeakMap();
       const memberKey = member => {
         if (!keys.has(member)) keys.set(member, keyOfInputs([mon(member), shinyBonusOf?.(member)]));
         return keys.get(member);
       };
       const { boss, taste, day } = context;
-      const planOf = (team) => memo(battleCache, 4096, build, ["bloc", boss, taste, day, team.map(memberKey)], () => {
-        const { step, pct, dmg, allKo, items } = battle.blocBossPlan(team, boss, taste, day, shinyBonusOf);
+      const evaluate = (team) => {
+        const { step, pct, dmg, allKo, items } = battle.blocBossPlan(team, boss, taste, day, shinyBonusOf, seed);
         return { step, pct, dmg, allKo, items };
-      });
+      };
+      const planOf = build && seed === undefined
+        ? team => memo(battleCache, 4096, build, ["bloc", boss, taste, day, team.map(memberKey)], () => evaluate(team))
+        : evaluate;
       return { memberKey, planOf };
+    }
+
+    function reuseOrderedPlans(pool, planOf) {
+      const indices = new Map(pool.map((member, index) => [member, index]));
+      const plans = new Map();
+      return team => {
+        const key = team.map(member => indices.get(member)).join(",");
+        const cached = plans.get(key);
+        if (cached) return cached;
+        const plan = planOf(team);
+        if (plans.size >= 16384) plans.delete(plans.keys().next().value);
+        plans.set(key, plan);
+        return plan;
+      };
     }
 
     function reasonFor(mon, context, selected) {
@@ -209,6 +245,52 @@
       return true;
     }
 
+    function canInsert(mons, member, replaced = -1) {
+      const key = keyOf(member);
+      return mons.every((other, index) => index === replaced || (keyOf(other) !== key && !apart(member, other)));
+    }
+
+    function sortByScore(left, right) {
+      return right.score - left.score || left.uid.localeCompare(right.uid);
+    }
+
+    function blocCandidates(pool, scoreOf) {
+      return pool.map(member => ({ uid: member.uid, score: scoreOf(member), member }))
+        .sort(sortByScore).map(row => row.member);
+    }
+
+    function quickBloc(candidates, currentMons, planOf) {
+      function fill(start) {
+        const mons = [...start];
+        const used = new Set(start.map(member => member.uid));
+        for (const member of candidates) {
+          if (mons.length >= BOSS_SIZE) break;
+          if (used.has(member.uid) || !canInsert(mons, member)) continue;
+          mons.push(member);
+          used.add(member.uid);
+        }
+        return mons;
+      }
+
+      const seeds = [fill([])];
+      const currentUids = new Set(currentMons.map(member => member.uid));
+      if (currentMons.length && currentUids.size === currentMons.length && validTeam(currentMons)) {
+        seeds.push(fill(currentMons));
+      }
+      const size = Math.max(...seeds.map(team => team.length));
+      let best = null;
+      for (const team of seeds) {
+        if (!team.length || team.length < size) continue;
+        const middle = Math.ceil(team.length / 2);
+        const orders = [team, team.slice().reverse(), [...team.slice(middle), ...team.slice(0, middle)]];
+        for (const mons of orders) {
+          const plan = planOf(mons);
+          if (!best || betterPlan(plan, best.plan)) best = { mons, plan };
+        }
+      }
+      return best;
+    }
+
     async function optimizeOrder(mons, planOf) {
       let best = { mons: mons.slice(), plan: planOf(mons) };
       let improved = true;
@@ -240,10 +322,9 @@
           const used = new Set(best.mons.map((mon) => mon.uid));
           for (let index = 0; index < candidates.length; index++) {
             const row = candidates[index];
-            if (used.has(row.uid)) continue;
+            if (used.has(row.uid) || !canInsert(best.mons, row, slot)) continue;
             const next = best.mons.slice();
             next[slot] = row;
-            if (!validTeam(next)) continue;
             const plan = planOf(next);
             if (betterPlan(plan, best.plan)) {
               best = await optimizeOrder(next, planOf);
@@ -264,9 +345,8 @@
         for (const state of beam) {
           const used = new Set(state.mons.map((mon) => mon.uid));
           for (const row of candidates) {
-            if (used.has(row.uid)) continue;
+            if (used.has(row.uid) || !canInsert(state.mons, row)) continue;
             const mons = [...state.mons, row];
-            if (!validTeam(mons)) continue;
             next.push({ mons, plan: planOf(mons) });
             if (next.length % 48 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
           }
@@ -285,28 +365,7 @@
       return beam.map((state) => state.mons);
     }
 
-    async function bloc(save, context) {
-      if (!context || !context.day || !context.boss) {
-        return { ok: false, reason: "no-day" };
-      }
-      if (!dex[context.boss] || !battle.bossAt) {
-        return { ok: false, reason: "no-day" };
-      }
-      const pool = candidateMons(save);
-      if (!pool.length) {
-        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
-      }
-
-      const build = gameBuild();
-      const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const { memberKey, planOf } = blocPlanner(build, context, shinyBonusOf);
-      const shortlist = memo(candidateCache, 32, build, ["bloc", context.boss, context.taste, candidateKey(pool, memberKey)],
-        () => pool.map(member => ({ uid: member.uid, score: bossCounter(member, context.boss, shinyBonusOf) }))
-          .sort((left, right) => right.score - left.score || left.uid.localeCompare(right.uid))
-          .slice(0, BOSS_CANDIDATES).map(row => row.uid));
-      const byUid = new Map(pool.map(member => [member.uid, member]));
-      const candidates = shortlist.map(uid => byUid.get(uid));
-      const currentMons = currentTeam(save, "bloc", pool);
+    async function fullBloc(candidates, currentMons, planOf) {
       const seeds = [];
       if (currentMons.length) seeds.push(currentMons);
       const counterSeed = candidates.slice(0, BOSS_SIZE);
@@ -329,6 +388,35 @@
         const optimized = await optimizeRoster(seed.mons, planOf, candidates);
         if (!best || betterPlan(optimized.plan, best.plan)) best = optimized;
       }
+      return best;
+    }
+
+    function validBlocContext(context) {
+      return context?.day && context.boss && dex[context.boss] && battle.bossAt;
+    }
+
+    async function bloc(save, context, { preview = false } = {}) {
+      if (!validBlocContext(context)) return { ok: false, reason: "no-day" };
+      const pool = candidateMons(save);
+      if (!pool.length) {
+        return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
+      }
+
+      const build = gameBuild();
+      const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
+      const { memberKey, planOf: evaluate } = blocPlanner(build, context, shinyBonusOf);
+      const planOf = reuseOrderedPlans(pool, evaluate);
+      const scoreOf = member => bossCounter(member, context.boss, shinyBonusOf);
+      const shortlist = memo(candidateCache, 32, build,
+        [preview ? "bloc-preview" : "bloc", context.boss, context.taste, build && candidateKey(pool, memberKey)],
+        () => {
+          const ranked = blocCandidates(pool, scoreOf);
+          return (preview ? ranked : ranked.slice(0, BOSS_CANDIDATES)).map(member => member.uid);
+        });
+      const byUid = new Map(pool.map(member => [member.uid, member]));
+      const candidates = shortlist.map(uid => byUid.get(uid));
+      const currentMons = currentTeam(save, "bloc", pool);
+      const best = preview ? quickBloc(candidates, currentMons, planOf) : await fullBloc(candidates, currentMons, planOf);
       if (!best) {
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的宝可梦"] };
       }
@@ -342,7 +430,7 @@
       };
       const finalTeam = best.mons.map((mon, index) => ({
         ...candidateInfo(mon),
-        score: bossCounter(mon, context.boss, shinyBonusOf),
+        score: scoreOf(mon),
         reason: reasonOf(mon, index),
       }));
       const warnings = [];
@@ -374,18 +462,19 @@
 
       const build = gameBuild();
       const floor = Number(context.floor) || 1;
-      const result = memo(candidateCache, 32, build, ["candy", context.day, context.type, floor, maxDex(save), candidateKey(pool)],
-        () => selectCandy(pool, context, candyFloors(save, context), candyScorer(build)));
+      const cap = maxDex(save);
+      const keys = build ? new Map(pool.map(member => [member, keyOfInputs(mon(member))])) : null;
+      const memberKey = member => keys.get(member);
+      const result = memo(candidateCache, 32, build,
+        ["candy", context.day, context.type, floor, cap, build && candidateKey(pool, memberKey)],
+        () => selectCandy(pool, context, candyScorer(build, context, cap, memberKey)));
       return { ...result, context: { ...context, floor } };
     }
 
-    function selectCandy(pool, context, floors, scoreOf) {
+    function selectCandy(pool, context, scoreOf) {
       const size = data.candyRun?.TEAM || CANDY_SIZE;
-      const scored = pool.map((mon) => {
-        const score = floors.reduce((total, enemy) =>
-          total + scoreOf(mon, enemy) * enemy.weight, 0);
-        return { ...candidateInfo(mon), score, source: mon };
-      }).sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
+      const scored = pool.map(member => ({ ...candidateInfo(member), ...scoreOf(member), source: member }))
+        .sort(sortByScore);
 
       const picked = [];
       for (const row of scored) {
@@ -394,10 +483,8 @@
         if (picked.some((team) => apart(team.source, row.source))) continue;
         picked.push(row);
       }
-      if (floors.length) {
-        const lead = floors[0];
-        picked.sort((a, b) => scoreOf(b.source, lead) - scoreOf(a.source, lead) ||
-          a.uid.localeCompare(b.uid));
+      if (picked[0]?.lead !== undefined) {
+        picked.sort((left, right) => right.lead - left.lead || left.uid.localeCompare(right.uid));
       }
       const team = picked.map((row, index) => ({
         ...row,
@@ -410,7 +497,7 @@
       }
       return {
         ok: true,
-        team: team.map(({ source, ...row }) => row),
+        team: team.map(({ source, lead, ...row }) => row),
         order: team.map((row) => row.uid),
         score: team.reduce((total, row) => total + row.score, 0),
         warnings,
@@ -418,15 +505,112 @@
       };
     }
 
+    async function yieldTraining(signal) {
+      signal?.throwIfAborted();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal?.throwIfAborted();
+    }
+
+    async function shortlistTraining(mons, { tiers, tierOf, signal, score }) {
+      const scores = { level: new WeakMap(), rank: new WeakMap() };
+      for (let start = 0; start < mons.length; start += TRAINING_BATCH_SIZE) {
+        await yieldTraining(signal);
+        // Apply the shared filters while scoring batches. Rank the scores together
+        // so copies of a species in different batches compete for the same slot.
+        trainingTools.shortlist(mons.slice(start, start + TRAINING_BATCH_SIZE), {
+          tiers,
+          tierOf,
+          limit: 0,
+          score(projected, kind, original) {
+            const value = score(projected);
+            scores[kind].set(original, value);
+            return value;
+          },
+        });
+      }
+      return trainingTools.shortlist(mons, {
+        score: (_projected, kind, original) => scores[kind].get(original),
+      });
+    }
+
+    function localScores(scoreOf) {
+      const scores = new WeakMap();
+      return member => {
+        if (!scores.has(member)) scores.set(member, scoreOf(member));
+        return scores.get(member);
+      };
+    }
+
+    function unavailableTraining(reason) {
+      return { ok: false, reason, base: null, n: 1, level: [], rank: [], counts: { level: 0, rank: 0 } };
+    }
+
+    function candyTraining(save, context) {
+      const scoreOf = localScores(candyWindow(context, maxDex(save)));
+      return {
+        score: member => scoreOf(member).score,
+        evaluate: roster => roster.length ? selectCandy(roster, context, scoreOf).score : null,
+      };
+    }
+
+    function blocTraining(save, context) {
+      const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
+      const score = localScores(member => bossCounter(member, context.boss, shinyBonusOf));
+      // Pair the random draws across the baseline and every hypothetical lineup.
+      const seed = `bloc-training|${context.day}|${context.boss}|${context.taste}`;
+      const { planOf } = blocPlanner(null, context, shinyBonusOf, seed);
+      return {
+        score,
+        evaluate(roster) {
+          const currentMons = currentTeam(save, "bloc", roster);
+          const ranked = blocCandidates(roster, score);
+          const best = quickBloc(ranked, currentMons, reuseOrderedPlans(roster, planOf));
+          if (!best) return null;
+          const { plan } = best;
+          const { step, pct, label } = makePrediction(plan, context);
+          return { value: step + (1 - plan.pct), step, pct, label };
+        },
+      };
+    }
+
+    async function training(save, tab, context, { tiers, tierOf = () => undefined, signal, onProgress } = {}) {
+      signal?.throwIfAborted();
+      if (tab === "candy") {
+        if (!context?.day || !context.type) return unavailableTraining("no-day");
+        if (save?.candy?.run) return unavailableTraining("run-active");
+      } else if (tab !== "bloc" || !validBlocContext(context)) {
+        return unavailableTraining("no-day");
+      }
+      const mons = eligible(save).filter(member => typeof member.uid === "string" && member.uid);
+      const pool = mons.filter(member => Number(member.level) === 100);
+      const mode = tab === "candy" ? candyTraining(save, context) : blocTraining(save, context);
+      const plan = await shortlistTraining(mons, { tiers, tierOf, signal, score: mode.score });
+      return trainingTools.compare(plan, {
+        n: 1,
+        signal,
+        onProgress,
+        async evaluate(replacement) {
+          await yieldTraining(signal);
+          if (!replacement) {
+            for (let index = 0; index < pool.length; index++) {
+              if (index && index % TRAINING_BATCH_SIZE === 0) await yieldTraining(signal);
+              mode.score(pool[index]);
+            }
+          }
+          const roster = replacement ? [...pool.filter(member => member.uid !== replacement.uid), replacement] : pool;
+          return mode.evaluate(roster);
+        },
+      });
+    }
+
     function currentCandy(save, context) {
       if (!context?.day || !context.type) return { ok: false, reason: "no-day" };
       const team = currentTeam(save, "candy");
       if (!team.length) return { ok: false, reason: "no-team", team: [], score: 0 };
-      const floors = candyFloors(save, context);
-      const scoreOf = candyScorer(gameBuild());
-      const rows = team.map((mon) => ({
-        ...candidateInfo(mon),
-        score: floors.reduce((total, enemy) => total + scoreOf(mon, enemy) * enemy.weight, 0),
+      const scoreOf = candyScorer(gameBuild(), context, maxDex(save), member => keyOfInputs(mon(member)));
+      const rows = team.map((member) => ({
+        ...candidateInfo(member),
+        score: scoreOf(member).score,
       }));
       return {
         ok: true,
@@ -453,8 +637,7 @@
     }
 
     function currentBloc(save, context) {
-      if (!context?.day || !context.boss) return { ok: false, reason: "no-day" };
-      if (!dex[context.boss] || !battle.bossAt) return { ok: false, reason: "no-day" };
+      if (!validBlocContext(context)) return { ok: false, reason: "no-day" };
       const team = currentTeam(save, "bloc");
       if (!team.length) return { ok: false, reason: "no-team", team: [] };
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
@@ -481,6 +664,7 @@
       candidateMons,
       candy,
       bloc,
+      training,
       current,
       currentTeam,
       maxDex,

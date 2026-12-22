@@ -147,6 +147,26 @@ test("growth plan recommends hard gates and renders a brief report", () => {
   assert.match(markdown, /攻略/);
 });
 
+test("elite league progress counts guide regions and skips tier I advice when cleared", () => {
+  const save = syntheticSave();
+  save.eliteLeague = {
+    kanto: { t: 1 },
+    johto: { t: 5 },
+    hoenn: { t: 2 },
+    sinnoh: { t: 1 },
+    unova: { t: 2 },
+    kalos: { t: 1 },
+  };
+  const plan = buildPlan(save, ROUTE);
+  assert.equal(plan.milestones.leagueTiers, 11);
+  const step = plan.nextSteps.find((entry) => entry.title.includes("精英联盟"));
+  assert.ok(step);
+  assert.equal(step.title.includes("I 阶"), false);
+  assert.match(step.detail, /I 阶已全通/);
+  assert.match(step.detail, /关都 II/);
+  assert.match(step.detail, /神奥 II/);
+});
+
 test("guide fingerprint ignores minified names but catches data changes", () => {
   const original = '__name:"GrowthRouteView" var A="章节"; let n=31; "__name:"Next"';
   const renamed = '__name:"GrowthRouteView" var B="章节"; let q=31; "__name:"Next"';

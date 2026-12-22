@@ -1,5 +1,5 @@
 // Generated from the local PokeCatch client by dev/extract-dex-sources.cjs.
-// Client SHA-256 4fd8e4e847eae23cf04ca4d854475bc92ec3e96cc3a123debaaf6334573f11c5; zh-Hans SHA-256 0c72ec696ea0fc1c4aedeaa71718114cd754a20e54748cc7687337fdba937abe.
+// Client SHA-256 34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919; zh-Hans SHA-256 d66374e36884fcbddfdf866ff2110e40456690c71da853dd9e24d7723142594e.
 (function (root) {
   const data = {
     chapters: [

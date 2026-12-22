@@ -5,6 +5,8 @@ const { createHash } = require("node:crypto");
 const { tmpdir, endianness } = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { createHook } = require("node:async_hooks");
+const { Worker } = require("node:worker_threads");
 const requestShape = require("../underground-request.js");
 
 const cli = path.join(__dirname, "../underground-predictor/predict.mjs");
@@ -133,15 +135,16 @@ test("模拟快照保留联动地区结构、孵育个体图鉴字段和形态�
   assert.equal(requestShape.snapshot(save).trainer, undefined);
 });
 
-test("一键填入只允许仍然空闲、条件未变且没有个体冲突的原目标槽", () => {
+test("地下队伍允许填入主题已变的空闲槽，仍检查个体与草稿冲突", () => {
   const uids = ["a", "b", "c"];
   const slot = { bay: 1, theme: "volcanic", start: 25, team: uids.map(uid => ({ uid })) };
   const save = { mons: uids.map(uid => ({ uid })), under: { extra: 2, next: { 1: "volcanic" } },
     eventTeams: { "under:1": ["old"] } };
   const when = Date.parse("2026-12-10T01:00:00+08:00");
-  const check = (start = 25) => requestShape.fillBlock(save, slot, start, when);
+  const check = () => requestShape.fillBlock(save, slot, when);
   assert.equal(check(), null);
-  assert.match(check(1), /起始层/);
+  save.under.next[1] = "dark";
+  assert.equal(check(), null);
   save.eventTeams["under:2"] = ["a"];
   assert.match(check(), /槽位 3/);
   delete save.eventTeams["under:2"];
@@ -206,6 +209,154 @@ test("单槽求解优先使用批量模拟", async (t) => {
   assert.ok(batches.some(batch => batch.count === data.seeds));
   assert.ok(batches.some(batch => batch.uids.join(",") === "mon-7,mon-25,mon-4"));
   assert.equal(result.recommended.floors.length, data.seeds);
+});
+
+test("单槽筛选只检查一次同一个队伍前缀，仍筛选 48 支队伍", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  data.save.mons = Array.from({ length: 24 }, (_, index) => ({ id: 1, uid: "candidate-" + index, level: 100 }));
+  delete data.currentTeam;
+  const request = normalizeRequest(data, require("../save-wire.js"), requestShape);
+  const engine = loadEngine(bundle, request);
+  const holdsOne = engine.game.Game.holdsOne;
+  let checks = 0;
+  engine.game.Game.holdsOne = (...args) => {
+    checks++;
+    return holdsOne(...args);
+  };
+  const result = await solve(request, engine);
+  assert.equal(result.teamsScreened, 48);
+  assert.deepEqual(result.recommended.floors, Array.from({ length: 10 }, (_, index) =>
+    29 + index + new Date(data.asOf).getHours()));
+  assert.equal(checks, 2299);
+});
+
+test("剩余槽位共享相同属性的筛选评分，并细化完整的四槽方案", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  data.save.mons = [1, 4, 7, 25, 150, 151, 152, 153, 154, 155, 156, 157]
+    .map(id => ({ id, uid: "candidate-" + id, level: 100 }));
+  Object.assign(data.save.under, { best: 100, extra: 3, next: ["volcanic", "crystal", "dark", "flooded"] });
+  const request = normalizeRequest({ mode: "remaining", save: data.save, asOf: data.asOf, seeds: 24 },
+    require("../save-wire.js"), requestShape);
+  const engine = loadEngine(bundle, request);
+  const statsOf = engine.game.Game.statsOf;
+  let ratings = 0;
+  engine.game.Game.statsOf = mon => {
+    ratings++;
+    return statsOf(mon);
+  };
+  const result = await solve(request, engine);
+  assert.equal(result.plan.slots.length, 4);
+  assert.deepEqual(result.plan.slots.map(slot => slot.floors.length), [24, 24, 24, 24]);
+  assert.equal(ratings, 12);
+});
+
+test("工作线程按顺序分批返回逐局层数，减少消息数量", { timeout: 5000 }, async (t) => {
+  const { app, data } = fixture(t);
+  const { normalizeRequest } = await import("../underground-predictor/solver.mjs");
+  const request = normalizeRequest(data, require("../save-wire.js"), requestShape);
+  const seeds = Array.from({ length: 24 }, (_, index) => "trial-" + (index + 1)).reverse();
+  const worker = new Worker(path.join(__dirname, "../underground-predictor/simulation-pool.mjs"), {
+    workerData: { bundle: app, request: { save: request.save, asOf: request.asOf }, withLoot: false },
+  });
+  t.after(() => worker.terminate());
+  const { messages, floors } = await new Promise((resolve, reject) => {
+    let messages = 0;
+    const floors = [];
+    worker.on("error", reject);
+    worker.on("message", message => {
+      if (message.error) return reject(new Error(message.error));
+      messages++;
+      floors.push(...(message.runs ?? [message.run]));
+      if (floors.length === seeds.length) resolve({ messages, floors });
+    });
+    worker.postMessage({ uids: data.currentTeam, theme: data.theme, start: data.start, seeds });
+  });
+  assert.deepEqual(floors, seeds.map(seed => 37 + new Date(data.asOf).getHours() + Number(seed.slice(6))));
+  assert.ok(messages <= 12, "received " + messages + " messages for 24 trials");
+});
+
+test("地下长批次分发给多个线程并按输入顺序合并结果", async (t) => {
+  const { app, data } = fixture(t);
+  const { normalizeRequest } = await import("../underground-predictor/solver.mjs");
+  const { createSimulationPool } = await import("../underground-predictor/simulation-pool.mjs");
+  const request = normalizeRequest(data, require("../save-wire.js"), requestShape);
+  const pool = createSimulationPool(3, app, request);
+  t.after(() => pool.close());
+  const team = data.save.mons.filter(mon => data.currentTeam.includes(mon.uid));
+  const seeds = Array.from({ length: 14 }, (_, index) => "trial-" + index);
+  let workers = 0;
+  let completed = 0;
+  const hook = createHook({ init(_id, type) { if (type === "WORKER") workers++; } }).enable();
+  try {
+    const floors = await pool.simulateBatch(team, { key: data.theme }, data.start, seeds, () => { completed++; });
+    assert.equal(workers, 3);
+    assert.equal(completed, seeds.length);
+    const base = data.start + team.reduce((sum, mon) => sum + mon.id, 0) + new Date(data.asOf).getHours();
+    assert.deepEqual(floors, seeds.map((_, index) => base + index));
+  } finally {
+    hook.disable();
+  }
+});
+
+test("工作线程出错前完成的局仍计入进度", async (t) => {
+  const { app, data } = fixture(t);
+  const { normalizeRequest } = await import("../underground-predictor/solver.mjs");
+  const { createSimulationPool } = await import("../underground-predictor/simulation-pool.mjs");
+  const request = normalizeRequest(data, require("../save-wire.js"), requestShape);
+  const pool = createSimulationPool(1, app, request);
+  t.after(() => pool.close());
+  const team = data.save.mons.filter(mon => data.currentTeam.includes(mon.uid));
+  let completed = 0;
+  await assert.rejects(pool.simulateBatch(team, { key: data.theme }, data.start, ["trial-1", "trial-invalid"],
+    () => { completed++; }), /未返回有效层数/);
+  assert.equal(completed, 1);
+});
+
+test("逐局缓存保留旧键和顺序，仅为缺失的局启动工作线程", async (t) => {
+  const { app, data } = fixture(t);
+  const { normalizeRequest } = await import("../underground-predictor/solver.mjs");
+  const { createSimulationPool } = await import("../underground-predictor/simulation-pool.mjs");
+  const { createTrialSimulation } = await import("../underground-predictor/trial-cache.mjs");
+  const team = [{ uid: "first", id: 1, level: 100, statMult: { spa: 2, atk: 1 } }, { uid: "second", id: 4, level: 100 }];
+  data.save.mons.push(...team);
+  const request = normalizeRequest(data, require("../save-wire.js"), requestShape);
+  const pool = createSimulationPool(6, app, request);
+  t.after(() => pool.close());
+  const persisted = [];
+  const entries = [
+    ["7676606f3bb50c6341f22208706bc32147700588f296b715b9dc2dbd25b9156d", 20],
+    ["ac94864d65e034cd9ec4e94f83a1f0adb27f8c090149292b3837f297d15624d8", 22],
+  ];
+  const cached = createTrialSimulation("fixture", entries, pool.simulateBatch, rows => persisted.push(...rows));
+  let workers = 0;
+  const hook = createHook({ init(_id, type) { if (type === "WORKER") workers++; } }).enable();
+  try {
+    const theme = { key: "crystal" };
+    let completed = 0;
+    const tick = () => { completed++; };
+    assert.deepEqual(await cached.simulateBatch(team, theme, 25, ["trial-3", "trial-1"], tick), [22, 20]);
+    assert.equal(workers, 0);
+    assert.deepEqual(cached.stats, { reused: 2, simulated: 0 });
+    const floor = 32 + new Date(data.asOf).getHours();
+    assert.deepEqual(await cached.simulateBatch(team, theme, 25, ["trial-1", "trial-2", "trial-3"], tick), [20, floor, 22]);
+    assert.equal(workers, 1);
+    assert.equal(completed, 5);
+    assert.deepEqual(cached.stats, { reused: 4, simulated: 1 });
+    assert.deepEqual(persisted, [["7687399e8aac5c7419f93b95ed76fdc189c3a75161e7350231a3545cdff0a794", floor]]);
+  } finally {
+    hook.disable();
+  }
+});
+
+test("空的逐局缓存批次无需读取队伍或主题", async () => {
+  const { createTrialSimulation } = await import("../underground-predictor/trial-cache.mjs");
+  const cached = createTrialSimulation("fixture", [], assert.fail, assert.fail);
+  assert.deepEqual(await cached.simulateBatch(null, null, 25, [], assert.fail), []);
+  assert.deepEqual(cached.stats, { reused: 0, simulated: 0 });
 });
 
 test("单槽并行计算与串行结果一致", { skip: process.platform !== "darwin" }, async (t) => {
@@ -548,4 +699,26 @@ test("已安装模拟器只用匹配指纹的官方脚本，校验失败不会�
   assert.equal(readFileSync(file, "utf8"), bundle);
   assert.equal(await prepareBundle(cache, build, download), file);
   assert.deepEqual(requests, [{ url: `https://pokecatch-online.app/bundle/app.${build}.js`, redirect: "error" }]);
+});
+
+test("原生养成使用单独的内存副本，地下预览可给完整评估补局", {
+  skip: process.platform !== "darwin",
+}, (t) => {
+  const { data, app } = fixture(t);
+  const dir = path.dirname(app);
+  const build = createHash("sha256").update(bundle).digest("hex").slice(0, 10);
+  writeFileSync(path.join(dir, `app.${build}.js`), bundle);
+  data.save.mons.push({ id: 151, uid: "mon-151", level: 50 });
+  const request = { ...data, build, progress: true };
+  const training = nativeCacheRun(cli, dir, { ...request, mode:"training", tab:"under", tiers:[] });
+  assert.ok(training.steps.some(p => p.stage === "training"));
+  assert.equal(training.result.level[0]?.uid,"mon-151");
+  assert.equal(training.result.level[0]?.n,5);
+  assert.deepEqual(require("node:fs").readdirSync(dir).filter(f => f.endsWith(".jsonl")),[]);
+  const preview = nativeCacheRun(cli, dir, { ...request, preview:true });
+  assert.equal(preview.result.preview,true);
+  const full = nativeCacheRun(cli, dir, request);
+  assert.ok(full.cache.reused > 0 && full.cache.simulated > 0);
+  assert.equal(full.result.recommended.floors.length,10);
+  assert.equal(full.result.recommended.team.some(m => m.uid==="mon-151"), false);
 });

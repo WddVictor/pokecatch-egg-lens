@@ -136,6 +136,15 @@ function buildRouteFromGuide(guide, taste = null) {
   const start = actions.findIndex((action) => action.uid === stageOne.startActionUid);
   const end = actions.findIndex((action) => action.uid === stageOne.endActionUid);
   if (start < 0 || end < start) throw new Error("无法定位第 1 章动作区间");
+  const eliteLeagueRegions = [
+    ...new Set(
+      actions
+        .filter((action) => action.mode === "league")
+        .map((action) => /^league\/([^/]+)\/\d+$/.exec(action.ref || "")?.[1])
+        .filter(Boolean),
+    ),
+  ];
+  if (!eliteLeagueRegions.length) throw new Error("攻略数据缺少精英联盟地区");
   const tastePairs = { ...(taste?.tastePairs || guide.tastePairs || {}) };
   const ch1Upgrades = actions
     .slice(start, end + 1)
@@ -207,6 +216,7 @@ function buildRouteFromGuide(guide, taste = null) {
     cartridges,
     tastePairs,
     keyCarries,
+    eliteLeagueRegions,
     eliteLeagueTotal: Number(guide.baseline.eliteLeagueTotal),
     bloc: {
       stage: bloc.stage,
@@ -239,6 +249,7 @@ function routeSemantics(route) {
     tastePairs: route.tastePairs || {},
     cartridges: route.cartridges,
     keyCarries: route.keyCarries,
+    eliteLeagueRegions: route.eliteLeagueRegions || [],
     eliteLeagueTotal: route.eliteLeagueTotal,
     bloc: route.bloc,
   };

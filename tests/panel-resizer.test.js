@@ -77,6 +77,19 @@ test("尺寸：键盘方向键调整并保存，Shift 加速", () => {
   assert.equal(model.keyboardResize("hunt", RECT, "Enter", false, VIEWPORT), null);
 });
 
+test("队伍和循环分别记住大小，恢复默认不影响另一页", () => {
+  const storage = memoryStorage();
+  const model = resizer.create({ storage });
+  for (const screen of ["recommend", "loop"]) {
+    assert.deepEqual(model.keyboardResize(screen, RECT, "ArrowRight", false, VIEWPORT), { ...RECT, width: 486 });
+  }
+  const restored = resizer.create({ storage });
+  assert.deepEqual(restored.applySavedSize("recommend", RECT, VIEWPORT), { ...RECT, width: 486 });
+  restored.clearSavedSize("recommend");
+  assert.equal(restored.applySavedSize("recommend", RECT, VIEWPORT), null);
+  assert.deepEqual(restored.applySavedSize("loop", RECT, VIEWPORT), { ...RECT, width: 486 });
+});
+
 test("尺寸：非法和不可用存储回退默认", () => {
   const storage = memoryStorage({
     "pokecatch-egg-lens-panel-size": JSON.stringify({ hunt: { width: 99999, height: 500 }, unknown: { width: 500, height: 500 } }),

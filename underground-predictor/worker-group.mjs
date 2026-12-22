@@ -21,7 +21,7 @@ export function createWorkerGroup({ url, workerData, size = 1, onMessage, onFail
       });
       worker.on("error", fail);
       worker.on("exit", code => {
-        if (!closed && !failure && code !== 0) fail(new Error(`模拟工作线程退出：${code}`));
+        if (!closed && !failure) fail(new Error(`模拟工作线程退出：${code}`));
       });
     }
     return slots;

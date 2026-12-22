@@ -82,7 +82,7 @@ const eliteConfig = property(clientConfig, "ELITE");
 const legendZoneConfig = property(clientConfig, "LEGEND_ZONE");
 const cellsConfig = property(clientConfig, "CELLS");
 const legendExport = client.indexOf("a.LegendZones={");
-const legendStart = client.lastIndexOf("function(){const t=()=>a.Game,", legendExport);
+const legendStart = [...client.slice(0, legendExport).matchAll(/function\(\)\{const [\w$]+=\(\)=>a\.Game,/g)].at(-1)?.index ?? -1;
 if (legendExport < 0 || legendStart < 0) throw new Error("Missing LegendZones data module");
 const legendSource = client.slice(legendStart, legendExport);
 const legendExportSource = client.slice(legendExport, legendExport + 2400);

@@ -251,8 +251,9 @@
       return { jump: value.jump || null, jumpBlocked: value.jumpBlocked || null };
     }
 
-    function sourceStep(source, name, ctx) {
+    function sourceStep(source, id, ctx) {
       const kind = source.kind || "wild";
+      const name = nameOf(id);
       const { jump, jumpBlocked } = jumpOf(source, ctx);
       return {
         kind: "source",
@@ -268,6 +269,7 @@
         jump,
         jumpBlocked,
         sourceKind: kind,
+        ...(kind === "wild" ? { huntId: id, huntName: name } : {}),
       };
     }
 
@@ -572,7 +574,7 @@
       const paths = [];
       const resourcesByPath = new Map();
       for (const source of directSources) {
-        const path = makePath([sourceStep(source, nameOf(id), ctx)]);
+        const path = makePath([sourceStep(source, id, ctx)]);
         resourcesByPath.set(path, source.resource ? [source.resource] : []);
         paths.push(path);
       }
@@ -597,7 +599,7 @@
             ...specialSourcesFor(root),
           ]))[0];
           if (!best) continue;
-          steps.push(sourceStep(best, nameOf(root), ctx));
+          steps.push(sourceStep(best, root, ctx));
           resources = best.resource ? [best.resource] : [];
         } else {
           const row = ctx.planRows && typeof ctx.planRows.get === "function" ? ctx.planRows.get(chain[0].to) : null;
@@ -655,7 +657,7 @@
           } else {
             for (const source of directSources) {
               const path = makePath([
-                sourceStep(source, nameOf(id), ctx),
+                sourceStep(source, id, ctx),
                 formStep(form, source, ctx),
               ]);
               formResources.set(path, source.resource ? [source.resource] : []);

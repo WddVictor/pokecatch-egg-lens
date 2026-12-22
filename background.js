@@ -6,7 +6,7 @@
   const FOCUS_COMMAND = "Emulation.setFocusEmulationEnabled";
   const SITE_PATTERN = /^https:\/\/pokecatch-online\.app\//;
   const UNDERGROUND_HOST = "com.pokecatch_egg_lens.underground";
-  const SIMULATION_MODES = new Set(["legend", "league"]);
+  const SIMULATION_MODES = new Set(["legend", "league", "tower", "training"]);
   const CANCELLED = { ok: false, code: "cancelled" };
   const LEGEND_SETTINGS = "legendSettings";
   const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };
@@ -260,7 +260,7 @@
             timer = setTimeout(onTimeout, 125000);
             return;
           }
-          if (!["loading", "scout", "sample", "refine", "combine", "legend", "league"].includes(progress?.stage)) return;
+          if (!["loading", "scout", "sample", "refine", "combine", "legend", "league", "tower", "training"].includes(progress?.stage)) return;
           clearTimeout(timer);
           timer = setTimeout(onTimeout, 125000);
           Promise.resolve(chrome.tabs.sendMessage(tabId, { type: MESSAGE.PROGRESS, runId, progress }, { frameId: 0 })).catch(() => {});
@@ -292,7 +292,7 @@
     }
 
     async function predictWithAutoPrepare(tabId, runId, request) {
-      const key = runId && SIMULATION_MODES.has(request?.mode) ? `${tabId}:${runId}` : null;
+      const key = runId && (SIMULATION_MODES.has(request?.mode) || request?.preview === true) ? `${tabId}:${runId}` : null;
       const controller = key ? new AbortController() : null;
       const signal = controller?.signal;
       const cancel = () => controller.abort();
@@ -373,7 +373,7 @@
         }
         try {
           const validRun = typeof message.runId === "string" && /^[a-f0-9-]{36}$/.test(message.runId);
-          if (message.cancel === true && SIMULATION_MODES.has(message.request?.mode)) {
+          if (message.cancel === true) {
             const cancel = validRun ? simulationRuns.get(`${target.tabId}:${message.runId}`) : undefined;
             cancel?.();
             return { ok: true, cancelled: Boolean(cancel) };

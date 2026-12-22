@@ -2,8 +2,12 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import wire from "../save-wire.js";
 import requestShape from "../underground-request.js";
+import training from "../training.js";
+import { simulateRankedTraining } from "./ranked-training.mjs";
+import { simulateUnderTraining } from "./under-training.mjs";
+import { simulateTowerPool } from "./tower-pool.mjs";
 import { loadEngine } from "./engine.mjs";
-import { simulateLegendPool } from "./legend-pool.mjs";
+import { simulateLegendPool, startHostWatch } from "./legend-pool.mjs";
 import { simulateLegend, simulateLegendBatch } from "./legend-sim.mjs";
 import { simulateLeague, simulateLeagueBatch } from "./league-sim.mjs";
 import { createSimulationPool } from "./simulation-pool.mjs";
@@ -61,21 +65,45 @@ function emitLegendResult(result, request, cache) {
   emit({ ok: true, result: { encoding, chunkCount }, cache });
 }
 
+function workerRequest(input) {
+  if (input.mode === "training") {
+    if (!["under", "legend", "league"].includes(input.tab)) throw new Error("无效的养成玩法");
+    if (input.tiers != null && (!Array.isArray(input.tiers) || input.tiers.some(key => !training.tiers.includes(key)))) {
+      throw new Error("无效的稀有度筛选");
+    }
+    if (input.tab === "under") {
+      const single = normalizeRequest({ ...input, mode: undefined }, wire, requestShape);
+      return { ...single, mode: "training", tab: input.tab, tiers: input.tiers ?? [],
+        start: input.start ?? single.start, theme: input.theme ?? single.save.under.next?.[single.bay] ?? single.expedition?.theme };
+    }
+    return input;
+  }
+  return ["tower", "legend", "league"].includes(input.mode) ? input : normalizeRequest(input, wire, requestShape);
+}
+
+const stopHostWatch = startHostWatch();
 try {
   report({ stage: "loading" });
   const payload = JSON.parse(readFileSync(0, "utf8"));
   const [bundle, size, cacheMode] = process.argv.slice(2);
   const input = cacheMode ? payload.request : payload;
   const cacheEntries = cacheMode ? payload.teams : undefined;
-  const request = input.mode === "legend" || input.mode === "league" ? input : normalizeRequest(input, wire, requestShape);
+  const request = workerRequest(input);
   if (request.timeZone) process.env.TZ = request.timeZone;
   const load = () => loadEngine(readFileSync(bundle, "utf8"), request);
   const persist = (type, runs) => emit({ type, runs });
-  if (request.mode === "legend" || request.mode === "league") {
+  if (request.mode === "training") {
+    const engine = loadEngine(readFileSync(bundle, "utf8"), { ...request, mode: request.tab });
+    const simulate = request.tab === "under" ? simulateUnderTraining : simulateRankedTraining;
+    emit({ ok: true, result: await simulate(engine, request, report) });
+  } else if (request.mode === "tower") {
+    const result = await simulateTowerPool({ bundle, request, size, onProgress: report });
+    emit({ ok: true, result });
+  } else if (request.mode === "legend" || request.mode === "league") {
     const league = request.mode === "league";
     const entries = league ? request.regions : request.zones;
     const batch = Array.isArray(entries);
-    if (batch && entries.length > 1) {
+    if (batch && entries.length > 0) {
       const { cache, ...result } = await simulateLegendPool({ bundle, request, size: 6, onProgress: report,
         cacheEntries, persist });
       emitLegendResult(result, request, cache);
@@ -111,4 +139,6 @@ try {
   }
 } catch (error) {
   emit({ ok: false, error: error.message || "地下通道模拟失败" });
+} finally {
+  stopHostWatch();
 }

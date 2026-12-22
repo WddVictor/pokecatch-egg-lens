@@ -76,14 +76,14 @@
     gameBuild,
   });
   const recommendController = self.PokecatchRecommendController.create({
-    compute: async (context) => {
+    compute: async (context, { preview = false } = {}) => {
       const { candy: candyContext, bloc: blocContext } = context;
       const [candy, bloc] = await Promise.all([
         candyContext.canRecommend
           ? recommender.candy(context.save, candyContext)
           : Promise.resolve({ ok: false, reason: candyContext.blockedReason || "no-day" }),
         blocContext.canRecommend
-          ? recommender.bloc(context.save, blocContext)
+          ? recommender.bloc(context.save, blocContext, { preview })
           : Promise.resolve({ ok: false, reason: blocContext.blockedReason || "no-day" }),
       ]);
       return { candy, bloc };
@@ -159,12 +159,11 @@
       const result = method(...args);
       return result?.then ? result.then(snapshotOf) : snapshotOf(result);
     }]));
-    return { ...methods, setTier: (region, tier) => { tiers[region] = tier; } };
+    return { ...methods, readProgress: controller.readProgress, setTier: (region, tier) => { tiers[region] = tier; } };
   })();
   const legendModel = self.PokecatchLegendModel.create({
     data: self.PokecatchBattleData,
     battle: battleModel,
-    weatherSlotMs: self.PokecatchWildData?.weather?.SLOT_MS,
   });
   const legendStorage = typeof chrome !== "undefined" && chrome.storage?.local;
   const legendController = self.PokecatchLegendController.create({
@@ -320,8 +319,162 @@
     onChange: () => updateTeamActivity(),
   });
   const teamActivityNames = {
-    candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王",
+    candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王", tower: "对战塔",
   };
+  const trainingControllers = new Map();
+  let dailyTierOf;
+  function trainingFor(tab) {
+    if (!trainingControllers.has(tab)) {
+      trainingControllers.set(tab, self.PokecatchTrainingController.create(() => renderTeamIfOpen(tab)));
+    }
+    return trainingControllers.get(tab);
+  }
+
+  function trainingDispatch(save, prediction) {
+    const slot = prediction || undergroundPredictionModel(save, self.PokecatchUndergroundProgress.read(save));
+    if (!slot.occupied) return slot;
+    const queued = save.under?.next?.[slot.bay];
+    return { ...slot, theme: queued || slot.theme, assumed: !queued, start: undergroundSlotStart(save, slot.bay) };
+  }
+
+  function trainingContext(tab, save, target, tier, model) {
+    const asOf = Date.now();
+    const build = gameBuild();
+    let conditions, daily, selection, opponent;
+    if (tab === "legend" || tab === "league") {
+      const legend = tab === "legend";
+      const ranked = legend ? legendModel : leagueModel;
+      const row = (model?.targets || ranked.targets(save, asOf)).find(row =>
+        legend ? row.zone === Number(target) : row.region === target);
+      if ((legend ? row?.boss != null : row?.members?.length)
+        && Number.isInteger(tier) && tier >= 1 && tier <= row.maxTier) {
+        opponent = legend ? { zone: row.zone, tier } : { region: row.region, tier };
+      }
+      conditions = [ranked.simulationSignature(save, asOf), row?.boss, Boolean(opponent)];
+    } else if (tab === "under") {
+      selection = trainingDispatch(save, model?.prediction);
+      const { under, candy, eventTeams, adv, link, dex } = self.PokecatchUndergroundRequest.snapshot(save);
+      conditions = [localDayKey(), selection.key, selection.start, selection.theme, under, candy, eventTeams, adv, link, dex];
+    } else {
+      const context = model?.context || readRecommendContext(save);
+      daily = context[tab];
+      conditions = recommendSignature(context);
+    }
+    const key = tiers => self.PokecatchTrainingController.keyOf({ tab, save, build, tiers, target, tier, conditions });
+    return { key, daily, selection, opponent, asOf, build };
+  }
+
+  function trainingView(tab, save, model) {
+    const view = trainingFor(tab).snapshot((tiers, target, tier) =>
+      save ? trainingContext(tab, save, target, tier, model).key(tiers) : null);
+    if (tab === "under" && save) {
+      const slot = trainingDispatch(save, model?.prediction);
+      const theme = self.PokecatchUndergroundRequest.themes[slot.theme];
+      if (theme) view.dispatch = (slot.assumed ? "沿用本趟主题预估 · " : "") + theme + " · " + slot.start + " 层起";
+    }
+    return view;
+  }
+
+  async function computeTraining(tab, save, context, { signal, tiers, onProgress }) {
+    const { daily, selection, opponent, asOf, build } = context;
+    if (daily) {
+      if (daily.blockedReason === "run-active") throw new Error("挑战进行中，队伍已锁定");
+      if (!daily.canRecommend) throw new Error("未读到今日活动，请打开 Raid 首页后重试");
+      dailyTierOf ??= self.PokecatchTraining.tierResolver(self.PokecatchWildData, self.PokecatchBattleData);
+      return recommender.training(save, tab, daily, { signal, tiers, onProgress, tierOf: dailyTierOf });
+    }
+    if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
+    if (!opponent && selection?.bay == null) throw new Error("当前目标不可用，请重新选择");
+    const client = simulationClientOf();
+    if (!client) throw new Error("模拟请求模块未加载，请刷新游戏页后重试");
+    const request = { mode:"training", tab, tiers, build, asOf, timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(selection ? { save:self.PokecatchUndergroundRequest.snapshot(save), bay:selection.bay,
+        theme:selection.theme, start:selection.start } : { save, ...opponent, seeds:10 }) };
+    const response = await client.request({ request, signal, onProgress });
+    signal.throwIfAborted();
+    applyUndergroundResponse(response);
+    if (response.code === "setup-required") throw new Error("请到「地下通道」安装本地模拟器");
+    if (!response.ok) throw new Error(response.error || "养成评估失败");
+    return response.result;
+  }
+
+  async function refreshTraining(target, tier) {
+    const tab = recommendTab;
+    if (tab === "tower" || teamJobCenter.forTab(tab)?.status === "running") return;
+    const controller = trainingFor(tab);
+    let save = readSave();
+    if (!save) return;
+    let context = trainingContext(tab, save, target, tier);
+    const focus = tab === "legend" ? { kind:tab, zone:Number(target) }
+      : tab === "league" ? { kind:tab, region:target }
+      : tab === "under" ? { kind:tab, bay:context.selection.bay } : null;
+    const scope = tab === "legend" ? "区域 " + target : tab === "league" ? dexRegions[target] || target
+      : tab === "under" ? "槽位 " + (context.selection.bay + 1) : "";
+    let cancelled = false;
+    await runTeamJob(tab, {
+      label: "养成对比", scope, focus,
+      progress: () => controller.snapshot().progress,
+      cancel: () => { cancelled = true; controller.cancel(); },
+    }, async () => {
+      if (context.daily?.blockedReason === "no-day" && !save.candy?.run) {
+        await openRaidHomeForRecommend();
+        if (cancelled) return;
+        save = readSave();
+        context = trainingContext(tab, save, target, tier);
+      }
+      return controller.run({ target, tier, key:context.key, compute:options => computeTraining(tab, save, context, options) });
+    });
+  }
+
+  let towerController;
+  let towerDraftTiers = null;
+  let towerFilterApplying = false;
+  function towerAssessment() {
+    return towerController ??= self.PokecatchTower.create({
+      storage: typeof chrome !== "undefined" ? chrome.storage?.local : null,
+      request: options => simulationClientOf().request(options),
+      run: (options, work) => runTeamJob("tower", options, work),
+      notify: () => renderTeamIfOpen("tower"),
+    });
+  }
+
+  function changeTowerFilter(target) {
+    if (target.matches(":disabled")) return;
+    const controls = target.closest("[data-tower-filter]").querySelectorAll("[data-tower-tier]");
+    const selected = Array.from(controls).filter(control => control.checked).map(control => control.value);
+    const { tiers } = towerAssessment().snapshot();
+    towerDraftTiers = components.towerTiersMatch(selected, tiers) ? null : selected;
+    renderTeamIfOpen("tower");
+  }
+
+  function ensureTowerForView(save) {
+    if (towerFilterApplying || towerDraftTiers) return;
+    if (recommendTab === "tower") {
+      const controller = towerAssessment();
+      void controller.ensure(save, gameBuild());
+    }
+  }
+
+  async function refreshTower() {
+    if (towerFilterApplying) return;
+    const controller = towerAssessment();
+    const tiers = towerDraftTiers;
+    if (!tiers) {
+      void controller.ensure(readSave(), gameBuild(), true);
+      renderTeamIfOpen("tower");
+      return;
+    }
+    if (!tiers.length) return;
+    towerFilterApplying = true;
+    try {
+      const evaluation = controller.ensure(readSave(), gameBuild(), false, tiers);
+      renderTeamIfOpen("tower");
+      await evaluation;
+    } finally {
+      towerFilterApplying = false;
+      renderTeamIfOpen("tower");
+    }
+  }
   let recommendFocus = null;
   const legendTiers = {};
   const recommendPositions = new Map();
@@ -347,6 +500,7 @@
   let lastQuestMinute = "";
   let questStatus = "all";
   let questReturn = null;
+  let huntReturn = null;
   const openedQuests = new Set();
   let lastHuntKey = "";
   let huntExpandedKey = null;
@@ -1015,7 +1169,25 @@
     else showDexToast("图鉴里没有找到这只");
   }
 
+  function openHuntFromDex(link) {
+    const id = Number(link.dataset.dexHunt);
+    if (!pokemonData[id]) return;
+    const view = shadow.querySelector(".dex-view");
+    huntReturn = { key: link.closest("[data-dex-action]").dataset.dexAction, scrollTop: view.scrollTop, questReturn };
+    setHuntTarget(id);
+    showScreen("hunt");
+  }
+
   function backFromAssistant() {
+    if (screen === "hunt" && huntReturn) {
+      const origin = huntReturn;
+      showScreen("dex");
+      questReturn = origin.questReturn;
+      const view = shadow.querySelector(".dex-view");
+      view.scrollTop = origin.scrollTop;
+      view.querySelector(`[data-dex-action="${CSS.escape(origin.key)}"] [data-dex-hunt]`)?.focus({ preventScroll: true });
+      return;
+    }
     const origin = screen === "dex" ? questReturn : null;
     showScreen(origin ? "quest" : "menu");
     if (!origin) return;
@@ -3184,6 +3356,7 @@
       tab: recommendTab,
       status: recommendReading ? "computing" : snapshot.status,
       result: snapshot.result,
+      preview: snapshot.preview,
       at: snapshot.at,
       error: snapshot.error,
       stale: snapshot.stale,
@@ -3319,13 +3492,25 @@
     } else updateTeamActivity();
   }
 
-  function renderLegendIfOpen() { renderTeamIfOpen("legend"); }
+  const lastProgressRender = new Map();
+  function renderRankedIfOpen(tab) {
+    const job = teamJobCenter.forTab(tab);
+    if (job?.status === "running" && job.progress) {
+      const now = Date.now();
+      const last = lastProgressRender.get(tab);
+      if (last?.id === job.id && now - last.at < 100) return;
+      lastProgressRender.set(tab, { id: job.id, at: now });
+    }
+    renderTeamIfOpen(tab);
+  }
+
+  function renderLegendIfOpen() { renderRankedIfOpen("legend"); }
 
   function leaguePanelOpen() {
     return screen === "recommend" && recommendTab === "league";
   }
 
-  function renderLeagueIfOpen() { renderTeamIfOpen("league"); }
+  function renderLeagueIfOpen() { renderRankedIfOpen("league"); }
 
   async function runTeamJob(tab, {
     label, scope = "", focus = null, progress = () => null, cancel = () => {},
@@ -3338,7 +3523,9 @@
       if (teamJobCenter.get(job.id)?.status === "running") {
         const failure = resultStatus?.(result);
         if (failure) teamJobCenter.fail(job.id, failure);
-        else teamJobCenter.succeed(job.id);
+        else teamJobCenter.succeed(job.id, {
+          cached: result?.cached === true || (result?.cache?.simulated === 0 && result.cache.reused > 0),
+        });
         if (screen === "recommend" && recommendTab === tab) teamJobCenter.markSeen(job.id);
       }
       return result;
@@ -3380,6 +3567,7 @@
     const target = [...(slot?.querySelectorAll("details[data-rec-disclosure]") || [])]
       .find(details => details.dataset.recDisclosure === key);
     if (!target) return;
+    if (target.closest?.("[data-rec-target]")?.hidden) filterTeamTargets(slot, true);
     target.open = true;
     target.scrollIntoView?.({ block: "nearest" });
   }
@@ -3392,14 +3580,25 @@
     recommendFocus = job.focus;
     if (job.focus?.kind === "under" && job.focus.bay != null) undergroundBay = job.focus.bay;
     showScreen("recommend");
-    applyTeamFocus(job.focus);
+    if (job.focus) applyTeamFocus(job.focus);
+    else shadow.querySelector?.(".team-body")?.scrollIntoView?.({ block: "start" });
+  }
+
+  function openTeamShortcut(tab) {
+    const job = teamJobCenter.forTab(tab);
+    if (job && (job.status === "running" || job.seen === false)) {
+      void focusTeamJob(job.id);
+      return;
+    }
+    recommendTab = tab;
+    showScreen("recommend");
   }
 
   function gameBuild() {
     return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
   }
 
-  async function requestLegend(save, zones, seeds, { asOf, signal, build }, onProgress) {
+  async function requestLegend(save, zones, seeds, { asOf, signal, build, markCached }, onProgress) {
     signal.throwIfAborted();
     if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
     const client = simulationClientOf();
@@ -3432,6 +3631,7 @@
         !Array.isArray(results[zone]) || (generate !== "client" && results[zone].length !== teams.length))) {
         throw new Error(response.error || "本地模拟器未返回传说结果，请检查安装和版本");
       }
+      if (response.cache?.battlesSimulated === 0 && response.cache.battlesReused > 0) markCached?.();
       return results;
     } finally {
       signal.removeEventListener("abort", clear);
@@ -3443,12 +3643,12 @@
     const { action, asOf, signal, build = gameBuild() } = options;
     signal.throwIfAborted();
     const target = legendModel.targets(save, asOf).find(row => row.zone === zone);
-    if (target?.boss == null || !Number.isInteger(tier) || tier < 1 || tier > target.nextTier) {
+    if (target?.boss == null || !Number.isInteger(tier) || tier < 1 || tier > target.maxTier) {
       throw new Error("此传说区域或精英阶当前不可用");
     }
     const plan = planLegendZone(save, zone, tier, settings, action, asOf);
     publish({ stage: "legend", zone, tier, teamCompleted: 0, teamTotal: plan.request.teams.length });
-    const results = await runLegendPlans(save, [plan], settings.seeds, { asOf, signal, build }, publish);
+    const results = await runLegendPlans(save, [plan], settings.seeds, { asOf, signal, build, markCached: options.markCached }, publish);
     return results[zone];
   }
 
@@ -3504,7 +3704,7 @@
     return Object.fromEntries(plans.map(({ request: { zone }, resultOf }) => [zone, resultOf(rows[zone] ?? [])]));
   }
 
-  async function computeLegendScan(save, settings, publish, { asOf, signal, cached = {} }) {
+  async function computeLegendScan(save, settings, publish, { asOf, signal, cached = {}, markCached }) {
     signal.throwIfAborted();
     const targets = legendModel.targets(save, asOf).filter(target =>
       target.boss != null && !target.complete
@@ -3527,7 +3727,8 @@
     publish({ stage: "legend", done: Object.keys(reusable).length, total: targets.length });
     signal.throwIfAborted();
     const completed = new Set(Object.keys(reusable));
-    const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild() }, (progress, partial) => {
+    if (!plans.length && completed.size) markCached?.();
+    const results = await runLegendPlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild(), markCached }, (progress, partial) => {
       if (progress.zone != null && Number.isInteger(progress.teamCompleted)
         && progress.teamCompleted === progress.teamTotal && !completed.has(progress.zone)) {
         completed.add(progress.zone);
@@ -3551,14 +3752,23 @@
   }
 
   async function runRankedTeamCalculation(tab, controller, start, { label, scope, focus = null }) {
+    if (teamJobCenter.forTab(tab)?.status === "running") return;
     controller.updateSave(readSave());
     await runTeamJob(tab, {
       label,
       scope,
       focus,
-      progress: () => controller.snapshot().progress,
+      progress: controller.readProgress || (() => controller.snapshot().progress),
       cancel: () => controller.cancel(),
     }, start);
+  }
+
+  async function previewRanked(tab) {
+    const controller = tab === "legend" ? legendController : leagueController;
+    await runRankedTeamCalculation(tab, controller, () => controller.scan({ preview: true }), {
+      label: "快速预览",
+      scope: teamScopeLabel(controller.snapshot().settings),
+    });
   }
 
   async function refreshLegend() {
@@ -3578,7 +3788,7 @@
       });
   }
 
-  async function requestLeague(save, regions, seeds, { asOf, signal, build }, onProgress) {
+  async function requestLeague(save, regions, seeds, { asOf, signal, build, markCached }, onProgress) {
     signal.throwIfAborted();
     if (!build) throw new Error("未识别到当前游戏版本，请刷新游戏页后重试");
     const client = simulationClientOf();
@@ -3597,6 +3807,7 @@
       !Array.isArray(results[region]) || (generate !== "client" && results[region].length !== teams.length))) {
       throw new Error(response.error || "本地模拟器未返回联盟结果，请检查安装和版本");
     }
+    if (response.cache?.battlesSimulated === 0 && response.cache.battlesReused > 0) markCached?.();
     return results;
   }
 
@@ -3628,12 +3839,12 @@
     const { action, asOf, signal, build = gameBuild() } = options;
     signal.throwIfAborted();
     const target = leagueModel.targets(save, asOf).find(row => row.region === region);
-    if (!target?.members?.length || target.complete || tier !== target.nextTier) {
+    if (!target?.members?.length || !Number.isInteger(tier) || tier < 1 || tier > target.maxTier) {
       throw new Error("此联盟地区或精英阶当前不可用");
     }
     const plan = planLeagueRegion(save, region, tier, settings, action);
     publish({ stage: "league", region, tier, teamCompleted: 0, teamTotal: plan.request.teams.length });
-    const results = await runLeaguePlans(save, [plan], settings.seeds, { asOf, signal, build }, publish);
+    const results = await runLeaguePlans(save, [plan], settings.seeds, { asOf, signal, build, markCached: options.markCached }, publish);
     return results[region];
   }
 
@@ -3658,7 +3869,7 @@
     return Object.fromEntries(plans.map(({ request: { region }, resultOf }) => [region, resultOf(rows[region] ?? [])]));
   }
 
-  async function computeLeagueScan(save, settings, publish, { asOf, signal, cached = {}, force = false }) {
+  async function computeLeagueScan(save, settings, publish, { asOf, signal, cached = {}, force = false, markCached }) {
     signal.throwIfAborted();
     const targets = leagueModel.targets(save, asOf).filter(target => target.members?.length && !target.complete
       && (!settings.region || settings.region === "all" || target.region === settings.region));
@@ -3680,7 +3891,8 @@
     publish({ stage: "league", done: Object.keys(reusable).length, total: targets.length });
     signal.throwIfAborted();
     const completed = new Set(Object.keys(reusable));
-    const results = await runLeaguePlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild() }, (progress, partial) => {
+    if (!plans.length && completed.size) markCached?.();
+    const results = await runLeaguePlans(save, plans, settings.seeds, { asOf, signal, build: gameBuild(), markCached }, (progress, partial) => {
       if (progress.region != null && progress.teamCompleted === progress.teamTotal && !completed.has(progress.region)) {
         completed.add(progress.region);
         progress.done = completed.size;
@@ -3699,7 +3911,7 @@
   async function refreshLeague() {
     if (!leaguePanelOpen()) return;
     const settings = leagueController.snapshot().settings;
-    await runRankedTeamCalculation("league", leagueController, () => leagueController.scan({ force: true }), {
+    await runRankedTeamCalculation("league", leagueController, () => leagueController.scan(), {
       label: "四天王",
       scope: teamScopeLabel(settings),
     });
@@ -3753,7 +3965,7 @@
     }
   }
 
-  async function predictUnderground() {
+  async function predictUnderground(preview = false) {
     if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
     const client = simulationClientOf();
     if (!client) return;
@@ -3767,6 +3979,12 @@
       renderRecommend(save);
       return;
     }
+    const snapshot = requestModel.snapshot(save);
+    const previewKey = requestModel.previewKey?.(snapshot, build, selection.key);
+    if (preview && previewKey && undergroundReport?.previewKey === previewKey && undergroundReport.result) {
+      return runTeamJob("under", { label: "地下单槽", scope: "槽位 " + (selection.bay + 1),
+        focus: { kind: "under", bay: selection.bay } }, () => ({ cached: true }));
+    }
     undergroundReport = null;
     undergroundRunning = true;
     undergroundProgress = null;
@@ -3775,7 +3993,7 @@
     try {
       const response = await runTeamJob("under", {
         label: "地下单槽",
-        scope: `槽位 ${selection.bay + 1}`,
+        scope: `槽位 ${selection.bay + 1}${preview ? " · 快速预览" : ""}`,
         focus: { kind: "under", bay: selection.bay },
         progress: () => undergroundProgress,
         cancel: () => abort.abort(),
@@ -3783,7 +4001,7 @@
           : response?.error || "地下通道计算失败",
       }, () => client.request({
         request: {
-          save: requestModel.snapshot(save), bay: selection.bay, theme: selection.theme, start: selection.start,
+          ...(preview && { preview }), save: snapshot, bay: selection.bay, theme: selection.theme, start: selection.start,
           currentTeam: selection.currentTeam, build, asOf: Date.now(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
@@ -3796,7 +4014,7 @@
       abort.signal.throwIfAborted();
       applyUndergroundResponse(response);
       const result = response.ok ? response.result : null;
-      undergroundReport = { key: selection.key, result: result && {
+      undergroundReport = { key: selection.key, previewKey, result: result && {
         ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
       }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
     } catch (error) {
@@ -3820,7 +4038,7 @@
     return 1;
   }
 
-  async function predictRemainingUnderground() {
+  async function predictRemainingUnderground(preview = false) {
     if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
     const client = simulationClientOf();
     if (!client) return;
@@ -3835,6 +4053,12 @@
     const starts = Object.fromEntries(undergroundPredictionModel(save, []).bays.filter(row => !row.occupied)
       .map(({ bay }) => [bay, undergroundSlotStart(save, bay)]));
     if (!Object.keys(starts).length) return;
+    const snapshot = requestModel.snapshot(save);
+    const previewKey = requestModel.previewKey(snapshot, build, starts);
+    if (preview && undergroundPlans?.previewKey === previewKey) {
+      return runTeamJob("under", { label: "地下剩余", scope: Object.keys(starts).length + " 个槽位",
+        focus: { kind: "under", bay: null } }, () => ({ cached: true }));
+    }
     undergroundPlans = null;
     undergroundPlanMessage = "";
     undergroundPlanStatus = "computing";
@@ -3844,7 +4068,7 @@
     try {
       const response = await runTeamJob("under", {
         label: "地下剩余",
-        scope: `${Object.keys(starts).length} 个槽位`,
+        scope: `${Object.keys(starts).length} 个槽位${preview ? " · 快速预览" : ""}`,
         focus: { kind: "under", bay: null },
         progress: () => undergroundProgress,
         cancel: () => abort.abort(),
@@ -3852,7 +4076,7 @@
           : response?.error || "地下通道结果不可用",
       }, () => client.request({
         request: {
-          mode: "remaining", save: requestModel.snapshot(save), starts, build, asOf: Date.now(),
+          mode: "remaining", ...(preview && { preview }), save: snapshot, starts, build, asOf: Date.now(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         signal: abort.signal,
@@ -3863,7 +4087,7 @@
       }));
       abort.signal.throwIfAborted();
       applyUndergroundResponse(response);
-      if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, cache: response.cache };
+      if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, previewKey, cache: response.cache };
       else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
     } catch (error) {
       if (error?.name !== "AbortError") undergroundPlanMessage = error?.message || "地下通道计算失败";
@@ -3898,24 +4122,34 @@
   function renderRecommend(save, resume = false) {
     const slot = shadow?.querySelector(".recommend-slot");
     if (!slot || slot.hidden) return;
+    if (shadow.activeElement?.dataset?.targetComposing === recommendTab) return;
     let model;
-    if (recommendTab === "under") {
+    if (recommendTab === "tower") {
+      const controller = towerAssessment();
+      if (!towerFilterApplying && towerDraftTiers && components.towerTiersMatch(towerDraftTiers, controller.snapshot().tiers)) {
+        towerDraftTiers = null;
+      }
+      ensureTowerForView(save);
+      model = { ...controller.snapshot(), tab: "tower", jobs: teamJobCenter.snapshot().jobs,
+        draftTiers: towerDraftTiers, applyingFilter: towerFilterApplying,
+        top: Math.max(save?.tower?.top || 0, save?.tower?.best?.floor || 0),
+        nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
+    } else if (recommendTab === "under") {
       const squads = self.PokecatchUndergroundProgress.read(save);
       const nameOf = id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id);
       const prediction = undergroundPredictionModel(save, squads);
       model = { tab: "under", squads, nameOf, prediction, remaining: undergroundRemainingModel(save, prediction),
         jobs: teamJobCenter.snapshot().jobs };
     } else if (recommendTab === "legend") {
-      legendController.updateSave(save);
-      const snapshot = legendController.snapshot();
+      const snapshot = legendController.updateSave(save);
       model = { ...snapshot, tab: "legend", tiers: legendTiers, regionNames: { ...dexRegions, mega: "Mega 周本" },
         jobs: teamJobCenter.snapshot().jobs,
+        megaAnnouncement: snapshot.settings?.region === "mega" ? readMegaRaidAnnouncement() : null,
         targets: snapshot.targets,
         fillState: (target, tier, order) => ({ block: legendModel.legendFillBlock(save, target.zone, tier, order, target) }),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else if (recommendTab === "league") {
-      leagueController.updateSave(save);
-      const snapshot = leagueController.snapshot();
+      const snapshot = leagueController.updateSave(save);
       const region = snapshot.settings?.region || "all";
       const targets = region === "all" ? snapshot.targets : snapshot.targets.filter(target => target.region === region);
       const currentTeams = Object.fromEntries(targets.map(({ region }) => [region, leagueModel.currentTeam(save, region)]));
@@ -3927,6 +4161,12 @@
     } else {
       model = recommendModel(save);
     }
+    if (recommendTab !== "tower" && typeof self !== "undefined" && self.PokecatchTrainingController) {
+      model.training = trainingView(recommendTab, save, model);
+      model.nameOf ??= id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id);
+    }
+    const unread = model.jobs?.find(job => job.tab === recommendTab && job.seen === false && job.status !== "running");
+    if (unread) teamJobCenter.markSeen(unread.id);
     const html = components.recommendPanel(model);
     if (recommendTab !== "legend" && recommendTab !== "league" && model.status === "computing") startRecommendSpinner();
     else stopRecommendSpinner();
@@ -3938,15 +4178,24 @@
     }
     const previousTab = slot.querySelector('[data-rec-tab][aria-pressed="true"]')?.dataset.recTab;
     const sameTab = previousTab === recommendTab;
-    const focused = sameTab && (recommendTab === "legend" || league) ? shadow.activeElement : null;
+    const focused = sameTab && (recommendTab === "legend" || league || recommendTab === "tower") ? shadow.activeElement : null;
     let focusSelector;
+    let selection;
     if (focused && slot.contains(focused)) {
-      const cancelSelector = league ? "[data-league-cancel]" : "[data-legend-cancel]";
+      const cancelSelector = recommendTab === "tower" ? '[data-team-cancel="tower"]' : league ? "[data-league-cancel]" : "[data-legend-cancel]";
       const sortSelector = `[data-${recommendTab}-setting="sort"]`;
       if (focused.matches(cancelSelector)) focusSelector = cancelSelector;
       else if (focused.matches(sortSelector)) focusSelector = sortSelector;
+      else if (focused.matches("[data-target-query]")) {
+        focusSelector = "[data-target-query]";
+        selection = [focused.selectionStart, focused.selectionEnd];
+      } else if (focused.matches("[data-target-filter]")) focusSelector = "[data-target-filter]";
       else if (focused.matches("details[data-rec-disclosure] > summary")) {
         focusSelector = `[data-rec-disclosure="${CSS.escape(focused.parentElement.dataset.recDisclosure)}"] > summary`;
+      } else if (recommendTab === "tower") {
+        if (focused.matches("[data-tower-tier]")) focusSelector = `[data-tower-tier][value="${CSS.escape(focused.value)}"]`;
+        else if (focused.matches('[data-rec-tab="tower"]')) focusSelector = '[data-rec-tab="tower"]';
+        else if (focused.matches("[data-rec-refresh]")) focusSelector = "[data-rec-refresh]";
       }
     }
     if (!resume) rememberRecommendPosition(slot, previousTab);
@@ -3954,7 +4203,41 @@
     lastRecommendHtml = html;
     updateTeamActivity();
     restoreRecommendPosition(slot, recommendTab);
-    if (focusSelector) slot.querySelector(focusSelector)?.focus({ preventScroll: true });
+    if (focusSelector) {
+      const replacement = slot.querySelector(focusSelector);
+      const focusTarget = recommendTab === "tower" && (!replacement || replacement.matches(":disabled"))
+        ? slot.querySelector('[data-rec-tab="tower"]') : replacement;
+      focusTarget?.focus({ preventScroll: true });
+      if (selection) focusTarget?.setSelectionRange(...selection);
+    }
+  }
+
+  function filterTeamTargets(slot, reset = false) {
+    const tools = slot.querySelector("[data-target-tools]");
+    const input = tools.querySelector("[data-target-query]");
+    const select = tools.querySelector("[data-target-filter]");
+    if (reset) {
+      input.value = "";
+      select.value = "all";
+    }
+    const terms = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const mode = select.value;
+    const rows = slot.querySelectorAll("[data-rec-target]");
+    let count = 0;
+    for (const row of rows) {
+      const { targetName, targetOpen, targetState } = row.dataset;
+      const matches = mode === "all" || (mode === "open" ? targetOpen === "1" : targetState === mode);
+      const members = row.dataset.leagueRegion && terms.length ? row.querySelector(".league-members")?.textContent : "";
+      const name = (targetName + " " + (members || "")).toLowerCase();
+      row.hidden = !matches || !terms.every(term => name.includes(term));
+      if (!row.hidden) count++;
+    }
+    for (const group of slot.querySelectorAll(".legend-view .rec-section")) {
+      group.hidden = !group.querySelector("[data-rec-target]:not([hidden])");
+    }
+    tools.querySelector("[data-target-summary]").hidden = !terms.length && mode === "all";
+    tools.querySelector("[data-target-count]").textContent = `显示 ${count}/${rows.length} · 扫描范围不变`;
+    slot.querySelector("[data-target-empty]").hidden = count !== 0;
   }
 
   function rememberRecommendPosition(slot, tab) {
@@ -3963,12 +4246,21 @@
     for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
       open.set(details.dataset.recDisclosure, details.open);
     }
-    recommendPositions.set(tab, { open, scrollTop: slot.scrollTop });
+    const query = slot.querySelector("[data-target-query]")?.value;
+    const mode = slot.querySelector("[data-target-filter]")?.value;
+    const filter = mode && (query || mode !== "all") ? { query, mode } : null;
+    recommendPositions.set(tab, { open, scrollTop: slot.scrollTop, filter });
   }
 
   function restoreRecommendPosition(slot, tab) {
     const state = recommendPositions.get(tab);
     if (state) {
+      const tools = state.filter && slot.querySelector("[data-target-tools]");
+      if (tools) {
+        tools.querySelector("[data-target-query]").value = state.filter.query;
+        tools.querySelector("[data-target-filter]").value = state.filter.mode;
+        filterTeamTargets(slot);
+      }
       for (const details of slot.querySelectorAll("details[data-rec-disclosure]")) {
         const key = details.dataset.recDisclosure;
         if (state.open.has(key)) details.open = state.open.get(key);
@@ -4170,29 +4462,45 @@
     return self.PokecatchBattleData?.legendZones?.MEGA_ZONES?.some((entry) => Number(entry.id) === Number(zone)) ?? false;
   }
 
+  function readMegaRaidAnnouncement() {
+    const raid = document.querySelector("#screen-raid.active");
+    if (!raid) return null;
+    const upcoming = Number(raid.querySelector("[data-mr-tease]")?.dataset.mrTease);
+    if (isMegaZone(upcoming)) return { zone: upcoming, upcoming: true };
+    const artwork = raid.querySelector(".rh-hb.mr:not(.next) img.mr-boss");
+    const zone = Number(artwork?.getAttribute("src")?.match(/\/(\d+)\.(?:gif|png|webp)(?:[?#]|$)/)?.[1]);
+    return isMegaZone(zone) ? { zone, upcoming: false } : null;
+  }
+
   async function openMegaRaidDetails(zone) {
     requireClosedTeamPicker();
     const activeRaid = () => document.querySelector("#screen-raid.active");
     if (!activeRaid()) openGameTab("raid");
     if (!await waitFor(activeRaid, 2000)) throw new Error("Raid 页面未打开");
 
-    const findDrawer = () => document.querySelector('#screen-raid [data-raid-drawer="mega"]');
-    let drawer = findDrawer();
-    if (!drawer) {
-      const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
-      if (back) {
-        requireClosedTeamPicker();
-        pointerActivate(back);
+    const findDetails = () => document.querySelector("#screen-raid [data-mr-moves]");
+    let details = findDetails();
+    if (!details) {
+      const findDrawer = () => document.querySelector('#screen-raid [data-raid-drawer="mega"]');
+      if (!findDrawer()) {
+        const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
+        if (back) {
+          requireClosedTeamPicker();
+          pointerActivate(back);
+        }
       }
-      drawer = await waitFor(findDrawer, 3000);
+      const drawer = await waitFor(findDrawer, 5000);
+      if (!drawer) throw new Error("Raid 首页的 Mega 周本入口当前不可用");
+      requireClosedTeamPicker();
+      pointerActivate(drawer);
+      details = await waitFor(findDetails, 3000);
     }
-    if (!drawer) throw new Error("Raid 首页的 Mega 周本入口当前不可用");
-    requireClosedTeamPicker();
-    pointerActivate(drawer);
-
-    const teamEntry = await waitFor(() => document.querySelector(`#screen-raid [data-mr-team="${zone}"]`), 5000);
-    if (!teamEntry) throw new Error("该团体战的 Mega 周本面板当前不可用");
-    return teamEntry;
+    if (!details) throw new Error("游戏未打开 Mega 周本详情");
+    const displayedZone = Number(details.dataset.mrMoves);
+    if (displayedZone !== zone) {
+      const boss = self.PokecatchBattleData.pokemon[displayedZone]?.name || "其他 Boss";
+      throw new Error(`Raid 当前展示的是${boss}，未开放所选团体战入口`);
+    }
   }
 
   async function megaTeamButton(zone) {
@@ -4245,17 +4553,6 @@
         const zone = Number(kind.slice(5));
         if (!isMegaZone(zone)) {
           await openZoneTeamDetails(zone);
-          return;
-        }
-        const save = readSave();
-        const target = save && legendModel.targets(save, Date.now()).find(row => row.zone === zone);
-        if (target?.open !== true || target.complete !== false) {
-          let message = "该团体战尚未开放";
-          if (target?.complete === true) message = "已捕获异色，无需前往";
-          else if (target?.reason === "missing-base") message = `尚未拥有 ${target.baseName}，无法挑战`;
-          else if (target?.reason === "not-tuesday") message = "今日不是周二，团体战未开放";
-          else if (target?.reason === "not-this-week") message = "本周不是该 Boss，无法前往";
-          showRecommendToast(message, "error");
           return;
         }
         await openMegaRaidDetails(zone);
@@ -4484,7 +4781,7 @@
     if (!slot) return;
     const validate = () => {
       const save = readSave();
-      const reason = self.PokecatchUndergroundRequest.fillBlock(save, slot, undergroundSlotStart(save, bay));
+      const reason = self.PokecatchUndergroundRequest.fillBlock(save, slot);
       if (reason) throw new Error(reason);
     };
     undergroundPlanStatus = "filling";
@@ -4506,11 +4803,14 @@
   function showUndergroundFillConfirm(bay) {
     const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
     if (!slot) return;
+    const save = readSave();
+    const changed = save && (save.under?.next?.[bay] !== slot.theme || undergroundSlotStart(save, bay) !== slot.start);
     openTeamFillDialog({
       title: `填入槽位 ${bay + 1}`,
       label: "地下通道",
       target: `槽位 ${bay + 1}`,
-      text: `将填入槽位 ${bay + 1} 的推荐队伍，不开始派遣。确定填入 ${slot.team.length} 只吗？`,
+      text: (changed ? "洞窟主题或起始层已变，原模拟成绩可能过期。" : "")
+        + `将填入槽位 ${bay + 1} 的推荐队伍，不开始派遣。确定填入 ${slot.team.length} 只吗？`,
       confirm: () => void fillUndergroundSlot(bay),
     });
   }
@@ -4745,12 +5045,12 @@
     }
   }
 
-  async function refreshRecommend() {
+  async function refreshRecommend(preview = false) {
     const tab = recommendTab === "bloc" ? "bloc" : "candy";
-    if (teamJobCenter.forTab(tab)?.status === "running") return;
+    if (["bloc", "candy"].some(key => teamJobCenter.forTab(key)?.status === "running")) return;
     await runTeamJob(tab, {
-      label: "计算推荐",
-      scope: tab === "bloc" ? "今日首领" : "今日糖果",
+      label: preview ? "快速预览" : "计算推荐",
+      scope: "糖果与方块",
       progress: () => recommendController.snapshot().progress,
       cancel: () => recommendController.cancel(),
     }, async () => {
@@ -4771,19 +5071,40 @@
         renderRecommend(save);
       }
       if (teamJobCenter.forTab(tab)?.status !== "running") return;
-      if (!context.candy.canRecommend && !context.bloc.canRecommend) return;
-      const pending = recommendController.refresh();
+      if (!context.candy.canRecommend && !context.bloc.canRecommend) {
+        return { status: "error", error: "当前没有可计算的活动" };
+      }
+      const pending = recommendController.refresh({ reuse: true, preview });
       renderRecommend(save);
-      await pending;
+      const completed = await pending;
       if (teamJobCenter.forTab(tab)?.status !== "running") return;
+      if (completed?.stale) return { status: "error", error: "活动条件已变化，请重新计算" };
+      if (completed?.status === "error") return completed;
       if (screen === "recommend" && recommendTab !== "under" && !legendPanelOpen() && !leaguePanelOpen()) {
         const currentSave = readSave();
         computeCurrent(currentSave, readRecommendContext(currentSave));
       }
+      return completed;
     });
   }
 
+  let showGrowth;
+  function renderGrowth() {
+    showGrowth ??= self.PokecatchBoxGrowth.controller({
+      data:self.PokecatchBattleData, rules:self.PokecatchTeamRules,
+      view:shadow.querySelector(".growth-view"), active:() => screen === "growth",
+      read:readSave, build:gameBuild, esc,
+      load:async () => {
+        const response = await fetch(chrome.runtime.getURL("growth.bin"));
+        if (!response.ok) throw new Error("评分表加载失败");
+        return response.arrayBuffer();
+      },
+    });
+    void showGrowth();
+  }
+
   function render(save = readSave()) {
+    if (screen === "growth") return renderGrowth();
     if (screen === "eggs") renderEggs(save);
     else if (screen === "dex") renderDex(save);
     else if (screen === "roam") renderRoam(save);
@@ -4799,6 +5120,7 @@
 
   function applyPanelRect(rect) {
     const panel = shadow.querySelector(".panel");
+    panel.dataset.short = String(rect.height < 250);
     panel.style.left = `${rect.left}px`;
     panel.style.top = `${rect.top}px`;
     panel.style.right = "auto";
@@ -4813,6 +5135,7 @@
     const panel = shadow.querySelector(".panel");
     panel.dataset.resizable = String(screen !== "menu");
     if (!resizer.hasSavedSize(screen)) {
+      delete panel.dataset.short;
       panel.style.width = "";
       panel.style.height = "";
       panel.style.maxHeight = "";
@@ -4898,8 +5221,19 @@
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", cancel);
     handle.addEventListener("lostpointercapture", cancel);
+    function resetSize() {
+      if (!resizer.clearSavedSize(screen)) return;
+      applyPanelSize();
+      applyAssistantPosition();
+    }
+    handle.addEventListener("dblclick", resetSize);
     handle.addEventListener("keydown", (event) => {
       if (!screen || screen === "menu") return;
+      if (event.key === "Home") {
+        event.preventDefault();
+        resetSize();
+        return;
+      }
       const next = resizer.keyboardResize(screen, panel.getBoundingClientRect(), event.key, event.shiftKey, viewportSize());
       if (!next) return;
       const bounded = positioner.setPosition(next, next, viewportSize());
@@ -4992,8 +5326,10 @@
   }
 
   function showScreen(next) {
+    const previous = screen;
     const resumeRecommendations = screen !== "recommend" && next === "recommend";
     if (screen === "dex" && next !== "dex") questReturn = null;
+    if (screen === "hunt" && next !== "hunt") huntReturn = null;
     if (screen === "recommend" && next !== "recommend") {
       rememberRecommendPosition(shadow.querySelector(".recommend-slot"), recommendTab);
       stopRecommendSpinner();
@@ -5014,7 +5350,7 @@
     }
 
     panel.dataset.screen = screen;
-    const title = screen === "eggs"
+    const title = screen === "growth" ? "养成计划" : screen === "eggs"
       ? "蛋镜"
       : screen === "dex"
         ? "图鉴"
@@ -5037,6 +5373,8 @@
     shadow.querySelector(".roam-view").hidden = screen !== "roam";
     shadow.querySelector(".hunt-view").hidden = screen !== "hunt";
     shadow.querySelector(".recommend-slot").hidden = screen !== "recommend";
+    const growthView = shadow.querySelector(".growth-view");
+    if (growthView) growthView.hidden = screen !== "growth";
     const loopView = shadow.querySelector(".loop-view");
     if (loopView) loopView.hidden = screen !== "loop";
     const questView = shadow.querySelector(".quest-view");
@@ -5055,7 +5393,7 @@
     if (bgSupported()) void refreshBgState();
     const roamStart = shadow.querySelector('[data-act="roam-start"]:not([disabled])');
     const focus = screen === "menu"
-      ? shadow.querySelector('[data-act="show-eggs"]')
+      ? (previous && shadow.querySelector(`[data-act="show-${previous}"]`)) || shadow.querySelector('[data-act="show-eggs"]')
       : screen === "roam"
         ? (roamStart || back)
         : screen === "loop"
@@ -5122,11 +5460,22 @@
             ${assistantIcon('<path d="M19.5 9A8 8 0 0 0 5.2 7.2"/><path d="M4.5 15a8 8 0 0 0 14.3 1.8"/><path d="M19.8 4.2V9h-4.8"/><path d="M4.2 19.8V15h4.8"/>')}
             <span>循环</span>
           </button>
-          <button class="assistant-choice" data-act="restart-chapter" type="button">
+          <button class="assistant-choice" data-act="restart-chapter" type="button" title="立即重新开始当前章节">
             ${assistantIcon('<path d="M20 11a8 8 0 1 0-2.4 5.7"/><path d="M20 4v7h-7"/>')}
             <span>重开本章</span>
           </button>
+          <button class="assistant-choice growth-launch" data-act="show-growth" type="button">
+            ${assistantIcon('<path d="M3 17 10 10l4 4 7-9m-6 0h6v6"/>')}
+            <span>养成计划</span><small>查看下一步提分建议</small>
+          </button>
+          <div class="team-shortcuts" role="group" aria-label="队伍直达">
+            <strong>队伍直达</strong>
+            ${Object.entries(teamActivityNames).map(([tab, name]) =>
+              `<button type="button" data-team-shortcut="${tab}">${name}<span class="team-activity" data-team-activity="${tab}" hidden></span></button>`
+            ).join("")}
+          </div>
         </div>
+        <div class="growth-view" hidden></div>
         <div class="egg-view" hidden>
           <div class="laid-slot"></div>
           <div class="view"></div>
@@ -5179,7 +5528,7 @@
             </div>
           </div>
         </div>
-        <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" title="拖动调整大小；方向键微调"></button>
+        <button class="panel-resize" type="button" tabindex="0" aria-label="调整面板大小" aria-description="拖动或按方向键调整大小，双击或按 Home 恢复默认" title="拖动或按方向键调整大小，双击或按 Home 恢复默认"></button>
       </section>
       <div class="roam-toast" id="roam-toast" hidden></div>
       <div class="dex-toast" id="dex-toast" hidden></div>
@@ -5213,9 +5562,22 @@
     applyAssistantPosition();
     shadow.querySelector(".dex-filter-query").addEventListener("input", filterDex);
     shadow.querySelector(".dex-filter-region").addEventListener("change", () => render());
+    shadow.addEventListener("compositionstart", ({ target }) => {
+      if (target.matches?.("[data-target-query]")) target.dataset.targetComposing = recommendTab;
+    });
+    shadow.addEventListener("compositionend", ({ target }) => {
+      if (target.dataset?.targetComposing) {
+        delete target.dataset.targetComposing;
+        if (screen === "recommend") renderRecommend(readSave());
+      }
+    });
     shadow.addEventListener("input", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      if (target.matches("[data-target-query], [data-target-filter]")) {
+        filterTeamTargets(target.closest(".recommend-slot"));
+        return;
+      }
       const huntQuery = target.closest(".hunt-target-query");
       if (huntQuery) {
         renderHuntTargetResults();
@@ -5251,6 +5613,17 @@
     shadow.addEventListener("change", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+      if (target.matches("[data-training-rarity]")) {
+        const checked = target.closest("[data-training-filter]").querySelectorAll("[data-training-rarity]:checked");
+        trainingFor(recommendTab).select(Array.from(checked, option => option.value));
+        renderTeamIfOpen(recommendTab);
+        shadow.querySelector(`[data-training-rarity][value="${CSS.escape(target.value)}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+      if (recommendTab === "tower" && target.matches("[data-tower-tier]")) {
+        changeTowerFilter(target);
+        return;
+      }
       if (legendPanelOpen() && target.matches("[data-legend-setting], [data-legend-rank]")) {
         const { legendSetting, legendRank } = target.dataset;
         if (legendSetting === "region") legendController.setRegion(target.value);
@@ -5341,6 +5714,18 @@
         }
         return;
       }
+      const shortcut = target.closest("[data-team-shortcut]");
+      if (shortcut) {
+        openTeamShortcut(shortcut.dataset.teamShortcut);
+        return;
+      }
+      const clearTargets = target.closest("[data-target-clear]");
+      if (clearTargets) {
+        const slot = clearTargets.closest(".recommend-slot");
+        filterTeamTargets(slot, true);
+        slot.querySelector("[data-target-query]").focus({ preventScroll: true });
+        return;
+      }
       const teamJobView = target.closest("[data-team-job-view]");
       if (teamJobView) {
         void focusTeamJob(teamJobView.dataset.teamJobView);
@@ -5380,6 +5765,19 @@
         renderRecommend(readSave());
         if (undergroundPanelOpen()) void refreshUndergroundSetup();
         shadow.querySelector(`[data-rec-tab="${recommendTab}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+      const training = target.closest("[data-training]");
+      if (training && !training.disabled) {
+        void refreshTraining(training.dataset.training, Number(training.dataset.trainingTier || 0));
+        return;
+      }
+      const preview = target.closest("[data-team-preview]");
+      if (preview && !preview.disabled) {
+        if (preview.dataset.teamPreview === "remaining") void predictRemainingUnderground(true);
+        else if (preview.dataset.teamPreview === "under") void predictUnderground(true);
+        else if (legendPanelOpen() || leaguePanelOpen()) void previewRanked(recommendTab);
+        else void refreshRecommend(true);
         return;
       }
       const underCompare = target.closest("[data-under-compare]");
@@ -5447,7 +5845,9 @@
       if (recRefresh) {
         if (legendPanelOpen()) void refreshLegend();
         else if (leaguePanelOpen()) void refreshLeague();
-        else refreshRecommend();
+        else if (recommendTab === "tower") {
+          if (!recRefresh.disabled) void refreshTower();
+        } else refreshRecommend();
         return;
       }
       const registeredMap = target.closest("[data-registered-map]");
@@ -5494,6 +5894,7 @@
           case "show-hunt": showScreen("hunt"); break;
           case "show-quest": showScreen("quest"); break;
           case "show-recommend": showScreen("recommend"); break;
+          case "show-growth": showScreen("growth"); break;
           case "show-loop": showScreen("loop"); break;
           case "roam-start": startRoam(); break;
           case "roam-stop": stopRoam("manual", "已停止"); break;
@@ -5583,6 +5984,11 @@
         const key = `form:${id}`;
         if (open) openedDex.add(key);
         else openedDex.delete(key);
+        return;
+      }
+      const dexHunt = target.closest("[data-dex-hunt]");
+      if (dexHunt) {
+        openHuntFromDex(dexHunt);
         return;
       }
       const dexJump = target.closest("[data-dex-jump]");
@@ -5717,6 +6123,8 @@
       }
     } else if (screen === "recommend") {
       renderRecommend(changed ? parseSave(text) : lastSave);
+    } else if (screen === "growth" && changed) {
+      renderGrowth();
     } else if (screen === "loop" && changed) {
       renderLoop(parseSave(text));
     }

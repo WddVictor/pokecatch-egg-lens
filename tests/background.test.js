@@ -666,3 +666,44 @@ test("attach 失败：返回可读错误且保持关闭", async () => {
   assert.deepEqual(await manager.handleMessage({ type: "bg-tab:get" }, sender), { active: false });
   assert.equal(calls.detach.length, 0);
 });
+
+for (const mode of ["tower", "training"]) test(`${mode} 转发部分统计，取消只关闭当前标签的模拟`, async () => {
+  const { chromeApi, calls } = makeChrome();
+  const manager = background.create(chromeApi);
+  const runId = "3f62ca49-7121-444f-8ec0-4d1c77f72f04";
+  const run = { type: "underground:predict", runId, request: { mode } };
+  const progress = { stage: mode, done: 10, total: 160, result: { n: 10, max: 152 } };
+  const posted = Promise.withResolvers();
+  let closed = 0;
+  chromeApi.runtime.connectNative = () => {
+    let receive;
+    return {
+      onMessage: { addListener(fn) { receive = fn; } }, onDisconnect: { addListener() {} },
+      postMessage(body) { receive({ type: "progress", progress }); posted.resolve(body); },
+      disconnect() { closed++; },
+    };
+  };
+  const result = manager.handleMessage(run, sender);
+  assert.equal((await posted.promise).cancelOnDisconnect, true);
+  assert.deepEqual(calls.messages, [{ tabId: 7, message: { type: "underground:progress", runId, progress } }]);
+  await manager.handleMessage({ ...run, cancel:true },sender);
+  assert.equal((await result).code, "cancelled");
+  assert.equal(closed,1);
+});
+
+test("取消地下短算断开预览，不发第二份计算请求", async () => {
+  const { chromeApi } = makeChrome();
+  const posted = Promise.withResolvers();
+  let connections = 0;
+  chromeApi.runtime.connectNative = () => {
+    connections++;
+    return { onMessage:{ addListener() {} }, onDisconnect:{ addListener() {} },postMessage:posted.resolve,disconnect(){} };
+  };
+  const manager = background.create(chromeApi);
+  const query = { type:"underground:predict",runId:"3f62ca49-7121-444f-8ec0-4d1c77f72f04",request:{preview:true} };
+  const pending = manager.handleMessage(query,sender);
+  assert.equal((await posted.promise).cancelOnDisconnect,true);
+  await manager.handleMessage({ ...query, request:{},cancel:true },sender);
+  assert.equal((await pending).code,"cancelled");
+  assert.equal(connections,1);
+});

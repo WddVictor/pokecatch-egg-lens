@@ -102,7 +102,9 @@
       return snapshotOf(job);
     }
 
-    function succeed(id) {
+    function succeed(id, { cached = false } = {}) {
+      const job = requireJob(id);
+      if (job.status === RUNNING && cached) job.cached = true;
       return finish(id, SUCCEEDED);
     }
 

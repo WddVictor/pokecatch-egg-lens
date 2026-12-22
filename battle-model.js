@@ -16,6 +16,8 @@
     const typeChart = data.typeChart;
     const candy = data.candyRun;
     const bloc = data.blocBoss;
+    const bossStages = new Map();
+    const blocMoves = new Map();
     const rankMax = cfg.rankMax ?? 5;
     const regions = data.dailyRegions || [];
     const shinyDex = data.shinyDex;
@@ -87,7 +89,10 @@
     }
 
     function maxHp(mon, shinyBonus, context) {
-      const stats = statsOf(mon, shinyBonus, context);
+      return hpWithStats(mon, statsOf(mon, shinyBonus, context), context);
+    }
+
+    function hpWithStats(mon, stats, context) {
       const scale = Math.min(cfg.hpLevelMax, 1 + cfg.hpLevelScale * levelOf(mon) / 100);
       return Math.floor(stats.hp * scale * (context?.hpBoost ?? cfg.hpBoost) * (Number(mon?.hpMult) || 1));
     }
@@ -297,114 +302,130 @@
       return Math.floor(Math.floor(Math.floor(2 * level / 5 + 2) * power * attack / Math.max(1, defense)) / 50) + 2;
     }
 
-    function blocBossPlan(team, boss, taste, day = "", shinyBonusOf) {
+    function stagesFor(boss, taste) {
+      const key = JSON.stringify([boss, taste]);
+      if (!bossStages.has(key)) {
+        if (bossStages.size >= 16) bossStages.delete(bossStages.keys().next().value);
+        bossStages.set(key, []);
+      }
+      return bossStages.get(key);
+    }
+
+    function blocMoveAgainst(mon, level, boss, types) {
+      const key = JSON.stringify([boss, mon.id, level, !!mon.learn, Array.isArray(mon.ban) ? mon.ban : []]);
+      if (!blocMoves.has(key)) {
+        if (blocMoves.size >= 4096) blocMoves.delete(blocMoves.keys().next().value);
+        blocMoves.set(key, bestMoveAgainst(mon, types));
+      }
+      return blocMoves.get(key);
+    }
+
+    function blocBossPlan(team, boss, taste, day = "", shinyBonusOf, seed) {
       const entry = entryOf(boss);
       if (!entry) return { step: 0, pct: 1, dmg: 0, got: 0, rb: 0, allKo: false, dur: 0, items: {} };
-      const random = rng(hash(`${day}|${team.map((mon) => mon.uid).join()}`));
+      const random = rng(hash(seed ?? `${day}|${team.map((mon) => mon.uid).join()}`));
       const steps = stepsOf(taste);
+      const stages = stagesFor(boss, taste);
+      const stageAt = index => stages[index] ?? (stages[index] = bossAt(boss, index, taste));
       let step = 0;
-      let bossState = bossAt(boss, 0, taste);
+      let bossState = stageAt(0);
       let bossHp = bossState.hp;
-      const initialHp = bossState.hp;
       let totalDamage = 0;
-      const events = [];
-      const fighters = team.map((mon) => {
-        const move = bestMoveAgainst(mon, entry.types);
+      let lastAt = 0;
+      let alive = [];
+      team.forEach((mon, index) => {
+        const level = levelOf(mon);
+        const move = blocMoveAgainst(mon, level, boss, entry.types);
         const shinyBonus = shinyBonusOf?.(mon);
-        const hp = maxHp(mon, shinyBonus);
-        return {
-          mon,
-          stats: statsOf(mon, shinyBonus),
+        const stats = statsOf(mon, shinyBonus);
+        const types = entryOf(mon.id)?.types || [];
+        alive.push({
+          types,
+          stats,
           move,
           cat: move.cat === "spec" ? "spa" : "atk",
-          level: Math.min(100, levelOf(mon)),
-          stab: entryOf(mon.id)?.types?.includes(move.type) ? 1.5 : 1,
-          hp,
-          max: hp,
-          ko: null,
-          hitAt: 0.3,
-          specialAt: bloc.SPECIAL_S * 0.35,
-        };
-      });
-      fighters.forEach((fighter, index) => {
-        fighter.hitAt = 0.3 + index * bloc.HIT_S / Math.max(1, fighters.length);
-        fighter.specialAt = bloc.SPECIAL_S * (0.35 + 0.65 * index / Math.max(1, fighters.length));
+          level: Math.min(100, level),
+          stab: types.includes(move.type) ? 1.5 : 1,
+          effect: Math.max(0.25, typeMultiplier(move.type, entry.types)),
+          hp: hpWithStats(mon, stats),
+          ko: false,
+          hitAt: 0.3 + index * bloc.HIT_S / team.length,
+          specialAt: bloc.SPECIAL_S * (0.35 + 0.65 * index / team.length),
+        });
       });
 
       const hitBoss = (fighter, multiplier) => {
         const defense = fighter.cat === "atk" ? bossState.stats.def : bossState.stats.spd;
         const critical = random() < 1 / 16;
         const variation = 0.85 + 0.15 * random();
-        const effect = Math.max(0.25, typeMultiplier(fighter.move.type, entry.types));
-        let amount = Math.round(damage(fighter.level, fighter.move.power, fighter.stats[fighter.cat], defense) *
-          fighter.stab * effect * variation * (critical ? 1.5 : 1) * multiplier * bloc.TEAM_K);
+        const amount = Math.round(damage(fighter.level, fighter.move.power, fighter.stats[fighter.cat], defense) *
+          fighter.stab * fighter.effect * variation * (critical ? 1.5 : 1) * multiplier * bloc.TEAM_K);
         totalDamage += amount;
         let remaining = amount;
         while (remaining >= bossHp && step < steps.length - 1) {
           remaining -= bossHp;
           step += 1;
-          bossState = bossAt(boss, step, taste);
+          bossState = stageAt(step);
           bossHp = bossState.hp;
-          events.push([fighter.mon, "rise", step]);
         }
         bossHp = Math.max(0, bossHp - remaining);
-        return amount;
       };
 
-      let bossClock = bloc.BOSS_S / (favoriteStat(taste) === "spe" ? 1 + bloc.LIKE : 1);
+      const bossInterval = bloc.BOSS_S / (favoriteStat(taste) === "spe" ? 1 + bloc.LIKE : 1);
+      let bossClock = bossInterval;
       const bossMoves = bloc.MOVES[boss] || [];
       let moveIndex = Math.floor(random() * Math.max(1, bossMoves.length));
-      for (let turns = 0; turns < 20000; turns++) {
-        const alive = fighters.filter((fighter) => fighter.ko == null);
-        if (!alive.length) break;
+      for (let turns = 0; turns < 20000 && alive.length; turns++) {
         let clock = bossClock;
-        let target = -1;
+        let target;
         let kind = "boss";
-        fighters.forEach((fighter, index) => {
-          if (fighter.ko != null) return;
+        for (const fighter of alive) {
           if (fighter.specialAt < clock) {
             clock = fighter.specialAt;
-            target = index;
+            target = fighter;
             kind = "special";
           }
           if (fighter.hitAt < clock) {
             clock = fighter.hitAt;
-            target = index;
+            target = fighter;
             kind = "hit";
           }
-        });
+        }
         if (clock >= bloc.RIPOSTE_S) break;
         if (kind === "hit") {
-          const amount = hitBoss(fighters[target], 1);
-          events.push([clock, "hit", target, amount]);
-          fighters[target].hitAt = clock + bloc.HIT_S * (0.92 + 0.16 * random());
+          hitBoss(target, 1);
+          target.hitAt = clock + bloc.HIT_S * (0.92 + 0.16 * random());
         } else if (kind === "special") {
-          const amount = hitBoss(fighters[target], bloc.SPECIAL_X);
-          events.push([clock, "special", target, amount]);
-          fighters[target].specialAt = clock + bloc.SPECIAL_S;
-          fighters[target].hitAt = Math.max(fighters[target].hitAt, clock + 1);
+          hitBoss(target, bloc.SPECIAL_X);
+          target.specialAt = clock + bloc.SPECIAL_S;
+          target.hitAt = Math.max(target.hitAt, clock + 1);
         } else {
           const key = bossMoves[moveIndex++ % Math.max(1, bossMoves.length)];
           const move = moves[key];
           if (!move) break;
           const spread = bloc.SPREAD.includes(key);
-          const hit = (spread ? alive : [alive[Math.floor(random() * alive.length)]]).map((fighter) => {
+          const power = movePower(key);
+          const stab = entry.types.includes(move.type) ? 1.5 : 1;
+          const targets = spread ? alive : [alive[Math.floor(random() * alive.length)]];
+          let anyKo = false;
+          for (const fighter of targets) {
             const defense = move.cat === "spec" ? fighter.stats.spd : fighter.stats.def;
-            const amount = Math.round(damage(bossState.level, movePower(key), move.cat === "spec" ? bossState.stats.spa : bossState.stats.atk, defense) *
-              (entry.types.includes(move.type) ? 1.5 : 1) *
-              typeMultiplier(move.type, entryOf(fighter.mon.id)?.types || []) *
+            const amount = Math.round(damage(bossState.level, power, move.cat === "spec" ? bossState.stats.spa : bossState.stats.atk, defense) *
+              stab * typeMultiplier(move.type, fighter.types) *
               (0.85 + 0.15 * random()) * (spread ? bloc.SPREAD_X : 1) * bloc.BOSS_K);
             fighter.hp = Math.max(0, fighter.hp - amount);
-            if (!fighter.hp) fighter.ko = clock;
-            return amount;
-          });
-          events.push([clock, "boss", key, hit]);
-          bossClock = clock + (bloc.BOSS_S / (favoriteStat(taste) === "spe" ? 1 + bloc.LIKE : 1));
+            if (!fighter.hp) {
+              fighter.ko = true;
+              anyKo = true;
+            }
+          }
+          if (anyKo) alive = alive.filter(fighter => !fighter.ko);
+          bossClock = clock + bossInterval;
         }
+        lastAt = clock;
       }
 
-      const allKo = fighters.every((fighter) => fighter.ko != null);
-      const lastAt = events.length ? events[events.length - 1][0] : 0;
+      const allKo = !alive.length;
       const got = steps.slice(1, step + 1).reduce((sum, row) => sum + (row.g || 0), 0);
       const rb = steps.slice(1, step + 1).reduce((sum, row) => sum + (row.rb || 0), 0);
       return {

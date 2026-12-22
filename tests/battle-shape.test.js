@@ -1,0 +1,159 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { existsSync, readFileSync } = require("node:fs");
+
+const bundle = "dev/local/pokecatch-app.js";
+const asOf = Date.parse("2026-12-16T12:00:00+08:00");
+const save = { v: 2, trainer: { id: "shape", tag: "1234", since: 1700000000000 }, mons: [] };
+
+function acceleration(engine) {
+  return !Object.hasOwn(engine.game.Game.moveAcc, "prototype");
+}
+
+function replaceOnce(source, anchor, replacement) {
+  assert.equal(source.split(anchor).length, 2, anchor);
+  return source.replace(anchor, replacement);
+}
+
+test("变量改名保留词法绑定、属性键和调用关系", async () => {
+  const { fingerprintJavaScript: shape } = await import("../underground-predictor/battle-shape.mjs");
+  const reference = "const rate = 3; function hit(mon, dmg) {"
+    + "const apply = (dmg) => Math.min(dmg * rate, mon.hp);"
+    + "return { dmg, now: apply(dmg + 1) }; }";
+  assert.equal(shape(reference), shape("const factor = 0x3; function attack(member, value) {"
+    + "const scale = (amount) => /* preserve capture */ Math.min(amount * factor, member.hp);"
+    + "return { dmg: value, now: scale(value + 1) }; }"));
+  for (const [before, after] of [
+    ["dmg * rate", "dmg * dmg"], ["mon.hp", "mon.maxHp"], ["dmg + 1", "dmg + 2"],
+    ["dmg + 1", "dmg - 1"], ["apply(dmg + 1)", "hit(dmg + 1)"], ["Math.min", "Date.min"],
+    ["{ dmg, now:", "{ value: dmg, now:"], ["dmg * rate", "rate * dmg"],
+  ]) assert.notEqual(shape(reference), shape(reference.replace(before, after)), after);
+});
+
+test("外部写入 Game 方法会保留客户端的逐次调用语义", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const counter = "(()=>{let n=0;return ()=>++n})()";
+  const changed = replaceOnce(source, "a.Underground=function",
+    'a["Game"].movePower=' + counter + ",a.Underground=function");
+  for (const mode of ["legend", "league", "under"]) {
+    const request = { mode, save, asOf };
+    const run = engine => [engine.game.Game.movePower("tackle"), engine.game.Game.movePower("tackle")];
+    const stock = loadEngine(changed, request, { accelerate: false });
+    const loaded = loadEngine(changed, request);
+    assert.deepEqual(run(stock), [1, 2], mode);
+    assert.deepEqual(run(loaded), [1, 2], mode);
+    assert.equal(acceleration(loaded), false, mode);
+  }
+});
+
+test("计算属性、模块别名和外部模块写入会触发回退", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const request = { mode: "legend", save, asOf };
+  for (const edit of [
+    'a["Game"]=a.Game,',
+    '(()=>{const client=a,key="Game",game=client[key];game["movePower"]=()=>12})(),',
+    '(()=>{const {Game:game}=a;Object.defineProperty(game,"movePower",{value:()=>12})})(),',
+    '(()=>{let game;game=a.Game;game.movePower=()=>12})(),',
+    '(()=>{const client=a;client["Game"]=client.Game})(),',
+    '(()=>{const get=()=>a.Game;get().movePower=()=>12})(),',
+    '(()=>{const box={game:a.Game};box.game.movePower=()=>12})(),',
+    '(()=>{const key=["Game"].join("");a[key].movePower=()=>12})(),',
+    '(()=>{const {game=a.Game}={};game.movePower=()=>12})(),',
+    '(()=>{const assign=Object.assign;assign(a.CONFIG.WEATHER,{SLOT_MS:3600000})})(),',
+  ]) {
+    const changed = replaceOnce(source, "a.Underground=function", edit + "a.Underground=function");
+    assert.equal(acceleration(loadEngine(changed, request)), false, edit);
+  }
+});
+
+test("客户端入口仅匹配外层实际赋值", async () => {
+  const { clientBounds } = await import("../underground-predictor/battle-shape.mjs");
+  const source = ';( /* wrapper */ function(){'
+    + 'const examples = ["client.TabLock=function", /client.POKEDEX=/, `client.Events=function`];'
+    + '(() => { const client={}; client.TabLock=function(){}; })();'
+    + 'client /* clock */ ["TabLock"] = function(){};'
+    + '/* client.POKEDEX= */ client . POKEDEX = [];'
+    + 'scope.client.Events = function(){}; client["Events"] = function(){};'
+    + '})();';
+  assert.deepEqual(clientBounds(source, "Events"), {
+    namespace: "client",
+    clock: source.indexOf("client /* clock */"),
+    dex: source.indexOf("client . POKEDEX"),
+    end: source.indexOf('client["Events"]'),
+  });
+});
+
+test("外部天气模块写入只回退地下加速", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const changed = replaceOnce(source, "a.Underground=function",
+    '(()=>{const weather=a["WEATHER"];Reflect.set(weather,"damageMult",()=>2)})(),a.Underground=function');
+  for (const mode of ["legend", "league", "under"]) {
+    const loaded = loadEngine(changed, { mode, save, asOf });
+    assert.equal(acceleration(loaded), mode !== "under", mode);
+    assert.equal(loaded.game.WEATHER.damageMult({}, "rock"), 2, mode);
+  }
+});
+
+test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const renamed = source.replaceAll(/(?<![$\p{ID_Continue}])(?:tn|yn|yl|Na|Hs|Ea)(?![$\p{ID_Continue}])/gu, name => "__shape_" + name)
+    .replace("a.POKEDEX=", "a . POKEDEX /* packaged */ = ")
+    .replace("a.TabLock=function", "a . TabLock = function ")
+    .replace("a.MegaChapters=function", "a . MegaChapters = function ");
+  for (const mode of ["legend", "under"]) {
+    const request = { mode, save, asOf };
+    const original = loadEngine(source, request);
+    const repacked = loadEngine(renamed, request);
+    assert.notEqual(original.hash, repacked.hash);
+    assert.ok(acceleration(original));
+    assert.ok(acceleration(repacked));
+    assert.equal(repacked.game.Game.movePower("tackle"), original.game.Game.movePower("tackle"));
+    assert.throws(() => loadEngine(renamed, { ...request, build: original.hash }), /游戏版本不匹配/);
+  }
+});
+
+test("加速依赖变化时，只回退受影响的模式", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const underground = replaceOnce(source, "ca<400&&!qs", "ca<401&&!qs");
+  assert.equal(acceleration(loadEngine(underground, { mode: "under", save, asOf })), false);
+  assert.equal(acceleration(loadEngine(underground, { mode: "league", save, asOf })), true);
+  const common = replaceOnce(source, '_a==="2-5"?ha*s.MULTI_HIT_ODDS.reduce', '_a==="2-6"?ha*s.MULTI_HIT_ODDS.reduce');
+  for (const mode of ["legend", "league", "under"]) {
+    const request = { mode, save, asOf };
+    const changed = loadEngine(common, request);
+    const original = loadEngine(common, request, { accelerate: false });
+    assert.equal(acceleration(changed), false, mode);
+    assert.equal(changed.game.Game.movePower.toString(), original.game.Game.movePower.toString(), mode);
+  }
+});
+
+test("顶层别名指向变化或重复加速锚点时回退", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const request = { mode: "legend", save, asOf };
+  const newAlias = replaceOnce(source, "Ci=globalThis,Dl=new WeakMap", "Ci=window,Dl=new WeakMap");
+  const differentBinding = replaceOnce(source.replaceAll(/\bCi\b/g, "alternateGlobal"),
+    "alternateGlobal=globalThis,Dl=new WeakMap", "Ci=globalThis,alternateGlobal=globalThis,Dl=new WeakMap");
+  const duplicate = replaceOnce(source, "a.Underground=function", "a.Game=a.Game,a.Underground=function");
+  assert.equal(acceleration(loadEngine(newAlias, request)), false);
+  assert.equal(acceleration(loadEngine(differentBinding, request)), false);
+  assert.equal(acceleration(loadEngine(duplicate, request)), false);
+});
+
+test("构建标识只支持 10 位 CDN 标识或完整小写 SHA", { skip: !existsSync(bundle) }, async () => {
+  const { createHash } = require("node:crypto");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const hash = createHash("sha256").update(source).digest("hex");
+  const request = { mode: "legend", save, asOf };
+  for (const build of [hash, hash.slice(0, 10)]) assert.equal(loadEngine(source, { ...request, build }).hash, hash);
+  for (const build of [null, "", hash.slice(0, 1), hash.slice(0, 9), hash.slice(0, 11), hash.slice(0, 63), hash.toUpperCase()]) {
+    assert.throws(() => loadEngine(source, { ...request, build }), /游戏版本不匹配/);
+  }
+  assert.throws(() => loadEngine(source + " ", { ...request, build: hash.slice(0, 10) }), /游戏版本不匹配/);
+});
