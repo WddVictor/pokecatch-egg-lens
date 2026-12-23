@@ -291,11 +291,16 @@
       const scanTiers = new Map(targets.filter(row => !row.complete).map(row => [String(row.zone), row.nextTier]));
       const resultsByTier = {};
       const staleTeamsByTier = {};
+      const staleCurrentByTier = {};
       const assign = (zone, tier, result) => {
         if (tier != null) (resultsByTier[zone] ??= {})[tier] = displayResult(result);
       };
       for (const entry of tierCache.values()) {
-        assign(entry.zone, entry.tier, currentResult(entry));
+        const visible = currentResult(entry);
+        assign(entry.zone, entry.tier, visible);
+        if (visible?.current && !Object.hasOwn(cachedEvaluation(entry, saveKey), "current")) {
+          (staleCurrentByTier[entry.zone] ??= {})[entry.tier] = true;
+        }
         if (staleTeams(entry.result, entry.key, key)) {
           (staleTeamsByTier[entry.zone] ??= {})[entry.tier] = true;
         }
@@ -306,6 +311,9 @@
         const visible = currentResult(entryOf(zone, tier, active.key, result, active.save));
         partial[zone] = displayResult(visible);
         assign(zone, tier, visible);
+        if (tier != null && visible?.current) {
+          (staleCurrentByTier[zone] ??= {})[tier] = active.saveKey !== saveKey;
+        }
         if (tier != null && Array.isArray(result.teams)) {
           if (staleTeams(result, active.key, key)) (staleTeamsByTier[zone] ??= {})[tier] = true;
           else if (staleTeamsByTier[zone]) delete staleTeamsByTier[zone][tier];
@@ -319,7 +327,7 @@
         }));
       const staleParts = stale ? diffParts(coverage?.parts ?? scanParts, contextParts()) : [];
       return { status, targets, results: { ...normalized, ...partial }, resultsByTier,
-        staleTeamsByTier, progress, at, stale, staleParts, error, settings };
+        staleTeamsByTier, staleCurrentByTier, progress, at, stale, staleParts, error, settings };
     }
 
     function cancel() {

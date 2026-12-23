@@ -1,5 +1,5 @@
 // Generated from the local PokeCatch client by dev/extract-habitat-data.cjs.
-// Client SHA-256: 34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919
+// Client SHA-256: 6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57
 (function (root) {
   const data = {
     habitats: {

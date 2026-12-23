@@ -44,6 +44,30 @@ test("区域精英 6v1 按种子复现，并隔离每次战斗", options, async 
   assert.equal(JSON.stringify([request, engine.game.Game.S]), snapshot);
 });
 
+test("普通传说捕获阶段按原始区域等级模拟首领战", options, async () => {
+  const { simulateLegend } = await import("../underground-predictor/legend-sim.mjs");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const request = makeRequest(150, [248, 212, 94]);
+  request.tier = 0;
+  request.save.adv = { chapter: 13, unlocked: 22, badges: ["Cascade", "Maître"], layout: 6, nodes: [], node: 0 };
+  const engine = loadEngine(fs.readFileSync(bundle, "utf8"), request);
+  const original = engine.game.Adventure.startZone;
+  let entries = 0;
+  engine.game.Adventure.startZone = (zone, tier) => {
+    assert.equal(tier, 0);
+    const ok = original(zone, tier);
+    assert.ok(ok);
+    assert.equal(engine.game.Game.S.adv.zone.elite, undefined);
+    entries++;
+    return ok;
+  };
+  const { results: [row] } = await simulateLegend(engine, request);
+  assert.equal(entries, 2);
+  assert.equal(row.seeds, 2);
+  assert.deepEqual(row.order, request.teams[0].order);
+  assert.equal(engine.game.Game.S.dex[150], undefined);
+});
+
 test("传说满级候选变化后重新选队，只补跑缺失的种子", options, async () => {
   const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");

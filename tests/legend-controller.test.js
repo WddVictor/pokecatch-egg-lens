@@ -958,6 +958,9 @@ for (const [name, target, registration, otherRegistration] of [
     await controller.evaluate(target, 1);
     const unrelated = { ...save, eventTeams: { ...save.eventTeams, [otherRegistration]: ["recommended"] } };
     assert.deepEqual(controller.updateSave(unrelated).results[target].current.order, ["old"]);
+    const changedTrainer = { ...unrelated, trainer: { id: "another-trainer" } };
+    assert.equal(controller.updateSave(changedTrainer).staleCurrentByTier[target][1], true);
+    assert.equal(controller.updateSave(unrelated).staleCurrentByTier[target], undefined);
     const filled = { ...save, eventTeams: { [registration]: ["recommended"] } };
     const updated = controller.updateSave(filled);
     assert.equal(updated.stale, false);

@@ -284,10 +284,12 @@ test("对战塔只在手动触发时评估，Box 和周次变化会标记旧结�
   assert.ok(!controller.snapshot().stale);
 });
 
+const towerBundleDir = require("node:path").join(require("node:os").homedir(),
+  "Library", "Application Support", "PokeCatch Egg Lens", "Simulator", "bundles");
+const towerBundle292 = require("node:path").join(towerBundleDir, "app.34dfb8a4eb.js");
 const reviewedTowerBundles = [
-  ["当前客户端", "dev/local/pokecatch-app.js"],
-  ["v0.6.26", require("node:path").join(require("node:os").homedir(),
-    "Library", "Application Support", "PokeCatch Egg Lens", "Simulator", "bundles", "app.a81aa0cb63.js")],
+  ["v0.6.292", towerBundle292],
+  ["v0.6.26", require("node:path").join(towerBundleDir, "app.a81aa0cb63.js")],
 ];
 
 for (const [build, path] of reviewedTowerBundles) {
@@ -330,6 +332,50 @@ for (const [build, path] of reviewedTowerBundles) {
     }
   });
 }
+
+test("当前客户端按原生塔规则保留超等级后备，并完成逐局模拟", {
+  skip: !require("node:fs").existsSync("dev/local/pokecatch-app.js"),
+}, async () => {
+  const { createHash } = require("node:crypto");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { towerSource } = await import("../underground-predictor/tower-fast.mjs");
+  const { runTower } = await sim();
+  const source = require("node:fs").readFileSync("dev/local/pokecatch-app.js", "utf8");
+  const body = source.slice(source.indexOf("a.POKEDEX="), source.indexOf("a.MegaChapters=function"));
+  assert.equal(towerSource(body, createHash("sha256").update(source).digest("hex")), body);
+
+  const task = { key: "base", seed: 1 };
+  function trace(engine) {
+    const digest = createHash("sha256");
+    let firstTeam, firstAllies;
+    const result = runTower(engine, task, events => {
+      digest.update(JSON.stringify(events));
+      const start = !firstTeam && events.find(event => event.type === "battleStart");
+      if (start) {
+        firstTeam = Array.from(engine.game.Tower.team());
+        firstAllies = Array.from(start.allies);
+      }
+    });
+    return { result, firstTeam, firstAllies, events: digest.digest("hex") };
+  }
+
+  for (const levels of [[100, 50, 50, 50, 50, 50, 50, 50], [100, 99, 98, 97, 96, 95, 94, 93]]) {
+    const request = { mode: "tower", asOf: at, save: { mons: [149, 6, 9, 94, 143, 248, 25, 132]
+      .map((id, index) => ({ id, uid: "ally" + index, level: levels[index], rank: 2 })) } };
+    const engine = loadEngine(source, request);
+    const stock = loadEngine(source, request, { accelerate: false });
+    const actual = trace(engine);
+    assert.deepEqual(actual, trace(stock));
+    assert.ok(actual.result.floor > 0);
+    assert.equal(actual.firstTeam.length, 6);
+    assert.ok(actual.firstAllies.length > 0);
+    assert.ok(actual.firstAllies.every(uid => actual.firstTeam.includes(uid)));
+    assert.ok(!actual.firstTeam.includes("t:ally0"));
+    if (levels[1] === 99) {
+      assert.deepEqual(actual.firstTeam, ["t:ally7", "t:ally6", "t:ally5", "t:ally4", "t:ally3", "t:ally2"]);
+    }
+  }
+});
 
 test("塔模拟在缺少已验证的战斗结构时保留原始脚本", async () => {
   const { towerSource } = await import("../underground-predictor/tower-fast.mjs");
@@ -463,15 +509,15 @@ test("相同顺序下调入地下也会改变升阶资格和缓存", () => {
 });
 
 test(
-  "游戏指纹或压缩变量名变化后仍可加速，选队逻辑变动则回退",
+  "v0.6.292 游戏指纹或压缩变量名变化后仍可加速，选队逻辑变动则回退",
   {
-    skip: !require("node:fs").existsSync("dev/local/pokecatch-app.js"),
+    skip: !require("node:fs").existsSync(towerBundle292),
   },
   async () => {
     const { towerSource } = await import("../underground-predictor/tower-fast.mjs");
     const { loadEngine } = await import("../underground-predictor/engine.mjs");
     const { runTower } = await sim();
-    const raw = require("node:fs").readFileSync("dev/local/pokecatch-app.js", "utf8");
+    const raw = require("node:fs").readFileSync(towerBundle292, "utf8");
     const start = raw.indexOf("a.POKEDEX=");
     const end = raw.indexOf("a.MegaChapters=function");
     const body = raw.slice(start, end);

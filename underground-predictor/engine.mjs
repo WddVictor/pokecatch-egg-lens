@@ -1,5 +1,5 @@
 import { towerSource } from "./tower-fast.mjs";
-import { battleSource, REVIEWED_CLIENT, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
+import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
 import { clientBounds } from "./battle-shape.mjs";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -51,11 +51,12 @@ const ENVIRONMENT = `
   });
 `;
 
+const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, CURRENT_REVIEWED_CLIENT];
 let lastBounds;
 function entries(source, hash, endProperty) {
   if (lastBounds?.hash === hash && lastBounds.endProperty === endProperty) return lastBounds.bounds;
   let bounds;
-  if (hash === REVIEWED_CLIENT || hash === CURRENT_REVIEWED_CLIENT) {
+  if (reviewedClients.includes(hash)) {
     const clock = source.indexOf("a.TabLock=function");
     const dex = source.indexOf("a.POKEDEX=", clock);
     const end = source.indexOf("a." + endProperty + "=function", dex);
@@ -74,7 +75,7 @@ function entries(source, hash, endProperty) {
 function matchesBuild(hash, build) {
   if (typeof build !== "string" || !/^(?:[a-f0-9]{10}|[a-f0-9]{64})$/.test(build)) return false;
   if (build.length === 64) return hash === build;
-  const known = [REVIEWED_CLIENT, CURRENT_REVIEWED_CLIENT].find(reviewed => reviewed.startsWith(build));
+  const known = reviewedClients.find(reviewed => reviewed.startsWith(build));
   return known ? hash === known : hash.startsWith(build);
 }
 
@@ -128,6 +129,19 @@ export function loadEngine(source, request, { accelerate = true } = {}) {
     game.Game.setClock(requestTime);
     game.Game.load();
     game.Game.stopSaving();
+    if (!game.FriendLend && (state.fl?.copies || state.under?.slots?.some(slot => slot.mons?.some(mon => mon?.lent)))) {
+      const { Game, FORMS, Underground } = game;
+      const regionOf = mon => Game.regionOfDex(FORMS?.isMega?.(mon.id) ? FORMS.baseOf(mon.id) : mon.id);
+      game.FriendLend = {
+        isCopy: uid => typeof uid === "string" && uid.startsWith("f:"),
+        // The client's expedition sandbox clones every participant into its own roster.
+        mon: uid => Game.S.mons.find(mon => mon.uid === uid) ?? Game.S.fl?.copies?.[uid],
+        lock: mon => !Game.regionDone(regionOf(mon)) ? "借用队员的地区尚未通关"
+          : Game.S.fl?.day === Underground.dayKey(Game.time()) && Game.S.fl.used?.[mon.uid] ? "队员今天已被借用" : null,
+        hereLock: region => Game.regionDone(region) ? null : "当前地区尚未通关，无法借用队员",
+        step: () => false,
+      };
+    }
     localStorage.removeItem(game.CONFIG.SAVE_KEY);
     delete globalThis.inputText;
     callbacks.clear();

@@ -11,7 +11,8 @@ function acceleration(engine) {
 }
 
 function replaceOnce(source, anchor, replacement) {
-  assert.equal(source.split(anchor).length, 2, anchor);
+  const matches = typeof anchor === "string" ? source.split(anchor).length - 1 : [...source.matchAll(anchor)].length;
+  assert.equal(matches, 1, String(anchor));
   return source.replace(anchor, replacement);
 }
 
@@ -100,7 +101,7 @@ test("外部天气模块写入只回退地下加速", { skip: !existsSync(bundle
 test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { skip: !existsSync(bundle) }, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
-  const renamed = source.replaceAll(/(?<![$\p{ID_Continue}])(?:tn|yn|yl|Na|Hs|Ea)(?![$\p{ID_Continue}])/gu, name => "__shape_" + name)
+  const renamed = source.replaceAll(/(?<![$\p{ID_Continue}])(?:Si|kl)(?![$\p{ID_Continue}])/gu, name => "__shape_" + name)
     .replace("a.POKEDEX=", "a . POKEDEX /* packaged */ = ")
     .replace("a.TabLock=function", "a . TabLock = function ")
     .replace("a.MegaChapters=function", "a . MegaChapters = function ");
@@ -119,10 +120,10 @@ test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { s
 test("加速依赖变化时，只回退受影响的模式", { skip: !existsSync(bundle) }, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
-  const underground = replaceOnce(source, "ca<400&&!qs", "ca<401&&!qs");
+  const underground = replaceOnce(source, /(?<=<)400(?=&&!\w+;\w+\+\+\))/g, "401");
   assert.equal(acceleration(loadEngine(underground, { mode: "under", save, asOf })), false);
   assert.equal(acceleration(loadEngine(underground, { mode: "league", save, asOf })), true);
-  const common = replaceOnce(source, '_a==="2-5"?ha*s.MULTI_HIT_ODDS.reduce', '_a==="2-6"?ha*s.MULTI_HIT_ODDS.reduce');
+  const common = replaceOnce(source, /"2-5"(?=\?\w+\*\w+\.MULTI_HIT_ODDS\.reduce)/g, '"2-6"');
   for (const mode of ["legend", "league", "under"]) {
     const request = { mode, save, asOf };
     const changed = loadEngine(common, request);
@@ -136,9 +137,11 @@ test("顶层别名指向变化或重复加速锚点时回退", { skip: !existsSy
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
   const request = { mode: "legend", save, asOf };
-  const newAlias = replaceOnce(source, "Ci=globalThis,Dl=new WeakMap", "Ci=window,Dl=new WeakMap");
-  const differentBinding = replaceOnce(source.replaceAll(/\bCi\b/g, "alternateGlobal"),
-    "alternateGlobal=globalThis,Dl=new WeakMap", "Ci=globalThis,alternateGlobal=globalThis,Dl=new WeakMap");
+  const globalAlias = /(\w+)=globalThis(?=,\w+=new WeakMap)/g;
+  const newAlias = replaceOnce(source, globalAlias, "$1=window");
+  const [, alias] = source.matchAll(globalAlias).next().value;
+  const differentBinding = replaceOnce(source.replaceAll(new RegExp("\\b" + alias + "\\b", "g"), "alternateGlobal"),
+    "alternateGlobal=globalThis", alias + "=globalThis,alternateGlobal=globalThis");
   const duplicate = replaceOnce(source, "a.Underground=function", "a.Game=a.Game,a.Underground=function");
   assert.equal(acceleration(loadEngine(newAlias, request)), false);
   assert.equal(acceleration(loadEngine(differentBinding, request)), false);

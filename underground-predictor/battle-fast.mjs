@@ -1,15 +1,18 @@
 import { battleShape } from "./battle-shape.mjs";
 
 export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
-export const CURRENT_REVIEWED_CLIENT = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
+export const CURRENT_REVIEWED_CLIENT = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
+export const REVIEWED_CLIENT_292 = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
 const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
 
 const rankedShapes = new Set([
+  "93276780819b1529fa913665dbaac18a4cbf14eafa4e71deb96e68e4d6f52760", // v0.6.311
   "2138bfc0a82a3b0fb76c7a603781c69af87915e32a33934f8334c20201c10691", // v0.6.292
   "2d68af8853a5db2d589741ff6f65c1faa69f233f1afe416e8e7c6b09e819799a", // v0.6.27
   "25cc3f70550e104a64962374236b74d71e9b4004a0d26660e1e124ed2e0c0295", // v0.6.26
 ]);
 const undergroundShapes = new Set([
+  "5ba586732ca10205557ed5fb11c5ee7658fc379826151917576d7fcf2e37bb4a", // v0.6.311
   "dbc03fa0d3c0f47615abce17e4b72edf054eb1ec18f58615d0031e035c568629", // v0.6.292
   "ef2d70aebc7708663bbc2c6469fab77165e2e4e3e7baab7516109d296d84f55b", // v0.6.27
   "8236a5d40ad6e8ea5e4a953b55a3293e2aadf7a48bd4784a99a16616308e5599", // v0.6.26
@@ -103,6 +106,12 @@ export function commonBattleSource(source) {
 // workers. Repacked clients always use the scoped AST and its source positions.
 const reviewedBindings = new Map([
   [CURRENT_REVIEWED_CLIENT, {
+    registry: "kl", game: "n", capBinding: "Mo",
+    step: "Ln", init: "Da()", adv: "l", state: "k", find: "Pe", uid: "g",
+    frame: "kt", log: "Vt", foe: "Ke", stats: "Ze", config: "t",
+    cap: "Math.min(Ao(g),io?(io[g.uid]??=g.level)+t.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_292, {
     step: "yn", init: "Ea()", adv: "c", state: "d", find: "Me", uid: "h",
     frame: "lt", log: "Nt", foe: "We", stats: "Na", config: "s",
     cap: "Math.min(Vs(h),Gs?(Gs[h.uid]??=h.level)+s.OFFLINE_MAX_LEVELS:1/0)",
@@ -120,7 +129,8 @@ const reviewedBindings = new Map([
 ]);
 
 function reviewedHooks(source, bindings, ranked) {
-  const { step, init, adv, state, find: member, uid, frame: base, log, foe, stats, config, cap: capText } = bindings;
+  const { step, init, adv, state, find: member, uid, frame: base, log, foe, stats, config, cap: capText,
+    registry = "yl", game = "o", capBinding = "Hs" } = bindings;
   const one = anchor => {
     const start = source.indexOf(anchor);
     if (start < 0 || start !== source.lastIndexOf(anchor)) throw new Error("Missing or ambiguous battle anchor");
@@ -132,17 +142,17 @@ function reviewedHooks(source, bindings, ranked) {
   const mons = `${state}.mons`;
   const find = `${mons}.find(${member}=>${member}.uid===${uid})`;
   const roster = one(find + `||a.Raids?.allyMon(${uid})`);
-  const fields = `hp:o.curHp(${foe}),maxHp:o.maxHp(${foe})`;
+  const fields = `hp:${game}.curHp(${foe}),maxHp:${game}.maxHp(${foe})`;
   const frameText = `{...${base},...${log},${fields}}`;
   const frame = one(frameText);
   const hooks = {
-    registry: "yl",
-    boot: { start, end: start + init.length, before, init, after: before + bootHead.length, state: adv, game: "o" },
+    registry,
+    boot: { start, end: start + init.length, before, init, after: before + bootHead.length, state: adv, game },
     roster: { start: roster, end: roster + find.length, mons, uid },
     frame: { start: frame, end: frame + frameText.length, base, log, fields },
   };
   if (!ranked) {
-    const capHead = `Hs=${uid}=>`;
+    const capHead = `${capBinding}=${uid}=>`;
     const cap = one(capHead + capText) + capHead.length;
     hooks.cap = { start: cap, end: cap + capText.length, original: capText, mon: uid, config };
     hooks.stats = { before: one("a.Game={"), name: stats, state };

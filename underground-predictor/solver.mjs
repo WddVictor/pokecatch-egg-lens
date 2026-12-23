@@ -16,7 +16,7 @@ export function normalizeRequest(input, wire, { snapshot, expeditionAt }) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("输入必须是 JSON 对象");
   const save = snapshot(wire.unpack(input.save));
   const { theme, bay, build, currentTeam, mode, starts } = input;
-  if (mode !== undefined && mode !== "remaining") throw new Error("无效的模拟模式");
+  if (mode !== undefined && mode !== "remaining" && mode !== "current") throw new Error("无效的模拟模式");
   if (mode === "remaining" && [theme, bay, input.start, currentTeam].some(value => value !== undefined)) {
     throw new Error("剩余槽位模式请用 starts 设置各槽起始层");
   }
@@ -26,13 +26,13 @@ export function normalizeRequest(input, wire, { snapshot, expeditionAt }) {
   }
   if (bay !== undefined && (!Number.isInteger(bay) || bay < 0 || bay > 3)) throw new Error("bay 必须在 0–3 之间");
   const expedition = expeditionAt(save, bay);
-  if (!Array.isArray(save.mons) || (!mode && !expedition && save.mons.length < 3)) throw new Error("输入需要至少 3 只宝可梦的存档");
+  if (!Array.isArray(save.mons)) throw new Error("输入需要宝可梦存档");
   if (!mode && theme === undefined && bay === undefined) throw new Error("请指定 theme 或 bay");
   if (build !== undefined && (typeof build !== "string" || !/^(?:[a-f0-9]{10}|[a-f0-9]{64})$/.test(build))) {
     throw new Error("build 必须是游戏脚本指纹");
   }
   const start = expedition ? (expedition.from ?? 1) : (input.start ?? 1);
-  const preview = input.preview === true;
+  const preview = input.preview === true || mode === "current";
   const seeds = input.seeds ?? (mode === "remaining" ? 24 : 40);
   const asOf = input.asOf ?? save.updatedAt ?? Date.parse(`${save.under.day || "2026-01-01"}T12:00:00Z`);
   let timeZone;
@@ -51,6 +51,13 @@ export function normalizeRequest(input, wire, { snapshot, expeditionAt }) {
   if (currentTeam !== undefined && (!Array.isArray(currentTeam) || currentTeam.length !== 3 ||
       new Set(currentTeam).size !== 3 || currentTeam.some(uid => typeof uid !== "string" || !uid))) {
     throw new Error("currentTeam 必须包含 3 个不同的宝可梦 UID");
+  }
+  if (mode === "current" && (bay === undefined || !currentTeam || expedition)) {
+    throw new Error("自动预估需要未出发的三人队伍和槽位");
+  }
+  const hasBorrowed = currentTeam?.some(uid => save.fl?.copies?.[uid]);
+  if (!mode && !expedition && save.mons.length + Number(Boolean(hasBorrowed)) < 3) {
+    throw new Error("输入需要至少 3 只宝可梦的存档");
   }
   return { save, theme, bay, build, start, seeds: preview ? PREVIEW_TRIALS : seeds, asOf, timeZone,
     currentTeam, expedition, mode, starts, expeditionAt, ...(preview ? { preview } : {}) };
@@ -187,14 +194,15 @@ export function availableMons(request, { Game, Underground }) {
     ...Object.entries(request.save.eventTeams).flatMap(([key, team]) =>
       request.bay !== undefined && key !== `under:${request.bay}` ? team : []),
   ]);
-  return new Map(Game.S.mons.filter(mon => mon && typeof mon.uid === "string" && mon.uid &&
+  const selectedLoans = (request.currentTeam || []).map(uid => Game.S.fl?.copies?.[uid]).filter(Boolean);
+  return new Map([...Game.S.mons, ...selectedLoans].filter(mon => mon && typeof mon.uid === "string" && mon.uid &&
     Game.DEX[mon.id] && Number.isInteger(mon.level) && mon.level > 0 && mon.level <= 100 &&
     !occupied.has(mon.uid) && !(under.day === day && under.used?.[mon.uid]) && !Underground.why(mon))
     .map(mon => [mon.uid, mon]));
 }
 
 function candidateRoster(available) {
-  return orderedTeam([...available.values()].filter(mon => mon.level === 100));
+  return orderedTeam([...available.values()].filter(mon => mon.level === 100 && !mon.lent));
 }
 
 function teamSelectors({ game, teamCache, hash }, mode) {
@@ -453,6 +461,7 @@ export async function solve(request, engine, report = () => {}) {
   const { game, simulate, simulateBatch, setTime, hash, version } = engine;
   const { Game, Underground, CONFIG } = game;
   const { expedition, preview } = request;
+  const currentOnly = request.mode === "current";
   const scoutLimit = preview ? PREVIEW_SCOUT_LIMIT : SCOUT_LIMIT;
   const finalistLimit = preview ? PREVIEW_FINALISTS : FINALISTS;
   const themeKey = expedition ? expedition.theme : (request.theme ?? request.save.under.next?.[request.bay]);
@@ -469,18 +478,29 @@ export async function solve(request, engine, report = () => {}) {
   }
   const roster = availableMons(request, game);
   const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
-  const rosterMons = candidateRoster(roster);
-  const selectors = teamSelectors(engine, "single");
-  const recommended = selectors.client(rosterMons, theme);
-  const optionMap = new Map();
-  for (const team of [...(recommended ? [recommended] : []), ...selectors.scout(rosterMons, theme, scoutLimit)]) {
-    if (!team) continue;
-    const key = teamKey(team);
-    if (!optionMap.has(key)) optionMap.set(key, team);
+  const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => roster.get(uid));
+  const compareCurrent = expedition
+    ? selected.length >= 3 && selected.every(mon => mon && typeof mon.uid === "string" && Game.DEX[mon.id] &&
+      Number.isInteger(mon.level) && mon.level > 0) && new Set(selected.map(mon => mon.uid)).size === selected.length
+    : selected?.every(Boolean) && selected.filter(mon => mon.lent).length <= 1 && legal(selected)
+      && (!currentOnly || !Underground.canSend(request.currentTeam));
+  let eligible = 0;
+  let teamOptions = [];
+  if (!currentOnly) {
+    const rosterMons = candidateRoster(roster);
+    eligible = rosterMons.length;
+    const selectors = teamSelectors(engine, "single");
+    const recommended = selectors.client(rosterMons, theme);
+    const optionMap = new Map();
+    for (const team of [recommended, ...selectors.scout(rosterMons, theme, scoutLimit)]) {
+      if (!team) continue;
+      const key = teamKey(team);
+      if (!optionMap.has(key)) optionMap.set(key, team);
+    }
+    teamOptions = [...optionMap.values()].slice(0, scoutLimit);
+    if (!teamOptions.length && !expedition && !compareCurrent) throw new Error("盒子里没有可派遣的 100 级三人队");
   }
-  const teamOptions = [...optionMap.values()].slice(0, scoutLimit);
-  if (!teamOptions.length && !expedition) throw new Error("盒子里没有可派遣的 100 级三人队");
-  if (request.bay !== undefined && !expedition) {
+  if (request.bay !== undefined && !expedition && teamOptions.length) {
     const blocked = Underground.canSend(teamOptions[0].map(mon => mon.uid));
     if (blocked) throw new Error(`游戏当前无法派遣 · ${blocked}`);
   }
@@ -501,11 +521,6 @@ export async function solve(request, engine, report = () => {}) {
   const scout = countRuns(report, "scout", teamOptions.length * scoutSeeds.length);
   const screened = await map(teamOptions, async team => ({ team, ...await measure(team, scoutSeeds, scout) }));
   screened.sort(compare);
-  const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => roster.get(uid));
-  const compareCurrent = expedition
-    ? selected.length >= 3 && selected.every(mon => mon && typeof mon.uid === "string" && Game.DEX[mon.id] &&
-      Number.isInteger(mon.level) && mon.level > 0) && new Set(selected.map(mon => mon.uid)).size === selected.length
-    : selected?.every(Boolean) && legal(selected);
   const sample = countRuns(report, "sample", (Math.min(finalistLimit, screened.length) + Number(Boolean(compareCurrent))) * holdoutSeeds.length);
   const finalistTeams = screened.slice(0, finalistLimit).map(({ team }) => team);
   const measured = await map([...finalistTeams, ...(compareCurrent ? [selected] : [])], async team => {
@@ -522,7 +537,7 @@ export async function solve(request, engine, report = () => {}) {
     timeZone: request.timeZone,
     floorLimit: CONFIG.UNDERGROUND.FLOORS,
     seeds: holdoutSeeds,
-    eligible: rosterMons.length,
+    eligible,
     teamsScreened: screened.length,
     recommended: finalists[0] ?? null,
     current,

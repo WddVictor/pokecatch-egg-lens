@@ -35,9 +35,9 @@ test("battle-data：基础、形态、招式与配置完整", () => {
   assert.ok(data.blocBoss.STEPS.length >= 5);
 });
 
-test("battle-data: the pinned v0.6.292 inputs provide Kalos forms and Mega learnsets", () => {
-  assert.equal(data.generated.sha256.client, "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919");
-  assert.equal(data.generated.sha256.language, "d66374e36884fcbddfdf866ff2110e40456690c71da853dd9e24d7723142594e");
+test("battle-data: the pinned v0.6.311 inputs provide Kalos forms and Mega learnsets", () => {
+  assert.equal(data.generated.sha256.client, "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57");
+  assert.equal(data.generated.sha256.language, "e9a4ea6c7bb4d6dd79dde4d2c1ce2ad4d9455ab472132d0017a8b7c22c57eb74");
   assert.equal(data.pokemon[658].name, "甲贺忍蛙");
   assert.equal(data.pokemon[721].id, 721);
   assert.deepEqual(data.pokemon[68101].types, ["steel", "ghost"]);
@@ -56,7 +56,7 @@ test("battle-data: the pinned v0.6.292 inputs provide Kalos forms and Mega learn
   );
 });
 
-test("battle-data：v0.6.292 形态招式继承与客户端一致", () => {
+test("battle-data：v0.6.311 形态招式继承与客户端一致", () => {
   const family = (baseId) => Object.values(data.pokemon).filter((mon) => mon.base === baseId && !mon.mega);
   const moves = (entry) => entry.learn.map(([, key]) => key);
   const learnAllMoves = (entry) => entry.learnAll.map(([, key]) => key);

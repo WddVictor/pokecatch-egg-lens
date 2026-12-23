@@ -6,6 +6,8 @@ import { cacheBattleMoves, commonBattleSource, memoStats } from "./battle-fast.m
 function speedUpSelection({ Tower, CONFIG }) {
   // newRun has already sorted and deduplicated the roster. Eligibility
   // changes between floors, HP changes within the floor.
+  // The v0.6.30 reserve rule also partitions by level and reorders reserves.
+  // Keep that Tower structure on the native path.
   let last, floor, eligible;
   function roster() {
     const run = Tower.run();

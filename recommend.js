@@ -666,6 +666,8 @@
       bloc,
       training,
       current,
+      currentCandy,
+      currentBloc,
       currentTeam,
       maxDex,
       keyOf,

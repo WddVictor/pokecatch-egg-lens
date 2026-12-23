@@ -13,6 +13,7 @@ if (!isMainThread) {
   if (Number.isFinite(time)) setTime(time);
   const roster = new Map([
     ...game.Game.S.mons,
+    ...Object.values(game.Game.S.fl?.copies || {}),
     ...(game.Game.S.under?.slots || []).flatMap(slot => slot.mons || []),
   ].filter(mon => mon && typeof mon.uid === "string").map(mon => [mon.uid, mon]));
   parentPort.on("message", async ({ uids, theme, start, seeds }) => {

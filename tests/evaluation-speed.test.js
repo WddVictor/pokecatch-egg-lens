@@ -46,7 +46,7 @@ test("五种评估分别显示最近成功任务的耗时，不串用其他标�
   }
 });
 
-for (const [label, client] of [["当前客户端", bundle], ["v0.6.26", previousBundle]]) {
+for (const [label, client, registry] of [["当前客户端", bundle, "kl"], ["v0.6.26", previousBundle, "yl"]]) {
   test(`${label} 优化前后，四天王、传说、Mega 与地下逐局成绩一致`, {
     skip: !fs.existsSync(client),
   }, async () => {
@@ -54,7 +54,8 @@ for (const [label, client] of [["当前客户端", bundle], ["v0.6.26", previous
     const { simulateLeagueBatch } = await import("../underground-predictor/league-sim.mjs");
     const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
     const source = fs.readFileSync(client, "utf8");
-    const repacked = source.replaceAll(/\byl\b/g, "repackedAccessors")
+    const registryName = new RegExp("(?<![$\\p{ID_Continue}])" + registry + "(?![$\\p{ID_Continue}])", "gu");
+    const repacked = source.replaceAll(registryName, "repackedAccessors")
       .replace("a.TabLock=function", "/* a.TabLock=function */ a . TabLock = function ")
       .replace("a.POKEDEX=", "/* repack example: a.POKEDEX= */ a . POKEDEX = ")
       .replace("a.Events=function", "/* a.Events=function */ a . Events = function ")
@@ -68,15 +69,38 @@ for (const [label, client] of [["当前客户端", bundle], ["v0.6.26", previous
         layout: 6, chapter: 13, unlocked: 14, badges: ["Maître", "Forêt"], nodes: [], node: 0, loops: [],
       } };
     const teams = [{ team, order }];
+    const legendTeams = client === bundle ? [...teams, { team: team.slice(0, 2), order: order.slice(0, 2) }] : teams;
     for (const mode of ["league", "legend", "under"]) {
       const request = { mode, save, asOf: Date.parse("2026-12-16T12:00:00+08:00"), seeds: 2,
         regions: [{ region: "kanto", tier: 1, teams }],
-        zones: [{ zone: 250, tier: 1, teams }, { zone: 71501, tier: 7, teams }] };
+        zones: [{ zone: 250, tier: 1, teams: legendTeams }, { zone: 71501, tier: 7, teams: legendTeams }] };
       const run = async engine => {
         if (mode === "league") return simulateLeagueBatch(engine, request);
         if (mode === "legend") {
+          const { Adventure, Game } = engine.game;
+          const step = Adventure.step;
+          const firstRage = {};
+          Adventure.step = () => {
+            const zone = Game.S.adv.zone?.id;
+            const count = Game.S.adv.battle?.brought ?? Game.S.road?.length;
+            const events = step();
+            const rage = events.find(event => event.type === "rage" && event.rage > 0);
+            if (rage) firstRage[zone + ":" + count] ??= rage.rage;
+            return events;
+          };
           const chroma = { ...request, zones: [{ ...request.zones[0], tier: 6 }] };
-          return [await simulateLegendBatch(engine, request), await simulateLegendBatch(engine, chroma)];
+          try {
+            const results = [await simulateLegendBatch(engine, request), await simulateLegendBatch(engine, chroma)];
+            if (client === bundle) {
+              for (const zone of [250, 71501]) {
+                assert.equal(firstRage[zone + ":6"], 1);
+                assert.equal(firstRage[zone + ":2"], 3);
+              }
+            }
+            return { results, firstRage };
+          } finally {
+            Adventure.step = step;
+          }
         }
         const party = engine.game.Game.S.mons.slice(-3);
         const theme = engine.game.Underground.themeOf("volcanic");

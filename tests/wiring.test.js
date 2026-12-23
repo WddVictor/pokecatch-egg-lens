@@ -846,7 +846,7 @@ test("wiring：地下单槽计算后离开游戏地下通道仍能查看同一�
     localStorage: { getItem: () => '{"0":50}' },
     self: { PokecatchUndergroundRequest: require("../underground-request.js") },
     undergroundBay: null, undergroundStart: null, undergroundTheme: "flooded",
-    undergroundReport: null, undergroundRunning: false, undergroundPlanStatus: "idle", undergroundProgress: null,
+    undergroundReports: new Map(), undergroundRunning: false, undergroundPlanStatus: "idle", undergroundProgress: null,
   });
   for (const [first, last] of [
     ["function undergroundPredictionModel(", "function undergroundPanelOpen("],
@@ -856,7 +856,7 @@ test("wiring：地下单槽计算后离开游戏地下通道仍能查看同一�
   const save = { under: { best: 50, next: ["flooded"] }, eventTeams: { "under:0": team } };
   const started = context.undergroundPredictionModel(save, []);
   assert.equal(started.start, 50);
-  context.undergroundReport = { key: started.key, result: { recommended: { median: 80 } } };
+  context.undergroundReports.set(0, { key: started.key, result: { recommended: { median: 80 } } });
   gameScreenOpen = false;
   const restored = context.undergroundPredictionModel(save, []);
   assert.equal(restored.start, 50);
@@ -939,7 +939,7 @@ test("wiring：地下单槽任务关闭面板后继续并在返回时定位槽�
   context.screen = null;
   fixture.finish({ ok: true, result: { theme: "flooded", recommended: { median: 90 } } });
   await pending;
-  assert.equal(context.undergroundReport.result.recommended.median, 90);
+  assert.equal(context.undergroundReports.get(2).result.recommended.median, 90);
   assert.equal(center.get(job.id).status, "succeeded");
 
   await context.focusTeamJob(job.id);
@@ -947,6 +947,20 @@ test("wiring：地下单槽任务关闭面板后继续并在返回时定位槽�
   assert.equal(context.undergroundBay, 2);
   assert.equal(fixture.compare.open, true);
   assert.equal(fixture.row.scrolled, true);
+});
+
+test("wiring：逐一评估地下当前队后保留两个槽位的成绩", async () => {
+  const { context } = undergroundJobContext();
+  let bay = 0;
+  context.undergroundPredictionModel = () => ({ bay, key: "slot-" + bay, theme: "flooded", start: 50 });
+  context.simulationClientOf = () => ({ request: async () => ({
+    ok: true, result: { theme: "flooded", current: { median: 50 + bay }, seeds: [1, 2, 3, 4, 5] },
+  }) });
+  await context.predictUnderground(true);
+  bay = 1;
+  await context.predictUnderground(true);
+  assert.equal(context.undergroundReports.get(0).result.current.median, 50);
+  assert.equal(context.undergroundReports.get(1).result.current.median, 51);
 });
 
 test("wiring：取消地下任务后忽略晚到结果", async () => {
@@ -959,7 +973,7 @@ test("wiring：取消地下任务后忽略晚到结果", async () => {
   assert.equal(fixture.abortSignal().aborted, true);
   fixture.finish({ ok: true, result: { theme: "flooded", recommended: { median: 90 } } });
   await pending.catch(() => {});
-  assert.equal(context.undergroundReport, null);
+  assert.equal(context.undergroundReports.get(2), undefined);
   assert.equal(center.get(job.id).status, "cancelled");
 });
 
@@ -973,7 +987,7 @@ test("wiring：地下通道失败响应会把任务标记为失败", async () =>
   await pending;
   assert.equal(center.get(job.id).status, "failed");
   assert.equal(center.get(job.id).error, "模拟器返回失败");
-  assert.match(context.undergroundReport.error, /模拟器返回失败/);
+  assert.match(context.undergroundReports.get(2).error, /模拟器返回失败/);
 });
 
 test("wiring：切入计算中的传说标签停止旋转，重复渲染也不启动计时器", () => {
@@ -1511,7 +1525,7 @@ function undergroundJobContext() {
     teamActivityNames: { candy: "糖果工厂", bloc: "方块首领", under: "地下通道", legend: "传说", league: "四天王" },
     recommendFocus: null, undergroundBay: null,
     undergroundRunning: false, undergroundPlanStatus: "idle", undergroundPlanMessage: "",
-    undergroundReport: null, undergroundProgress: null, undergroundSetupState: null,
+    undergroundReports: new Map(), undergroundProgress: null, undergroundSetupState: null,
     shadow: {
       querySelector: selector => selector === ".recommend-slot" ? slot : null,
       querySelectorAll: () => [],
@@ -1976,7 +1990,7 @@ test("wiring：缺少当前游戏脚本时进入自动准备状态，失败后�
     undergroundSetupState: null,
     undergroundSetupFailedBuild: null,
     undergroundPlanMessage: "",
-    undergroundReport: null,
+    undergroundReports: new Map(),
     gameBuild: () => build,
     sendBgMessage: async () => status,
     readSave: () => ({}),
@@ -2036,9 +2050,9 @@ test("地下单槽快速预览保留相同输入的完整结果，换 Box 后重
   } });
   await context.predictUnderground();
   await context.predictUnderground(true);
-  assert.equal(context.undergroundReport.result.seeds.length,40);
+  assert.equal(context.undergroundReports.get(2).result.seeds.length,40);
   save.mons[0].rank = 1;
   await context.predictUnderground(true);
   assert.deepEqual(calls,[false,true]);
-  assert.equal(context.undergroundReport.result.seeds.length,5);
+  assert.equal(context.undergroundReports.get(2).result.seeds.length,5);
 });

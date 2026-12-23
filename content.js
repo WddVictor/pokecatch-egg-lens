@@ -305,7 +305,7 @@
   let undergroundStart = null;
   let undergroundTheme = "flooded";
   let undergroundRunning = false;
-  let undergroundReport = null;
+  const undergroundReports = new Map();
   let undergroundPlanStatus = "idle";
   let undergroundPlanMessage = "";
   let undergroundPlans = null;
@@ -3505,7 +3505,8 @@
     const hasGameTheme = Object.hasOwn(themes, generatedTheme);
     const theme = hasGameTheme ? generatedTheme : undergroundTheme;
     const key = JSON.stringify([bay, start, theme, currentTeam, expedition?.start, expedition?.recalled]);
-    const report = undergroundReport?.key === key ? undergroundReport : null;
+    const savedReport = undergroundReports.get(bay);
+    const report = savedReport?.key === key ? savedReport : null;
     return { bays, bay, starts, start, theme, currentTeam, key, occupied: Boolean(expedition), themes: hasGameTheme || expedition ? null : themes,
       status: undergroundRunning ? "computing" : undergroundPlanStatus === "idle" ? "idle" : "busy", error: report?.error, result: report?.result,
       progress: undergroundProgress };
@@ -4016,7 +4017,7 @@
     if (next === undergroundSetupState) return;
     if (next === "ready" && undergroundSetupState) {
       undergroundPlanMessage = "";
-      if (undergroundReport?.code) undergroundReport = null;
+      for (const [bay, report] of undergroundReports) if (report.code) undergroundReports.delete(bay);
     }
     undergroundSetupState = next;
     if (undergroundPanelOpen()) renderRecommend(readSave());
@@ -4041,21 +4042,23 @@
     if (!client) return;
     const save = readSave();
     const selection = undergroundPredictionModel(save, self.PokecatchUndergroundProgress.read(save));
-    if (selection.bay == null) return;
+    const { bay } = selection;
+    if (bay == null) return;
     const requestModel = self.PokecatchUndergroundRequest;
     const build = gameBuild();
     if (!build) {
-      undergroundReport = { key: selection.key, error: "未识别到当前游戏版本，请刷新游戏页后重试" };
+      undergroundReports.set(bay, { key: selection.key, error: "未识别到当前游戏版本，请刷新游戏页后重试" });
       renderRecommend(save);
       return;
     }
     const snapshot = requestModel.snapshot(save);
     const previewKey = requestModel.previewKey?.(snapshot, build, selection.key);
-    if (preview && previewKey && undergroundReport?.previewKey === previewKey && undergroundReport.result) {
+    const previous = undergroundReports.get(bay);
+    if (preview && previewKey && previous?.previewKey === previewKey && previous.result) {
       return runTeamJob("under", { label: "地下单槽", scope: "槽位 " + (selection.bay + 1),
         focus: { kind: "under", bay: selection.bay } }, () => ({ cached: true }));
     }
-    undergroundReport = null;
+    undergroundReports.delete(bay);
     undergroundRunning = true;
     undergroundProgress = null;
     const abort = new AbortController();
@@ -4084,12 +4087,12 @@
       abort.signal.throwIfAborted();
       applyUndergroundResponse(response);
       const result = response.ok ? response.result : null;
-      undergroundReport = { key: selection.key, previewKey, result: result && {
+      undergroundReports.set(bay, { key: selection.key, previewKey, source: { save, build, selection }, result: result && {
         ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
-      }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" };
+      }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" });
     } catch (error) {
       if (error?.name !== "AbortError") {
-        undergroundReport = { key: selection.key, error: error?.message || "地下通道计算失败" };
+        undergroundReports.set(bay, { key: selection.key, error: error?.message || "地下通道计算失败" });
       }
     } finally {
       undergroundRunning = false;
@@ -4157,7 +4160,9 @@
       }));
       abort.signal.throwIfAborted();
       applyUndergroundResponse(response);
-      if (response.ok && response.result?.mode === "remaining") undergroundPlans = { ...response.result, previewKey, cache: response.cache };
+      if (response.ok && response.result?.mode === "remaining") {
+        undergroundPlans = { ...response.result, previewKey, cache: response.cache, source: { save, build } };
+      }
       else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
     } catch (error) {
       if (error?.name !== "AbortError") undergroundPlanMessage = error?.message || "地下通道计算失败";
@@ -5158,17 +5163,25 @@
     });
   }
 
+  let growthFile;
+  function loadGrowthFile() {
+    growthFile ??= fetch(chrome.runtime.getURL("growth.bin")).then(response => {
+      if (!response.ok) throw new Error("评分表加载失败");
+      return response.arrayBuffer();
+    }).catch(error => {
+      growthFile = null;
+      throw error;
+    });
+    return growthFile;
+  }
+
   let showGrowth;
   function renderGrowth() {
     showGrowth ??= self.PokecatchBoxGrowth.controller({
       data:self.PokecatchBattleData, rules:self.PokecatchTeamRules,
       view:shadow.querySelector(".growth-view"), active:() => screen === "growth",
       read:readSave, build:gameBuild, esc, pokemonButton:components.pokemonButton,
-      load:async () => {
-        const response = await fetch(chrome.runtime.getURL("growth.bin"));
-        if (!response.ok) throw new Error("评分表加载失败");
-        return response.arrayBuffer();
-      },
+      load:loadGrowthFile,
     });
     void showGrowth();
   }
@@ -5727,7 +5740,6 @@
         } else {
           undergroundStart = Number(target.value);
         }
-        undergroundReport = null;
         renderRecommend(readSave());
         const attribute = ["data-under-bay", "data-under-start", "data-under-theme"].find(key => target.hasAttribute(key));
         shadow.querySelector(`[${attribute}]`)?.focus();
@@ -6174,7 +6186,14 @@
   }
 
   function tick() {
-    if (!screen || document.visibilityState === "hidden") return;
+    if (document.visibilityState === "hidden") return;
+    tickAssistant();
+    refreshTasteForecast();
+    refreshNativeTeamEstimates();
+  }
+
+  function tickAssistant() {
+    if (!screen) return;
     const text = readSaveText();
     const changed = text !== lastSaveText;
     if (screen === "eggs") {
@@ -6207,6 +6226,165 @@
     }
   }
 
+  function undergroundEstimateKey(save, order) {
+    const signature = saveSignatureOf();
+    const members = order.map(uid => {
+      const loan = self.PokecatchUndergroundRequest.borrowedMember(save, uid);
+      return loan ? { ...loan, lent: true } : save.mons?.find(mon => mon?.uid === uid);
+    });
+    if (members.some(mon => !mon)) return null;
+    return JSON.stringify([save.trainer?.id, save.trainer?.since, signature.shinyIds(save.dex),
+      signature.link(save.link), signature.evaluation({ team: members })], signature.sortKeys);
+  }
+
+  function nativeUndergroundSettings(save, bay, order) {
+    if (order.length !== 3 || new Set(order).size !== 3) return null;
+    const memberKey = undergroundEstimateKey(save, order);
+    return memberKey && { memberKey, build: gameBuild(), start: undergroundSlotStart(save, bay), theme: save.under?.next?.[bay] };
+  }
+
+  function nativeUndergroundEstimate(save, bay, order, current = nativeUndergroundSettings(save, bay, order)) {
+    if (!current) return null;
+    const { build, start, theme, memberKey } = current;
+    const report = undergroundReports.get(bay);
+    const result = report?.result;
+    const single = report?.source;
+    const plan = undergroundPlans?.plan?.slots.find(slot => slot.bay === bay);
+    const candidates = [];
+    if (single && !single.selection.occupied && result) {
+      for (const entry of [result.current, result.recommended]) {
+        candidates.push({ entry, settings: single.selection, source: single, samples: result.seeds.length });
+      }
+    }
+    if (plan) candidates.push({ entry: plan, settings: plan, source: undergroundPlans.source, samples: undergroundPlans.samples });
+    return candidates.filter(({ entry, settings, source }) => entry && source?.build === build
+      && settings.theme === theme && settings.start === start
+      && sameTeamOrder(order, entry.team.map(mon => mon.uid))
+      && !self.PokecatchUndergroundRequest.fillBlock(save, { bay, team: entry.team }, undefined, { allowBorrowed: true })
+      && memberKey === undergroundEstimateKey(source.save, order))
+      .sort((left, right) => right.samples - left.samples)[0];
+  }
+
+  const nativeDailyEstimates = new Map();
+  function nativeDailyEstimate(save, kind, order) {
+    const ctx = kind === "candy" ? readCandyContext(save) : readBlocContext(save);
+    if (!ctx.actionable) return null;
+    const roster = recommender.currentTeam(save, kind);
+    if (!sameTeamOrder(order, roster.map(mon => mon.uid))) return null;
+    const key = recommendSignature({ save, [kind]: ctx }, roster);
+    if (nativeDailyEstimates.get(kind)?.key !== key) {
+      const result = kind === "candy" ? recommender.currentCandy(save, ctx) : recommender.currentBloc(save, ctx);
+      nativeDailyEstimates.set(kind, { key, result });
+    }
+    return nativeDailyEstimates.get(kind).result;
+  }
+
+  const nativeTeams = self.PokecatchNativeTeamEstimates;
+  const paintNativeTeams = nativeTeams.create(document);
+  const autoNativeTeams = nativeTeams.createEstimator({
+    async request(slot, signal) {
+      const client = simulationClientOf();
+      if (!client) throw new Error("模拟请求模块未加载，请刷新游戏页后重试");
+      const { build, save, order, mode, bay, start, theme, target, tier, team, asOf } = slot;
+      const context = { build, mode, asOf, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      const teams = [{ team, order }];
+      const request = mode === "current" ? {
+        ...context, save: self.PokecatchUndergroundRequest.snapshot(save), currentTeam: order, bay, start, theme,
+      } : {
+        ...context, save, seeds: 10, ...(mode === "legend"
+          ? { zones: [{ zone: target, tier, teams }] }
+          : { regions: [{ region: target, tier, teams }] }),
+      };
+      const response = await client.request({ request, signal });
+      if (!signal.aborted) applyUndergroundResponse(response);
+      const result = response.ok && response.result;
+      const entry = mode === "current" ? result?.current : result?.results?.[target]?.[0];
+      if (entry) return { entry, samples: result.seeds?.length };
+      return { error: response.error || (result?.currentUnavailable ? "当前队伍有成员无法派遣" : "没有收到模拟结果") };
+    },
+    refresh: () => scheduleNativeTeamEstimates(),
+  });
+
+  function rankedNativeSlot(spot, save, order, asOf) {
+    const { kind, tier, boss, anchor } = spot;
+    if (!Number.isInteger(tier) || tier < 0 || order.length > 6 || new Set(order).size !== order.length) return null;
+    const build = gameBuild();
+    if (!build || anchor.querySelectorAll(".lz-mon:not(.free)").length !== order.length) return null;
+    const mode = kind.startsWith("zone:") ? "legend" : "league";
+    const id = kind.split(":")[1];
+    const target = mode === "legend" ? Number(id) : id;
+    const team = order.map(uid => self.PokecatchUndergroundRequest.borrowedMember(save, uid)
+      || save.mons?.find(mon => mon?.uid === uid));
+    if (team.some(mon => !mon)) return null;
+    const signature = saveSignatureOf();
+    const conditions = signature.rankedParts({ ...save, mons: [] }, asOf);
+    const rotation = tier === 0 ? localDayKey() : boss;
+    const memberKey = signature.evaluation({ team: team.map(mon => mon.lent ? { ...mon, lent: true } : mon) });
+    const key = JSON.stringify([build, tier, rotation, conditions, memberKey,
+      ...team.filter(mon => mon.lent).map(mon => [save.fl?.day, !!save.fl?.used?.[mon.uid]])]);
+    return { id: kind, key, mode, target, tier, build, save, asOf, order, team };
+  }
+
+  function refreshNativeTeamEstimates() {
+    let save, legend, league, expeditions;
+    const asOf = Date.now();
+    const automaticSlots = [];
+    function automaticMetrics(kind, slot) {
+      automaticSlots.push(slot);
+      const report = autoNativeTeams.result(slot);
+      if (report?.error) return ["助手模拟", "暂无法预估", report.error];
+      return nativeTeams.metrics(kind, report?.entry, report?.samples) ?? ["助手模拟", "预估中…"];
+    }
+    paintNativeTeams(spot => {
+      const { anchor, kind, tier, bay, expedition } = spot;
+      save ??= readSave();
+      if (!save) return null;
+      if (expedition) {
+        expeditions ??= self.PokecatchUndergroundProgress.read(save, asOf);
+        return nativeTeams.expeditionMetrics(expeditions.find(record => record.bay === bay));
+      }
+      const order = readNativeFillTeam(kind, save);
+      if (!order.length) return null;
+      if (bay !== undefined) {
+        const settings = nativeUndergroundSettings(save, bay, order);
+        if (!settings) return null;
+        const estimate = nativeUndergroundEstimate(save, bay, order, settings);
+        if (estimate) return nativeTeams.metrics(kind, estimate.entry, estimate.samples);
+        const { build, start, theme, memberKey } = settings;
+        const dispatch = anchor.closest(".ug-bay")?.querySelector("[data-ug-go]");
+        if (!build || !theme || dispatch?.disabled) return null;
+        const key = JSON.stringify([build, start, theme, memberKey, localDayKey(), save.travel?.to, save.adv?.badges]);
+        return automaticMetrics(kind, { id: kind, mode: "current", save, bay, build, start, theme, order, key, asOf });
+      }
+      if (kind === "candy" || kind === "bloc") return nativeTeams.metrics(kind, nativeDailyEstimate(save, kind, order));
+      const isLegend = kind.startsWith("zone:");
+      const snapshot = isLegend ? (legend ??= legendController.updateSave(save)) : (league ??= leagueController.updateSave(save));
+      const id = kind.split(":")[1];
+      const result = snapshot.resultsByTier[id]?.[tier];
+      const teams = snapshot.staleTeamsByTier[id]?.[tier] ? [] : result?.teams ?? [];
+      const current = snapshot.staleCurrentByTier[id]?.[tier] ? null : result?.current;
+      const entry = [current, ...teams].find(team =>
+        sameTeamOrder(order, team?.order ?? team?.team?.map(mon => mon.uid)));
+      const metrics = nativeTeams.metrics(kind, entry);
+      if (metrics) return metrics;
+      const slot = rankedNativeSlot(spot, save, order, asOf);
+      return slot && automaticMetrics(kind, slot);
+    });
+    const paused = Boolean(activeTeamPicker() || undergroundPlanStatus === "filling"
+      || fillStatus?.status === "filling" || teamJobCenter.snapshot().jobs.some(job => job.status === "running"));
+    autoNativeTeams.sync(automaticSlots, paused);
+  }
+
+  let nativeTeamFrame;
+  function scheduleNativeTeamEstimates(event) {
+    if (event && !event.target.closest?.("#tabs, #screen-map, #screen-raid, #screen-underground, #evt-pick")) return;
+    if (nativeTeamFrame) return;
+    nativeTeamFrame = requestAnimationFrame(() => {
+      nativeTeamFrame = null;
+      refreshNativeTeamEstimates();
+    });
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mount, { once: true });
   } else {
@@ -6225,6 +6403,18 @@
     }
   });
   window.addEventListener("focus", () => { if (undergroundPanelOpen()) void refreshUndergroundSetup(); });
+  let tasteTable;
+  const refreshTasteForecast = self.PokecatchTasteForecast.watch({
+    document, readSave, roll: self.PokecatchEggEngine.qs,
+    loadTarget: async id => {
+      tasteTable ??= self.PokecatchBoxGrowth.decode(await loadGrowthFile());
+      if (tasteTable.clientSha === self.PokecatchBattleData.generated.sha256.client) return tasteTable.forms[id]?.taste;
+    },
+  });
+  refreshTasteForecast();
+  document.addEventListener("click", scheduleNativeTeamEstimates, true);
+  document.addEventListener("pointerup", scheduleNativeTeamEstimates, true);
+  document.addEventListener("change", scheduleNativeTeamEstimates, true);
   watchHuntDom();
   setInterval(tick, POLL_MS);
   setInterval(huntFastTick, HUNT_REFRESH_MS);

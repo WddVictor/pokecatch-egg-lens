@@ -4,6 +4,9 @@ const STEP_LIMIT = 20_000;
 
 function prepareZone({ Game, Adventure, CONFIG, LegendZones }, zone, tier, order) {
   const save = Game.S;
+  save.team = [...order];
+  save.eventTeams[`zone:${zone.id}`] = [...order];
+  if (tier === 0) return;
   const adventure = Adventure.ensure();
   const badge = CONFIG.UNDERGROUND.OPEN_BADGE;
   if (!adventure.badges.includes(badge)) adventure.badges.push(badge);
@@ -35,8 +38,6 @@ function prepareZone({ Game, Adventure, CONFIG, LegendZones }, zone, tier, order
   if (zone.forms && zone.cond?.kind === "item" && !Game.keyHeld(zone.cond.item)) {
     save.items[zone.cond.item] = zone.cond.need ?? 1;
   }
-  save.team = [...order];
-  save.eventTeams[`zone:${zone.id}`] = [...order];
 }
 
 function enterZone({ Adventure, LegendZones }, zone, tier) {
@@ -109,8 +110,9 @@ function validateLegendZone(game, { zone, tier, teams }) {
   const entry = LegendZones.get(zone);
   if (!entry) throw new Error(`BLOCKED: LegendZones.get(${zone}) returned undefined`);
   const maxTier = entry.mega ? 7 : CONFIG.ELITE.CHROMA?.ON ? 6 : 5;
-  if (!Number.isInteger(tier) || tier < 1 || tier > maxTier) {
-    throw new Error(`tier 必须是 1–${maxTier} 之间的整数`);
+  const minTier = entry.mega || entry.wb || entry.mch || entry.roam ? 1 : 0;
+  if (!Number.isInteger(tier) || tier < minTier || tier > maxTier) {
+    throw new Error(`tier 必须是 ${minTier}–${maxTier} 之间的整数`);
   }
   if (!Array.isArray(teams)) throw new Error("teams 必须是数组");
   return { zone, tier, teams, entry };
@@ -163,7 +165,8 @@ function legendBattlePlan(game, validated) {
   const effectiveTier = validated.tier === 7 ? 1 : Math.min(validated.tier, 5);
   const nativeRank = Boolean(validated.entry.mega || validated.tier === 6);
   const boss = {
-    id: LegendZones.eliteFoe?.(validated.entry), level: 100, boss: true,
+    id: validated.tier === 0 ? LegendZones.foe(validated.entry) : LegendZones.eliteFoe?.(validated.entry),
+    level: validated.tier === 0 ? validated.entry.level : 100, boss: true,
     ...(nativeRank ? { rank: effectiveTier } : {}), elite: effectiveTier,
   };
   return {

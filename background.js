@@ -6,7 +6,7 @@
   const FOCUS_COMMAND = "Emulation.setFocusEmulationEnabled";
   const SITE_PATTERN = /^https:\/\/pokecatch-online\.app\//;
   const UNDERGROUND_HOST = "com.pokecatch_egg_lens.underground";
-  const SIMULATION_MODES = new Set(["legend", "league", "tower", "training"]);
+  const SIMULATION_MODES = new Set(["legend", "league", "tower", "training", "current"]);
   const CANCELLED = { ok: false, code: "cancelled" };
   const LEGEND_SETTINGS = "legendSettings";
   const LEGEND_SETTING_LIMITS = { seeds: [10, 60], candidates: [1, 6] };

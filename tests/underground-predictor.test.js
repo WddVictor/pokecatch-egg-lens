@@ -92,6 +92,75 @@ test("地下通道单槽和剩余槽位只推荐 100 级个体，单槽仍可评
   assert.deepEqual((await run({ mode: "remaining" })).plan.slots, []);
 });
 
+test("自动地下预估只模拟当前三只并沿用单槽快览种子", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const input = { ...data, preview: true, bay: 0 };
+  async function run(mode) {
+    const request = normalizeRequest({ ...input, mode }, require("../save-wire.js"), requestShape);
+    const engine = loadEngine(bundle, request);
+    const stages = [];
+    const result = await solve(request, engine, ({ stage }) => stages.push(stage));
+    return { result, stages };
+  }
+  const automatic = await run("current");
+  const manual = await run();
+  assert.deepEqual(automatic.result.current, manual.result.current);
+  assert.equal(automatic.result.current.floors.length, 5);
+  assert.equal(automatic.result.recommended, null);
+  assert.equal(automatic.result.teamsScreened, 0);
+  assert.ok(!automatic.stages.includes("scout"));
+});
+
+const liveBundle = path.join(__dirname, "../dev/local/pokecatch-app.js");
+test("地下现有队伍按好友借用副本模拟，推荐仍从自己的盒子选队", {
+  skip: !require("node:fs").existsSync(liveBundle) || process.platform !== "darwin",
+}, (t) => {
+  const { input } = fixture(t);
+  const members = [6, 9, 130].map(id => ({ id, uid: "own-" + id, reg: "kanto", level: 100, rank: 3 }));
+  const uid = "f:friend:member";
+  const borrowed = { uid, id: 149, level: 100, shiny: true, rank: 5, xp: 0,
+    taste: { h: "spa", up: { atk: 5 }, n: 0 }, lent: { from: "friend", name: "private-name", u: "member" } };
+  const asOf = Date.parse("2026-12-23T12:00:00+08:00");
+  const order = [members[0].uid, uid, members[1].uid];
+  const save = {
+    v: 2, mons: members, eventTeams: { "under:0": order }, travel: { to: ["johto", "hoenn", "sinnoh"] },
+    adv: { chapter: 1, unlocked: 70, badges: ["Forêt", "Maître", "Maître Sinnoh"] },
+    under: { best: 75, next: ["dark"], slots: [] },
+    fl: { day: "2026-12-23", used: {}, fp: { friend: [2] }, copies: { [uid]: borrowed } },
+  };
+  function run(mode) {
+    writeFileSync(input, JSON.stringify({ mode, save, bay: 0, start: 25, asOf, currentTeam: order, preview: true }));
+    const result = spawnSync(process.execPath, [cli, "--bundle", liveBundle, "--input", input], {
+      encoding: "utf8", timeout: 15000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const report = run();
+  assert.deepEqual(report.current?.team.map(mon => mon.uid), order);
+  assert.equal(report.current.team[1].rank, 5);
+  assert.equal(report.current.floors.length, 5);
+  assert.ok(report.current.floors.every(floor => floor >= 25));
+  assert.ok(report.recommended.team.every(mon => !mon.uid.startsWith("f:")));
+  const automatic = run("current");
+  assert.deepEqual(automatic.current, report.current);
+  assert.equal(automatic.recommended, null);
+  const snapshot = requestShape.snapshot(save);
+  assert.equal(snapshot.fl.copies[uid].lent, true);
+  assert.equal(snapshot.fl.fp, undefined);
+  assert.deepEqual(requestShape.snapshot(snapshot), snapshot);
+
+  save.fl.used[uid] = 1;
+  assert.equal(run().current, null);
+  save.fl.used = {};
+  save.mons = members.slice(0, 2);
+  const withoutRecommendations = run();
+  assert.deepEqual(withoutRecommendations.current?.floors, report.current.floors);
+  assert.equal(withoutRecommendations.recommended, null);
+});
+
 function nativeCacheRun(cliDir, bundles, request) {
   const call = spawnSync(process.execPath, [cliDir, "--native", "--cache", bundles], {
     input: frame(request), encoding: "buffer", timeout: 15000,

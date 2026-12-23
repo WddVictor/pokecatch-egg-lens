@@ -24,7 +24,14 @@
       (Number.isInteger(slot.bay) ? slot.bay : index) === bay) ?? null;
   }
 
-  function fillBlock(save, slot, now = Date.now()) {
+  function borrowedMember(save, uid) {
+    if (typeof uid !== "string" || !uid.startsWith("f:")) return null;
+    const mon = save?.fl?.copies?.[uid];
+    return mon?.uid === uid && mon.lent && Number.isInteger(mon.id)
+      && Number.isInteger(mon.level) && mon.level >= 1 && mon.level <= 100 ? mon : null;
+  }
+
+  function fillBlock(save, slot, now = Date.now(), { allowBorrowed = false } = {}) {
     const { bay, team } = slot;
     const uids = team.map(mon => mon.uid);
     if (!save || !Number.isInteger(bay) || bay < 0 || bay >= Math.min(4, 1 + (Number(save.under?.extra) || 0))) {
@@ -36,6 +43,12 @@
     if (save.under?.day === day && uids.some(uid => save.under.used?.[uid])) return "推荐队员今天已派出，请重新计算";
     const owned = new Set((save.mons || []).map(mon => mon.uid));
     const candy = new Set((save.candy?.run?.mons || []).map(mon => mon.src));
+    if (allowBorrowed) {
+      const loan = uids.filter(uid => borrowedMember(save, uid));
+      if (loan.length > 1) return "每支地下通道队伍只能借用一只宝可梦";
+      if (save.fl?.day === day && loan.some(uid => save.fl.used?.[uid])) return "借用队员今天已派出，请重新计算";
+      for (const uid of loan) owned.add(uid);
+    }
     if (uids.some(uid => !owned.has(uid) || candy.has(uid))) return "推荐队员当前不可选，请重新计算";
     for (const [key, draft] of Object.entries(save.eventTeams || {})) {
       const other = /^under:([0-3])$/.exec(key);
@@ -70,6 +83,14 @@
       candy: { run: { mons: Array.isArray(save?.candy?.run?.mons)
         ? save.candy.run.mons.map(mon => pick(mon, ["src"])) : [] } },
     };
+    const borrowed = new Set(Object.values(out.eventTeams).flat().filter(uid => borrowedMember(save, uid)));
+    if (borrowed.size) out.fl = {
+      day: save.fl.day ?? null,
+      used: Object.fromEntries([...borrowed].filter(uid => save.fl.used?.[uid]).map(uid => [uid, 1])),
+      copies: Object.fromEntries([...borrowed].map(uid => [uid, {
+        ...pick(borrowedMember(save, uid), ["uid", "id", "level", "xp", "rank", "shiny", "taste"]), lent: true,
+      }])),
+    };
     if (save?.link) out.link = { ...pick(save.link, ["from", "to", "side", "done", "cleared"]), stash: {} };
     return out;
   }
@@ -79,5 +100,5 @@
     return JSON.stringify([day, build, settings, inputs]);
   }
 
-  return { snapshot, themes, pageBuild, expeditionAt, fillBlock, previewKey };
+  return { snapshot, themes, pageBuild, expeditionAt, borrowedMember, fillBlock, previewKey };
 });
