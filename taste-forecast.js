@@ -101,32 +101,34 @@
       if (!root?.isConnected) {
         observer?.disconnect();
         root = document.getElementById("modal-root");
-        if (!root) return;
-        observer = new MutationObserver(refresh);
-        observer.observe(root, { childList: true, attributes: true, attributeFilter: ["class"] });
+        if (root) {
+          observer = new MutationObserver(refresh);
+          observer.observe(root, { childList: true, attributes: true, attributeFilter: ["class"] });
+        }
       }
-      const nextCard = root.querySelector(".mon-modal");
+      const nextCard = root?.querySelector(".mon-modal");
       if (nextCard && nextCard !== card) {
         uid = hint ?? uid ?? forecastUid;
         hint = forecastUid = undefined;
       }
       card = nextCard;
-      const next = root.querySelector(".gt-modal");
+      const next = root?.classList.contains("open") ? root.querySelector(".gt-modal") : null;
       if (next !== modal) {
         if (modal) forecastUid = undefined;
         modal = next;
+        panel?.element.remove();
         panel = null;
         target = null;
         key = null;
         limit = PAGE_SIZE;
         if (next) {
-          next.classList.add("pel-with-taste");
           const section = document.createElement("aside");
           section.className = "pel-taste";
           section.innerHTML = `<details open><summary>彩虹宝可方块预测 <span class="pel-taste-stock"></span></summary>
             <div class="pel-taste-meta"></div><ol aria-label="彩虹宝可方块使用顺序"></ol><button type="button" hidden></button></details>`;
-          next.insertBefore(section, next.querySelector(".modal-actions"));
+          document.body.append(section);
           panel = {
+            element: section,
             stock: section.querySelector(".pel-taste-stock"), message: section.querySelector(".pel-taste-meta"),
             rows: section.querySelector("ol"), more: section.querySelector("button"),
           };

@@ -1,5 +1,5 @@
 import { towerSource } from "./tower-fast.mjs";
-import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
+import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
 import { clientBounds } from "./battle-shape.mjs";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -51,7 +51,7 @@ const ENVIRONMENT = `
   });
 `;
 
-const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, CURRENT_REVIEWED_CLIENT];
+const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, CURRENT_REVIEWED_CLIENT];
 let lastBounds;
 function entries(source, hash, endProperty) {
   if (lastBounds?.hash === hash && lastBounds.endProperty === endProperty) return lastBounds.bounds;

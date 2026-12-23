@@ -20,7 +20,12 @@
 .ug-ctl > .pel-team-estimate { flex: 0 1 auto; }
 .pel-expedition-result { display: flex; width: max-content; margin: 0 8px 8px; }
 
-body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility: hidden; }
+body:has(> .pel-taste) {
+  --pel-taste-width: 264px;
+  --pel-taste-gap: 12px;
+  --pel-taste-space: clamp(110px, 30dvh, 228px);
+}
+body:has(> .pel-taste) #pokecatch-egg-lens-root { visibility: hidden; }
 
 .pel-taste {
   --pel-accent: #98dcca;
@@ -28,12 +33,23 @@ body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility
   --pel-lip: #1c272f;
   --pel-down: #f3abb9;
   --pel-up: #98dcca;
+  position: fixed;
+  z-index: 51;
+  inset-inline: 16px;
+  inset-block-end: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100% - 32px));
+  max-height: var(--pel-taste-space);
+  margin-inline: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
   color: var(--text, #f0f4f8);
-  min-width: 0;
-  margin: 0 12px 8px;
   background: var(--pel-lip);
   border: 1px solid color-mix(in srgb, var(--pel-accent) 35%, var(--line, #394355));
   border-radius: 9px;
+  box-shadow: 0 8px 26px #0006;
   padding: 8px 9px;
   font-size: 12px;
 }
@@ -44,6 +60,12 @@ body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility
   --pel-down: #8f3c55;
   --pel-up: #266252;
 }
+.pel-taste details,
+.pel-taste details[open]::details-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .pel-taste summary { cursor: pointer; font-size: 13px; font-weight: 700; }
 .pel-taste-stock { color: var(--pel-accent); font-weight: 600; white-space: nowrap; }
 .pel-taste-meta { margin-block: 6px; color: var(--muted, #b9c5d8); }
@@ -51,7 +73,7 @@ body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: min(22dvh, 148px);
+  min-height: 24px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -85,6 +107,7 @@ body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility
 .pel-taste-down { color: var(--pel-down); }
 .pel-taste-up { color: var(--pel-up); }
 .pel-taste button {
+  align-self: start;
   margin-top: 6px;
   padding: 3px 6px;
   border: 1px solid var(--pel-accent);
@@ -95,17 +118,24 @@ body:has(#modal-root.open .pel-with-taste) #pokecatch-egg-lens-root { visibility
   cursor: pointer;
 }
 
-@media (min-width: 710px) {
-  #modal-root .gt-modal.pel-with-taste {
-    width: min(855px, 100%);
-    max-width: none;
-    display: grid;
-    grid-template-columns: minmax(0, 1.65fr) minmax(238px, 1fr);
-    align-items: start;
+@media (width < 780px) {
+  body:has(> .pel-taste details:not([open])) { --pel-taste-space: 42px; }
+  body:has(> .pel-taste) #modal-root.open {
+    padding-block-end: calc(16px + var(--pel-taste-gap) + var(--pel-taste-space));
   }
-  .pel-with-taste > .modal-body, .pel-with-taste > .modal-actions { grid-column: 1; }
-  .pel-with-taste > .modal-body { grid-row: 1; }
-  .pel-with-taste > .modal-actions { grid-row: 2; }
-  .pel-with-taste > .pel-taste { grid-column: 2; grid-row: 1 / span 2; margin: 12px 12px 12px 0; }
-  .pel-taste ol { max-height: min(63vh, 420px); }
+  body:has(> .pel-taste) #modal-root.open > .gt-modal { max-height: 100%; }
+}
+
+@media (min-width: 780px) {
+  body:has(> .pel-taste) #modal-root.open {
+    padding-inline-end: calc(16px + var(--pel-taste-gap) + var(--pel-taste-width));
+  }
+  .pel-taste {
+    inset-inline: calc(50% + (460px - var(--pel-taste-width) + var(--pel-taste-gap)) / 2) auto;
+    inset-block: 50% auto;
+    width: var(--pel-taste-width);
+    max-height: min(70dvh, 460px);
+    margin: 0;
+    transform: translateY(-50%);
+  }
 }

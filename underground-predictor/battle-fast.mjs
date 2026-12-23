@@ -1,7 +1,8 @@
 import { battleShape } from "./battle-shape.mjs";
 
 export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
-export const CURRENT_REVIEWED_CLIENT = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
+export const CURRENT_REVIEWED_CLIENT = "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83";
+export const REVIEWED_CLIENT_311 = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
 export const REVIEWED_CLIENT_292 = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
 const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
 
@@ -106,6 +107,12 @@ export function commonBattleSource(source) {
 // workers. Repacked clients always use the scoped AST and its source positions.
 const reviewedBindings = new Map([
   [CURRENT_REVIEWED_CLIENT, {
+    registry: "kl", game: "n", capBinding: "xo",
+    step: "Ln", init: "Da()", adv: "l", state: "b", find: "Pe", uid: "g",
+    frame: "kt", log: "Vt", foe: "We", stats: "Je", config: "t",
+    cap: "Math.min(Oo(g),io?(io[g.uid]??=g.level)+t.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_311, {
     registry: "kl", game: "n", capBinding: "Mo",
     step: "Ln", init: "Da()", adv: "l", state: "k", find: "Pe", uid: "g",
     frame: "kt", log: "Vt", foe: "Ke", stats: "Ze", config: "t",
