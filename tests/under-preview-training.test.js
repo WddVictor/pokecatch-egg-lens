@@ -102,6 +102,8 @@ test("training compares legal teams on the same five seeds and ranks against the
   const save = { mons, under, candy: { run: { mons: [{ src: "mon-10" }] } }, eventTeams: { "under:1": ["mon-11"] } };
   const request = { ...normalizeRequest({ save, bay: 0, start: 25, asOf }, wire, requestShape), tiers: ["rare"] };
   const game = syntheticGame(mons, under);
+  game.Underground.left = () => 0;
+  game.Underground.canSend = () => "daily limit";
   game.Game.tierOf = id => ({ key: id >= 5 && id !== 7 ? "rare" : "common" });
   game.Game.holdsOne = (uids, mon) => uids.includes(mon.uid) ||
     (mon.id === 4 && uids.includes("mon-5")) || (mon.id === 5 && uids.includes("mon-4"));

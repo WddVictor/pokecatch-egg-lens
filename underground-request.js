@@ -31,7 +31,7 @@
       && Number.isInteger(mon.level) && mon.level >= 1 && mon.level <= 100 ? mon : null;
   }
 
-  function fillBlock(save, slot, now = Date.now(), { allowBorrowed = false } = {}) {
+  function fillBlock(save, slot) {
     const { bay, team } = slot;
     const uids = team.map(mon => mon.uid);
     if (!save || !Number.isInteger(bay) || bay < 0 || bay >= Math.min(4, 1 + (Number(save.under?.extra) || 0))) {
@@ -39,16 +39,8 @@
     }
     if (expeditionAt(save, bay)) return `槽位 ${bay + 1} 已出发，未填入`;
     if (uids.length !== 3 || new Set(uids).size !== 3) return "推荐队伍不完整，请重新计算";
-    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-    if (save.under?.day === day && uids.some(uid => save.under.used?.[uid])) return "推荐队员今天已派出，请重新计算";
     const owned = new Set((save.mons || []).map(mon => mon.uid));
     const candy = new Set((save.candy?.run?.mons || []).map(mon => mon.src));
-    if (allowBorrowed) {
-      const loan = uids.filter(uid => borrowedMember(save, uid));
-      if (loan.length > 1) return "每支地下通道队伍只能借用一只宝可梦";
-      if (save.fl?.day === day && loan.some(uid => save.fl.used?.[uid])) return "借用队员今天已派出，请重新计算";
-      for (const uid of loan) owned.add(uid);
-    }
     if (uids.some(uid => !owned.has(uid) || candy.has(uid))) return "推荐队员当前不可选，请重新计算";
     for (const [key, draft] of Object.entries(save.eventTeams || {})) {
       const other = /^under:([0-3])$/.exec(key);
@@ -95,9 +87,9 @@
     return out;
   }
 
-  function previewKey({ updatedAt, ...inputs }, build, settings) {
+  function previewKey({ updatedAt, under: { sent, ...under }, ...inputs }, build, settings) {
     const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(Date.now());
-    return JSON.stringify([day, build, settings, inputs]);
+    return JSON.stringify([day, build, settings, under, inputs]);
   }
 
   return { snapshot, themes, pageBuild, expeditionAt, borrowedMember, fillBlock, previewKey };

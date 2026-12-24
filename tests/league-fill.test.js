@@ -29,8 +29,17 @@ test("league fill accepts a legal partial team and blocks an active challenge in
   assert.equal(leagueModel.leagueFillBlock(save, "johto", 1, ["b"]), null);
 });
 
+test("已全通的联盟由游戏选队入口决定是否可以填入", () => {
+  const save = makeSave();
+  save.eliteLeague.kanto = { t: 5 };
+  assert.equal(leagueModel.leagueFillBlock(save, "kanto", 5, ["b"]), null);
+  const html = components.recommendPanel({ tab: "league", targets: leagueModel.targets(save),
+    resultsByTier: { kanto: { 5: { teams: [{ team: [save.mons[1]], order: ["b"], clears: 3, seeds: 10, worstHp: 0 }] } } } });
+  assert.match(html, /data-league-fill="kanto"/);
+});
+
 function nativeFill({
-  original, elite = false, activateOnNavigation = false, corrupt = false, dedupeOnOpen = false, hiddenUid = null,
+  original, previous = false, elite = false, activateOnNavigation = false, corrupt = false, dedupeOnOpen = false, hiddenUid = null,
 } = {}) {
   const save = makeSave(original);
   if (original?.includes("a-duplicate")) save.mons.push({ ...save.mons[0], uid: "a-duplicate" });
@@ -97,7 +106,7 @@ function nativeFill({
     if (selector === "#evt-pick.open") return picker ? dialog : null;
     return picker ? dialog.querySelector(selector) : null;
   }, querySelectorAll: slots };
-  const result = { tier: 1, teams: [{ order: ["b"], team: [save.mons[1]] }] };
+  const result = { tier: 1, [previous ? "previousTeams" : "teams"]: [{ order: ["b"], team: [save.mons[1]] }] };
   const text = {};
   const title = {};
   const confirmDialog = { hidden: true, querySelector: selector => ({
@@ -118,7 +127,7 @@ function nativeFill({
   const start = content.indexOf("  function pickerTeam(");
   const end = content.indexOf("  async function refreshRecommend(", start);
   vm.runInContext(content.slice(start, end), context);
-  const clickStart = content.indexOf('const underFill = target.closest("[data-under-fill]")');
+  const clickStart = content.indexOf('const underFill = target.closest("[data-under-fill], [data-under-single-fill]")');
   const clickEnd = content.indexOf('const action = target.closest("[data-act]")', clickStart);
   vm.runInContext(`function click(target) { ${content.slice(clickStart, clickEnd)} }`, context);
   return {
@@ -315,4 +324,14 @@ test("league controls update settings and only simulate on explicit per-region a
   }
   assert.deepEqual(calls.slice(4), [["unova", 2, true], ["unova", 2, false], ["cancel"]]);
   assert.equal(context.teamJobCenter.get(job.id).status, "cancelled");
+});
+
+test("旧版联盟阵容仍需确认并逐只核对登记顺序", async () => {
+  const fixture = nativeFill({ previous: true });
+  fixture.click("[data-league-fill]", { leagueFill: "kanto", leagueTier: "1", leagueTeam: "0" });
+  assert.match(fixture.text.textContent, /旧版阵容/);
+  assert.deepEqual(fixture.edits, []);
+  fixture.click("[data-team-fill-confirm]");
+  await setImmediate();
+  assert.deepEqual(fixture.save.eventTeams[key], ["b"]);
 });

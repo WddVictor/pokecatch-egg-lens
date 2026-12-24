@@ -8,15 +8,12 @@ const TIME_LIMIT_MS = 90_000;
 export async function simulateUnderTraining(engine, request, report = () => {}) {
   const { game } = engine;
   const { Game, Underground } = game;
-  const { bay, start, tiers, signal, expedition } = request;
+  const { bay, start, tiers, signal } = request;
   const themeKey = request.theme ?? request.save.under.next?.[bay];
   if (!themeKey) throw new Error("该槽位的主题尚未生成，请指定 theme");
   const theme = Underground.themeOf(themeKey);
   if (!theme?.types?.length || theme.key !== themeKey) throw new Error("无效的洞窟主题");
   if (!Underground.starts().includes(start)) throw new Error("该起始层不可用");
-  if (!Underground.unlocked()) throw new Error("地下通道尚未解锁");
-  if (bay !== undefined && bay >= Underground.slotsMax()) throw new Error("该地下通道槽位尚未解锁");
-  if (Underground.left() <= 0) throw new Error("今天的地下通道派遣次数已用完");
 
   const deadline = performance.now() + TIME_LIMIT_MS;
   function checkBudget() {
@@ -33,9 +30,6 @@ export async function simulateUnderTraining(engine, request, report = () => {}) 
   });
   const seeds = singleSeeds(theme.key, start, "final", SAMPLES);
   const ratings = new WeakMap();
-  // For an occupied bay, the preview models the next dispatch after that bay is free.
-  const canDeploy = team => Boolean(expedition) || bay === undefined || !Underground.canSend(team.map(mon => mon.uid));
-
   // During one request the theme, start, seeds and each UID's other battle
   // inputs are fixed. Preserve order and separate both projected ranks.
   const medians = new Map();
@@ -63,7 +57,7 @@ export async function simulateUnderTraining(engine, request, report = () => {}) 
     const scouted = selectTeams(eligible, theme, game, ratings, TEAM_LIMIT);
     const choices = new Map();
     for (const team of [recommended, ...scouted]) {
-      if (!team || !canDeploy(team)) continue;
+      if (!team) continue;
       const key = teamKey(team);
       if (!choices.has(key)) choices.set(key, team);
     }
@@ -79,7 +73,7 @@ export async function simulateUnderTraining(engine, request, report = () => {}) 
       }
       if (!teams.some(team => team.includes(upgraded))) {
         const candidate = [...choices.values()].find(team => team.includes(upgraded))
-          || selectTeams(eligible, theme, game, ratings, TEAM_LIMIT, upgraded).find(canDeploy);
+          || selectTeams(eligible, theme, game, ratings, TEAM_LIMIT, upgraded)[0];
         if (candidate) {
           teams.push(candidate);
           choices.delete(teamKey(candidate));

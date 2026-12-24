@@ -91,13 +91,13 @@ test("candy/bloc：候选池只使用 100 级个体", async () => {
   assert.equal((await recommend.bloc(noMaxed, bloc)).reason, "no-team");
 });
 
-test("candy：已有进行中的 run 时不推荐", async () => {
+test("candy：挑战进行中仍能计算下一次出场阵容", async () => {
   const running = await recommend.candy(
     { ...save, candy: { run: { day: "2026-12-07", type: "fire", floor: 3 } } },
     { day: "2026-12-07", type: "fire", floor: 3 },
   );
-  assert.equal(running.ok, false);
-  assert.equal(running.reason, "run-active");
+  assert.equal(running.ok, true);
+  assert.equal(running.team.length, 6);
 });
 
 test("candy：当天完成后仍可推荐并评分当前队伍", async () => {

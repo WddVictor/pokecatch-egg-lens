@@ -1,18 +1,21 @@
 import { battleShape } from "./battle-shape.mjs";
 
 export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
-export const CURRENT_REVIEWED_CLIENT = "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83";
+export const CURRENT_REVIEWED_CLIENT = "ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35";
+export const REVIEWED_CLIENT_312 = "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83";
 export const REVIEWED_CLIENT_311 = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
 export const REVIEWED_CLIENT_292 = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
 const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
 
 const rankedShapes = new Set([
+  "38bc1d08d7997ab37245e2ed07273f5b3dbbc2315678b1eac7b88f66819040fd", // v0.6.313
   "93276780819b1529fa913665dbaac18a4cbf14eafa4e71deb96e68e4d6f52760", // v0.6.311
   "2138bfc0a82a3b0fb76c7a603781c69af87915e32a33934f8334c20201c10691", // v0.6.292
   "2d68af8853a5db2d589741ff6f65c1faa69f233f1afe416e8e7c6b09e819799a", // v0.6.27
   "25cc3f70550e104a64962374236b74d71e9b4004a0d26660e1e124ed2e0c0295", // v0.6.26
 ]);
 const undergroundShapes = new Set([
+  "b6e695b33f000bdc18f9d85517eea785fe28ccf912a0d5347aa47e111e639875", // v0.6.313
   "5ba586732ca10205557ed5fb11c5ee7658fc379826151917576d7fcf2e37bb4a", // v0.6.311
   "dbc03fa0d3c0f47615abce17e4b72edf054eb1ec18f58615d0031e035c568629", // v0.6.292
   "ef2d70aebc7708663bbc2c6469fab77165e2e4e3e7baab7516109d296d84f55b", // v0.6.27
@@ -107,6 +110,12 @@ export function commonBattleSource(source) {
 // workers. Repacked clients always use the scoped AST and its source positions.
 const reviewedBindings = new Map([
   [CURRENT_REVIEWED_CLIENT, {
+    registry: "kl", game: "n", capBinding: "So",
+    step: "Bn", init: "La()", adv: "l", state: "k", find: "Ee", uid: "g",
+    frame: "kt", log: "Qt", foe: "ea", stats: "Ze", config: "t",
+    cap: "Math.min(zo(g),mo?(mo[g.uid]??=g.level)+t.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_312, {
     registry: "kl", game: "n", capBinding: "xo",
     step: "Ln", init: "Da()", adv: "l", state: "b", find: "Pe", uid: "g",
     frame: "kt", log: "Vt", foe: "We", stats: "Je", config: "t",

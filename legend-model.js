@@ -410,7 +410,7 @@
       return teams.slice(0, limit);
     }
 
-    function currentTeam(save = {}, zone) {
+    function currentTeam(save = {}, zone, tier) {
       const byUid = new Map(list(save.mons).filter(usable).map((mon) => [mon.uid, mon]));
       const warnings = [];
       function resolve(uids) {
@@ -428,6 +428,7 @@
       const adventure = link && side !== link.side ? link.stash?.team : save.team;
       const roster = registered.length ? registered : resolve(adventure);
       const source = registered.length ? "zone" : roster.length ? "adventure" : "none";
+      if (tier === 0) return { team: roster.slice(0, TEAM_SIZE), source, warnings };
       const keys = new Set();
       const distinct = [];
       for (const mon of roster) {

@@ -994,7 +994,7 @@
       const disabled = busy ? " disabled" : "";
       const plan = result?.plan;
       const number = value => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-      const reasons = { locked: "尚未解锁", "daily-limit": "今日派遣次数已用完", theme: "请先打开游戏地下通道生成主题",
+      const reasons = { theme: "请先打开游戏地下通道生成主题",
         start: "起始层不可用", team: "没有可用的 100 级三人队" };
       const filled = new Set(plan?.slots.map(slot => slot.bay));
       const unavailable = new Set(result?.unavailable.map(slot => slot.bay));
@@ -1021,13 +1021,13 @@
         + (result?.preview ? previewNote(result.samples, { perSlot: true }) : "")
         + (plan?.slots.length ? `<ol class="under-roster" role="list" aria-label="推荐槽位">${plan.slots.map(slotRow).join("")}</ol>` : "")
         + (result ? result.unavailable.map(({ bay, reason }) => `<p class="under-predict-note">槽位 ${esc(bay + 1)}：${esc(reasons[reason] || "不可安排")}</p>`).join("")
-          + (omitted.length ? `<p class="under-predict-note">${esc(omitted.map(bay => `槽位 ${bay + 1}`).join("、"))} 未安排（剩余次数或可用队伍不足）</p>` : "")
+          + (omitted.length ? `<p class="under-predict-note">${esc(omitted.map(bay => `槽位 ${bay + 1}`).join("、"))} 未安排（可用队伍不足）</p>` : "")
           + teamDisclosure({
             key: "under-plan",
             title: "方案明细",
             className: "under-disclosure under-plan-details",
             body: `<div class="under-slot-details">`
-              + `<span>今日剩余 ${esc(result.remaining)} 次${result.preview ? "" : ` · ${esc(result.samples)} 局采样`}${cache ? ` · ${cache}` : ""}</span>`
+              + `<span>${esc(result.samples)} 局采样${cache ? ` · ${cache}` : ""}</span>`
               + (plan?.slots.length ? `<span>最深一队中位数 ${esc(plan.peakMedian)} 层 · 平均中位数 ${esc(number(plan.averageMedian))} 层</span>` : "")
               + "</div>",
           }) : "") + "</div>";
@@ -1049,8 +1049,10 @@
       const cache = undergroundCacheLine(result?.cache);
       const record = actual && (actual.floor == null ? "暂无记录层数"
         : `${actual.recalled ? "撤回时到达" : "最终到达"} ${actual.floor} 层`);
-      const describe = (title, row) => {
-        return `<div class="under-predict-team"><strong>${title}</strong>${undergroundTeamRoster(row.team, nameOf, true)}`
+      const describe = (title, row, fill = false) => {
+        const button = fill && !model.occupied && row.team.length === 3
+          ? `<button class="under-fill" type="button" data-under-single-fill="${esc(model.bay)}"${disabled}>填入</button>` : "";
+        return `<div class="under-predict-team"><strong>${title}</strong>${button}${undergroundTeamRoster(row.team, nameOf, true)}`
           + `<span>中位数 ${esc(row.median)} 层 · P10–P90 ${esc(row.p10)}–${esc(row.p90)} 层</span></div>`;
       };
       return '<div class="under-predict"><div class="under-predict-controls">'
@@ -1065,11 +1067,11 @@
         + (result ? (result.preview ? previewNote(result.seeds?.length) : "")
           + (actual ? `<div class="under-predict-team"><strong>游戏记录</strong><span>${esc(record)}</span></div>` : "")
           + (result.current ? describe(actual ? "已出发队伍 · 模拟" : "当前队", result.current) : "")
-          + (result.recommended ? describe(actual ? "推荐队 · 模拟" : "推荐队", result.recommended)
+          + (result.recommended ? describe(actual ? "推荐队 · 模拟" : "推荐队", result.recommended, true)
             : '<p class="under-predict-note">盒子里暂无可用的推荐队伍</p>')
           + `<p class="under-predict-note">${esc(result.theme)} · ${esc(result.start)} 层起${result.preview ? "" : ` · ${result.seeds.length} 局`} · ${actual ? "按出发设置模拟" : "出发前估计"}</p>`
           + (cache ? `<p class="under-predict-note">${cache}</p>` : "")
-          + (result.currentUnavailable ? `<p class="under-predict-note">${actual ? "已出发队伍记录不完整" : "当前队伍有成员无法派遣"}</p>` : "") : "")
+          + (result.currentUnavailable ? `<p class="under-predict-note">${actual ? "已出发队伍记录不完整" : "当前队伍资料不完整或队员组合无效"}</p>` : "") : "")
         + (training?.dispatch ? `<p class="training-note">下次派遣养成 · ${esc(training.dispatch)}</p>` : "")
         + trainingTools("under", training, Boolean(disabled), nameOf) + "</div>";
     }
@@ -1426,7 +1428,8 @@
         const announced = mega && megaAnnouncement?.zone === zone;
         const rotationLabel = announced && !complete ? (megaAnnouncement.upcoming ? "下期预告" : "今日开放") : "";
         const challengeOpen = mega ? announced && !megaAnnouncement.upcoming && target.ownsBase : open;
-        const teams = (result?.teams || []).slice(0, candidateLimit);
+        const previous = !result?.teams && result?.previousTeams?.length;
+        const teams = (result?.teams ?? result?.previousTeams ?? []).slice(0, candidateLimit);
         const zoneKey = esc(zone);
         const tierChoices = Array.from({ length: maxTierOf(target) }, (_, index) => index + 1);
         const teamHtml = (entry, key, label) => {
@@ -1436,7 +1439,7 @@
           const count = `${ordered.length}/6`;
           const showFill = Boolean(ordered.length) && (key !== "current" || entry.source === "adventure");
           const state = showFill ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
-          return `<div class="legend-team"${key !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${legendMetrics(entry)}</span><em>${count}</em>`
+          return `<div class="legend-team"${key !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${previous && key !== "current" ? "需重新计算评分" : legendMetrics(entry)}</span><em>${count}</em>`
             + (showFill ? teamActionGroup([registeredTeamButton("legend", zoneKey, tier, key, disabled, state)]) : "")
             + `</div>${state?.block ? `<p class="rec-target-message">${esc(state.block)}</p>` : ""}${recommendTeamGrid(ordered, nameOf)}</div>`;
         };
@@ -1448,7 +1451,7 @@
             + `<button type="button" data-legend-recommend="${zoneKey}"${disabled}>计算推荐</button>`)
           + trainingButton(zone, tier, training, disabled || boss == null) + mapLink + "</div>";
         const recommendations = teams.length
-          ? teams.map((team, index) => teamHtml(team, index, teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
+          ? teams.map((team, index) => teamHtml(team, index, previous ? `旧版阵容 ${index + 1}` : teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
           : Array.isArray(result?.teams) ? '<p class="rec-target-message">暂无可用的推荐队伍</p>' : "";
         const details = teamDisclosure({
           key: `legend-zone-${zoneKey}`,
@@ -1530,8 +1533,8 @@
         const { region, nextTier, complete, open, members = [] } = target;
         const key = esc(region);
         const { tier, result } = resultOf(target);
-        const teams = (result?.teams || []).slice(0, candidates);
-        const canFill = !complete && open !== false;
+        const previous = !result?.teams && result?.previousTeams?.length;
+        const teams = (result?.teams ?? result?.previousTeams ?? []).slice(0, candidates);
         const active = region === activeRegion;
         const { team: roster = [], source, warnings = [] } = currentTeams[region] || {};
         const evaluated = result?.current;
@@ -1549,9 +1552,9 @@
           const team = entry.team || [];
           const byUid = new Map(team.map(mon => [mon.uid, mon]));
           const ordered = entry.order ? entry.order.map(uid => byUid.get(uid)).filter(Boolean) : team;
-          const state = canFill && ordered.length ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
-          return `<div class="legend-team"${teamKey !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${metrics(entry)}</span><em>${ordered.length}/6</em>`
-            + (canFill && ordered.length ? teamActionGroup([registeredTeamButton("league", key, tier, teamKey, disabled, active ? { block: activeMessage } : state)]) : "")
+          const state = ordered.length ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
+          return `<div class="legend-team"${teamKey !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${previous ? "需重新计算评分" : metrics(entry)}</span><em>${ordered.length}/6</em>`
+            + (ordered.length ? teamActionGroup([registeredTeamButton("league", key, tier, teamKey, disabled, active ? { block: activeMessage } : state)]) : "")
             + `</div>${!active && state?.block ? `<p class="rec-target-message">${esc(state.block)}</p>` : ""}${recommendTeamGrid(ordered, nameOf)}</div>`;
         };
         const sourceLabel = { active: "挑战中", league: "联盟登记", adventure: "冒险队伍" }[source] || "不可用";
@@ -1559,7 +1562,7 @@
         const currentHtml = `<div class="legend-team"><div class="rec-subhead"><b>当前配队 · ${sourceLabel}</b>`
           + (matchesRoster ? `<span>${metrics(evaluated)}</span>` : "")
           + `<em>${roster.length}/6</em>`
-          + (matchesRoster && canFill && !active
+          + (matchesRoster && !active
             ? teamActionGroup([registeredTeamButton("league", key, tier, "current", disabled, fillState?.(target, tier, evaluated.order))]) : "") + "</div>"
           + (roster.length ? recommendTeamGrid(roster, nameOf) : `<div class="rec-state">${unavailable}</div>`)
           + (evaluated && !matchesRoster ? `<div class="rec-state">队伍已变更${roster.length ? "，请重新计算当前队" : ""}</div>` : "")
@@ -1589,7 +1592,7 @@
           + "</div></div>"
           + (active && activeMessage ? `<p class="rec-target-message">${esc(activeMessage)}</p>` : "")
           + rankedPreviewNote(result, teams, "clears")
-          + (teams.length ? teams.map((team, index) => teamHtml(team, index, teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
+          + (teams.length ? teams.map((team, index) => teamHtml(team, index, previous ? `旧版阵容 ${index + 1}` : teams.length === 1 ? "推荐队伍" : `推荐 ${index + 1}`)).join("")
             : Array.isArray(result?.teams) ? '<p class="rec-target-message">暂无可用的推荐队伍</p>' : "")
           + trainingResults("league", training, region, tier, nameOf)
           + `${details}</section>`;
@@ -1798,11 +1801,11 @@
         } else {
           recommendedBody = "";
         }
-        const canFill = data?.ok && data.team.length === section.size && ctx.actionable;
+        const canFill = data?.ok && data.team.length === section.size && ctx.canRecommend && ctx.blockedReason !== "run-active";
         const fillButton = canFill
           ? teamActionGroup([`<button class="rec-fill" data-rec-fill="${section.key}" type="button"${disabled}>填入</button>`]) : "";
         return `<section class="rec-section" data-rec-section="${section.key}" data-team-result="recommended">`
-          + `<div class="rec-section-head"><span>${meta}${ctx.blockedReason === "played" ? " · 今日已完成" : ""}</span>`
+          + `<div class="rec-section-head"><span>${meta}</span>`
           + `<em>${data?.ok ? `${data.team.length}/${section.size}` : ""}</em></div>`
           + `<div class="rec-subhead"><b>推荐队伍</b>${fillButton}</div>`
           + (model?.preview && data ? previewNote(null, { daily: true }) : "")

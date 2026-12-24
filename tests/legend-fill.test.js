@@ -96,7 +96,8 @@ function nativeFill({
   entryAvailable = true, confirm = true, original = [], order = mega ? ["m1", "m2", "m3"] : ["b", "a"],
   closeStuck = false, failAddition = false, replacePicker = false, replaceBeforeEdit = false,
   changeOnNavigation = false, badFinalOrder = false, unreadableAfterEdit = false, hiddenUid = null, virtualUid = null,
-  dedupeOnOpen = false,
+  renamedMap = false, lockedUid = null, dedupeOnOpen = false, existingPicker = null,
+  daily = null, megaHistory = false, searchBroken = false,
 } = {}) {
   const save = makeSave();
   save.mons.push(
@@ -130,7 +131,8 @@ function nativeFill({
   let megaOpen = false;
   let region = "kanto";
   let detail = false;
-  let picker = null;
+  let picker = existingPicker;
+  let activity = "other";
   let query = "";
   let unreadable = false;
   let additions = 0;
@@ -152,7 +154,8 @@ function nativeFill({
     setPicker(null);
     setPicker("candy");
   };
-  const edit = (action, uid) => ({ dataset: { uid }, classList: { contains: () => false }, click() {
+  const edit = (action, uid) => ({ dataset: { uid }, classList: { contains: () => false },
+    getAttribute: key => key === "aria-disabled" && uid === lockedUid ? "true" : null, click() {
     edits.push([picker, action, uid]);
     if (failAddition && action === "add" && ++additions === 2) return;
     const team = save.eventTeams[picker];
@@ -163,7 +166,7 @@ function nativeFill({
   } });
   const slots = () => (save.eventTeams[picker] ?? []).map(uid => edit("remove", uid));
   const matches = () => save.mons.filter(mon => mon.uid !== hiddenUid && !save.eventTeams[picker]?.includes(mon.uid)
-    && (!query || query === String(data.pokemon[mon.id].num ?? mon.id)));
+    && (!query || (!searchBroken && query === String(data.pokemon[mon.id].num ?? mon.id))));
   const grid = {
     scrollTop: 0, clientHeight: 100, scrollHeight: virtualUid ? 400 : 100,
     querySelectorAll() { return matches().filter(mon => mon.uid !== virtualUid || this.scrollTop >= 300).map(mon => edit("add", mon.uid)); },
@@ -190,6 +193,11 @@ function nativeFill({
     querySelectorAll() { return slots(); },
   };
   const map = { querySelector(selector) {
+    if (renamedMap && selector.startsWith(".")) return null;
+    if (renamedMap && selector.includes('[data-ch="Z250"]') && region === "johto") {
+      return button("zone", () => { detail = true; });
+    }
+    if (renamedMap && selector.includes('[data-rg="johto"]')) return button("region", () => { region = "johto"; });
     if (selector === '.rg.open[data-rg="johto"]') return button("region", () => { region = "johto"; });
     if (selector === '.mp-row[data-ch="Z250"]' && region === "johto") return button("zone", () => {
       if (changeOnNavigation) save.eventTeams[key].push("d");
@@ -202,7 +210,23 @@ function nativeFill({
     return null;
   } };
   const document = { querySelector(selector) {
+    if (daily && screen === "raid") {
+      if (selector === "#screen-raid.active") return {};
+      if (selector === "#screen-raid [data-raid-close]" && activity === "other") {
+        return button("close drawer", () => { activity = "home"; });
+      }
+      if (activity === "home" && selector.includes(`[data-raid-page="${daily}"]`)) {
+        return button("daily", () => { activity = daily; });
+      }
+      if (activity === daily && selector.startsWith("#screen-raid ")
+        && selector.includes(daily === "candy" ? "[data-cr-team]" : "[data-bb-team]")) {
+        return button("daily team", () => { save.eventTeams[daily] ??= []; setPicker(daily); });
+      }
+    }
     if (mega && screen === "raid") {
+      if (megaOpen && megaHistory && selector.includes('[data-mr-view="raid"]')) {
+        return button("raid view", () => { megaHistory = false; });
+      }
       if (selector === "#screen-raid.active") return {};
       if (selector === '#screen-raid .rh-back[data-raid-page="home"]' && !raidHome) {
         return button("raid back", () => { raidHome = true; });
@@ -210,13 +234,13 @@ function nativeFill({
       if (selector === '#screen-raid [data-raid-drawer="mega"]' && raidHome && raidHasDrawer) {
         return button("mega banner", () => { raidHome = false; megaOpen = true; });
       }
-      if (megaOpen && selector === '#screen-raid [data-mr-moves]') {
+      if (megaOpen && !megaHistory && selector === '#screen-raid [data-mr-moves]') {
         return { dataset: { mrMoves: String(presentedBoss) } };
       }
       const megaEntry = '#screen-raid [data-mr-team="' + presentedBoss + '"]';
       const megaButton = `${megaEntry}:not(:disabled):not([hidden], [hidden] *)`;
       if (megaOpen && selector === megaEntry) return {};
-      if (megaOpen && entryAvailable && selector === megaButton) {
+      if (megaOpen && !megaHistory && entryAvailable && selector === megaButton) {
         return button("mega team", openPicker);
       }
     }
@@ -253,6 +277,7 @@ function nativeFill({
   vm.runInContext(content.slice(start, end), context);
   return {
     save, clicks, edits, messages, active: () => picker,
+    fillDaily: () => context.runTeamFill(daily, { order }, undefined, { capacity: order.length }),
     fill: () => context.fillLegendTeam(250, 2, "0"),
     fillMega: () => context.fillLegendTeam(megaZone, megaTier, "0"),
     navigateMega: () => context.goToRegisteredMap(key),
@@ -537,4 +562,48 @@ test("legend fill：Mega 可填队的校验只检查队伍，赛程和本体交�
   assert.equal(model.legendFillBlock(noBase, 73821, 7, ["team"]), null);
   const wrongBoss = { ...save, mons: [...save.mons, { uid: "mewtwo", id: 150, level: 100 }] };
   assert.equal(model.legendFillBlock(wrongBoss, 71501, 7, ["team"]), null);
+});
+
+for (const daily of ["candy", "bloc"]) {
+  test(`${daily} 从其他 Raid 弹层切入，按精确 UID 滚动选择未挂载个体`, async () => {
+    const fixture = nativeFill({ daily, virtualUid: "b" });
+    await fixture.fillDaily();
+    assert.deepEqual(fixture.clicks, ["close drawer", "daily", "daily team", "close picker"]);
+    assert.deepEqual(fixture.save.eventTeams[daily], ["b", "a"]);
+  });
+}
+
+test("不关闭或修改用户已经打开的其他队伍选择器", async () => {
+  const fixture = nativeFill({ existingPicker: "candy", daily: "bloc" });
+  await fixture.fill();
+  await assert.rejects(fixture.fillDaily(), /选择器/);
+  assert.deepEqual(fixture.clicks, []);
+  assert.equal(fixture.active(), "candy");
+  assert.deepEqual(fixture.edits, []);
+});
+
+test("图鉴号搜索失配时清空搜索，按 UID 遍历原生列表", async () => {
+  const fixture = nativeFill({ searchBroken: true, virtualUid: "b" });
+  await fixture.fill();
+  assertRegistration(fixture, ["b", "a"]);
+});
+
+test("Mega 历史页回到本期团体战后再打开选队器", async () => {
+  const fixture = nativeFill({ mega: true, megaHistory: true });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "raid view", "mega team", "close picker"]);
+});
+
+test("地图换样式后仍通过地区和章节标记进入对应传说区", async () => {
+  const fixture = nativeFill({ renamedMap: true });
+  await fixture.fill();
+  assertRegistration(fixture, ["b", "a"]);
+});
+
+test("预检遇到不可选个体时保留原队", async () => {
+  const fixture = nativeFill({ original: ["a"], lockedUid: "b" });
+  await fixture.fill();
+  assertRegistration(fixture, ["a"]);
+  assert.deepEqual(fixture.edits, []);
+  assert.match(fixture.messages.at(-1), /不可选.*未改动/);
 });

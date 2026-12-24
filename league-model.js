@@ -95,7 +95,6 @@
     function leagueFillBlock(save, region, tier, order, target = save && targets(save).find(row => row.region === region)) {
       if (save?.adv?.league?.reg === region) return "联盟挑战进行中，请先结束挑战";
       if (!target) return "该联盟尚未开放";
-      if (target.complete) return "该联盟已全通，游戏未提供选队入口";
       if (!Array.isArray(order) || !order.length) return "没有可填入的队伍";
       if (order.length > TEAM_SIZE) return `联盟队伍最多 ${TEAM_SIZE} 只`;
       if (new Set(order).size !== order.length) return "队伍有重复成员";

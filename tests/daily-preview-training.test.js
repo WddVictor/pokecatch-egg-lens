@@ -217,7 +217,7 @@ test("Daily training uses the supplied day and requires a context and a real bas
     assert.notDeepEqual(today.base, tomorrow.base);
   }
   const running = await recommend.training({ ...save, candy: { run: candy } }, "candy", candy, legendaryOnly);
-  assert.equal(running.reason, "run-active");
+  assert.deepEqual(running, await recommend.training(save, "candy", candy, legendaryOnly));
 });
 
 test("Bloc training can be cancelled between the baseline and hypothetical battles", async () => {

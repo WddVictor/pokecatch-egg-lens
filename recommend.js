@@ -452,9 +452,6 @@
       if (!context || !context.day || !context.type) {
         return { ok: false, reason: "no-day" };
       }
-      if (save?.candy?.run) {
-        return { ok: false, reason: "run-active" };
-      }
       const pool = candidateMons(save);
       if (!pool.length) {
         return { ok: false, reason: "no-team", team: [], order: [], warnings: ["没有可参赛的 100 级宝可梦"] };
@@ -577,7 +574,6 @@
       signal?.throwIfAborted();
       if (tab === "candy") {
         if (!context?.day || !context.type) return unavailableTraining("no-day");
-        if (save?.candy?.run) return unavailableTraining("run-active");
       } else if (tab !== "bloc" || !validBlocContext(context)) {
         return unavailableTraining("no-day");
       }

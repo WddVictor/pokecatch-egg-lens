@@ -16,7 +16,8 @@
 .pel-team-estimate strong { font-size: inherit; }
 .pel-team-estimate span { color: var(--muted, #b9c5d8); }
 .cr-team-h > .pel-team-estimate { margin-inline-start: auto; }
-.bb-left > .pel-team-estimate, .lz-team > .pel-team-estimate { margin-block-start: 6px; }
+.bb-left > .pel-team-estimate { margin-block-start: 6px; }
+.lz-team > .pel-team-estimate { display: flex; width: fit-content; margin-block-end: 6px; }
 .ug-ctl > .pel-team-estimate { flex: 0 1 auto; }
 .pel-expedition-result { display: flex; width: max-content; margin: 0 8px 8px; }
 

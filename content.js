@@ -80,7 +80,7 @@
       const { candy: candyContext, bloc: blocContext } = context;
       const [candy, bloc] = await Promise.all([
         candyContext.canRecommend
-          ? recommender.candy(context.save, candyContext)
+          ? recommender.candy(context.save, { ...candyContext, floor: 1 })
           : Promise.resolve({ ok: false, reason: candyContext.blockedReason || "no-day" }),
         blocContext.canRecommend
           ? recommender.bloc(context.save, blocContext, { preview })
@@ -353,8 +353,8 @@
       conditions = [ranked.simulationSignature(save, asOf), row?.boss, Boolean(opponent)];
     } else if (tab === "under") {
       selection = trainingDispatch(save, model?.prediction);
-      const { under, candy, eventTeams, adv, link, dex } = self.PokecatchUndergroundRequest.snapshot(save);
-      conditions = [localDayKey(), selection.key, selection.start, selection.theme, under, candy, eventTeams, adv, link, dex];
+      const { under: { sent, ...under }, candy, adv, link, dex } = self.PokecatchUndergroundRequest.snapshot(save);
+      conditions = [localDayKey(), selection.key, selection.start, selection.theme, under, candy, adv, link, dex];
     } else {
       const context = model?.context || readRecommendContext(save);
       daily = context[tab];
@@ -378,7 +378,6 @@
   async function computeTraining(tab, save, context, { signal, tiers, onProgress }) {
     const { daily, selection, opponent, asOf, build } = context;
     if (daily) {
-      if (daily.blockedReason === "run-active") throw new Error("挑战进行中，队伍已锁定");
       if (!daily.canRecommend) throw new Error("未读到今日活动，请打开 Raid 首页后重试");
       dailyTierOf ??= self.PokecatchTraining.tierResolver(self.PokecatchWildData, self.PokecatchBattleData);
       return recommender.training(save, tab, daily, { signal, tiers, onProgress, tierOf: dailyTierOf });
@@ -3307,7 +3306,8 @@
   }
 
   function readBossBanner() {
-    const banner = document.querySelector("#screen-raid .rh-hb.bloc") || document.querySelector(".rh-hb.bloc");
+    const banner = document.querySelector('#screen-raid [data-raid-page="bloc"]')
+      || document.querySelector("#screen-raid .rh-hb.bloc") || document.querySelector(".rh-hb.bloc");
     if (!banner) return { boss: null, taste: null };
     return {
       boss: bossFromText(banner.textContent || ""),
@@ -3338,26 +3338,30 @@
   }
 
   function readCandyContext(save) {
-    const base = { actionable: false };
+    const base = { canRecommend: false };
     if (!save) return { ...base, blockedReason: "no-day" };
     const run = save.candy?.run;
-    if (run) return { ...base, day: run.day, type: run.type, floor: run.floor, blockedReason: "run-active" };
+    if (run) return { day: run.day, type: run.type, floor: run.floor,
+      canRecommend: Boolean(run.day && run.type), blockedReason: "run-active" };
     const pageRoot = document.querySelector("#candy-root");
-    const banner = document.querySelector("#screen-raid .rh-hb.candy") || document.querySelector(".rh-hb.candy");
+    const banner = document.querySelector('#screen-raid [data-raid-page="candy"]')
+      || document.querySelector("#screen-raid .rh-hb.candy") || document.querySelector(".rh-hb.candy");
     const root = pageRoot || banner;
     const typeEl = root?.querySelector(".cr-type [data-type]") || root?.querySelector("[data-type]");
     const day = pageRoot?.dataset?.day || localDayKey();
     const last = save.candy?.last;
     const lastType = last?.day === day ? last.type : null;
-    const type = lastType || typeEl?.getAttribute("data-type") || readRecommendCache(day)?.candy?.type;
+    const cached = readRecommendCache(day)?.candy;
+    const type = lastType || typeEl?.getAttribute("data-type") || cached?.type;
     if (!type) return { ...base, day, blockedReason: "no-day" };
-    const played = save.candy?.played === day;
-    if (!played) writeRecommendCache(day, { candy: { type } });
-    return { day, type, floor: 1, canRecommend: true, actionable: !played, blockedReason: played ? "played" : null };
+    // A played date records a run, not the remaining attempts. Let the game
+    // decide whether its team picker is available for another run.
+    if (cached?.type !== type) writeRecommendCache(day, { candy: { type } });
+    return { day, type, floor: 1, canRecommend: true, blockedReason: null };
   }
 
   function readBlocContext(save) {
-    const base = { actionable: false };
+    const base = { canRecommend: false };
     if (!save) return { ...base, blockedReason: "no-day" };
     const day = localDayKey();
     const last = save.bloc?.last;
@@ -3371,9 +3375,8 @@
     dom.boss = dom.boss || cached?.boss || null;
     dom.taste = dom.taste || cached?.taste || null;
     if (!dom.boss || !dom.taste) return { ...base, day, boss: dom.boss, taste: dom.taste, blockedReason: "no-day" };
-    const played = save.bloc?.played === day;
-    if (!played) writeRecommendCache(day, { bloc: dom });
-    return { day, ...dom, canRecommend: true, actionable: !played, blockedReason: played ? "played" : null };
+    if (cached?.boss !== dom.boss || cached?.taste !== dom.taste) writeRecommendCache(day, { bloc: dom });
+    return { day, ...dom, canRecommend: true, blockedReason: null };
   }
 
   function readRecommendContext(save) {
@@ -3399,13 +3402,14 @@
         mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
         mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
       ])).join("|");
+    // A draft change affects the current team score. Existing recommendations
+    // still describe the same lineup under the same battle conditions.
     return [
       gameBuild(),
-      context?.candy?.day, context?.candy?.type, context?.candy?.floor,
-      context?.candy?.blockedReason === "run-active",
+      context?.candy?.day, context?.candy?.type,
+      ...(roster ? [context?.candy?.floor, context?.candy?.blockedReason === "run-active",
+        JSON.stringify(roster.map(mon => mon.uid))] : []),
       context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
-      JSON.stringify(context?.save?.eventTeams?.candy || []),
-      JSON.stringify(context?.save?.eventTeams?.bloc || []),
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, shinyDex, mons,
     ].join(";");
@@ -3492,7 +3496,7 @@
     }) : [];
     const bay = (bays.find(row => row.bay === undergroundBay) || bays.find(row => !row.occupied) || bays[0])?.bay;
     const expedition = expeditionAt(save, bay);
-    const gameBay = bay == null || expedition ? null : document.querySelector(`#screen-underground .ug-bay[data-bay="${bay}"]`);
+    const gameBay = bay == null || expedition ? null : document.querySelector(`#screen-underground [data-bay="${bay}"]`);
     const gameStart = gameBay?.querySelector("[data-ug-from]");
     const starts = expedition ? [expedition.from ?? 1] : gameStart?.options.length ? Array.from(gameStart.options, option => Number(option.value))
       .filter(value => Number.isInteger(value) && value > 0)
@@ -3504,11 +3508,19 @@
     const generatedTheme = expedition?.theme ?? save?.under?.next?.[bay];
     const hasGameTheme = Object.hasOwn(themes, generatedTheme);
     const theme = hasGameTheme ? generatedTheme : undergroundTheme;
-    const key = JSON.stringify([bay, start, theme, currentTeam, expedition?.start, expedition?.recalled]);
+    const key = JSON.stringify([bay, start, theme, expedition?.start, expedition?.recalled]);
     const savedReport = undergroundReports.get(bay);
     const report = savedReport?.key === key ? savedReport : null;
+    let result = report?.result;
+    if (result && !expedition && !sameTeamOrder(currentTeam ?? [], report.source?.selection?.currentTeam ?? [])) {
+      const recommended = result.recommended;
+      const matches = currentTeam && sameTeamOrder(currentTeam, recommended?.team?.map(mon => mon.uid));
+      const members = matches && report.source?.save && undergroundEstimateKey(save, currentTeam);
+      const sameMembers = members && members === undergroundEstimateKey(report.source.save, currentTeam);
+      result = { ...result, current: sameMembers ? recommended : null, currentUnavailable: false };
+    }
     return { bays, bay, starts, start, theme, currentTeam, key, occupied: Boolean(expedition), themes: hasGameTheme || expedition ? null : themes,
-      status: undergroundRunning ? "computing" : undergroundPlanStatus === "idle" ? "idle" : "busy", error: report?.error, result: report?.result,
+      status: undergroundRunning ? "computing" : undergroundPlanStatus === "idle" ? "idle" : "busy", error: report?.error, result,
       progress: undergroundProgress };
   }
 
@@ -3666,7 +3678,9 @@
   }
 
   function gameBuild() {
-    return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src));
+    const preload = document.querySelectorAll?.('link[rel~="preload"][as="script"]') ?? [];
+    return self.PokecatchUndergroundRequest.pageBuild(Array.from(document.scripts, script => script.src)
+      .concat(Array.from(preload, link => link.href)));
   }
 
   async function requestLegend(save, zones, seeds, { asOf, signal, build, markCached }, onProgress) {
@@ -4052,7 +4066,7 @@
       return;
     }
     const snapshot = requestModel.snapshot(save);
-    const previewKey = requestModel.previewKey?.(snapshot, build, selection.key);
+    const previewKey = requestModel.previewKey?.(snapshot, build, [selection.key, selection.currentTeam]);
     const previous = undergroundReports.get(bay);
     if (preview && previewKey && previous?.previewKey === previewKey && previous.result) {
       return runTeamJob("under", { label: "地下单槽", scope: "槽位 " + (selection.bay + 1),
@@ -4102,7 +4116,7 @@
   }
 
   function undergroundSlotStart(save, bay) {
-    const control = document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] [data-ug-from]`);
+    const control = document.querySelector(`#screen-underground [data-bay="${bay}"] [data-ug-from]`);
     if (control) return Number(control.value);
     try {
       const remembered = Number(JSON.parse(localStorage.getItem("pc-ug-from"))?.[bay]);
@@ -4409,49 +4423,29 @@
     return true;
   }
 
-  function pickerTeam(scope = document) {
-    return [...scope.querySelectorAll("#evt-team .slot.filled[data-uid]")]
-      .map((slot) => slot.dataset.uid);
+  function pickerTeam(scope) {
+    return pickerTeamSlots(scope).map(slot => slot.dataset.uid);
+  }
+
+  function pickerTeamSlots(scope) {
+    return [...scope.querySelectorAll("#evt-team [data-uid]")];
   }
 
   async function clearPickerTeam(owner) {
-    let left = pickerTeam().length;
+    let left = pickerTeam(owner.dialog).length;
     while (left > 0) {
-      owner?.check();
-      const slot = document.querySelector("#evt-team .slot.filled[data-uid]");
+      owner.check();
+      const slot = pickerTeamSlots(owner.dialog)[0];
       if (!slot) throw new Error("找不到要移除的队伍槽");
       pointerActivate(slot);
-      owner?.check();
+      owner.check();
       const next = await waitFor(() => {
-        const count = pickerTeam().length;
+        const count = pickerTeam(owner.dialog).length;
         return count < left ? { count } : null;
       }, 2500);
       if (!next) throw new Error("移除队伍成员失败");
       left = next.count;
     }
-  }
-
-  async function pickerCell(uid, mon) {
-    const direct = document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`);
-    if (direct) return direct;
-    const input = document.querySelector("#evt-search");
-    if (!input) return null;
-    const entry = mon?.id != null ? self.PokecatchBattleData?.pokemon?.[mon.id] : null;
-    const base = mon?.base ?? entry?.base ?? entry?.num;
-    const queries = [
-      mon?.name,
-      mon?.id != null ? String(mon.id) : "",
-      base != null ? String(base) : "",
-      String(uid),
-    ].filter(Boolean);
-    for (const query of queries) {
-      input.value = query;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      const cell = await waitFor(() =>
-        document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`), 1800);
-      if (cell) return cell;
-    }
-    return null;
   }
 
   function activeTeamPicker() {
@@ -4480,17 +4474,16 @@
   }
 
   async function closeTeamPicker(owner) {
-    owner?.check();
-    const close = owner ? owner.dialog.querySelector("[data-evt-close]")
-      : document.querySelector("#evt-pick [data-evt-close]");
+    owner.check();
+    const close = owner.dialog.querySelector("[data-evt-close]");
     if (close) close.click();
     const closed = await waitFor(() => {
       if (!activeTeamPicker()) return true;
-      owner?.check();
+      owner.check();
       return false;
     }, 1200);
     if (!closed) throw new Error("队伍选择器未关闭");
-    if (owner && activeTeamPicker()) throw new Error("队伍选择器已切换");
+    if (activeTeamPicker()) throw new Error("队伍选择器已切换");
   }
 
   async function openTeamFillMap() {
@@ -4509,14 +4502,21 @@
     return map;
   }
 
+  function mapRegionTab(map, region) {
+    return map.querySelector(`button[data-rg="${region}"]:not(:disabled):not([aria-disabled="true"])`)
+      || map.querySelector(`.rg.open[data-rg="${region}"]`);
+  }
+
   async function openZoneTeamDetails(zone) {
     const map = await openTeamFillMap();
-    const findRow = () => map.querySelector(`.mp-row[data-zone="${zone}"]`)
+    if (map.querySelector(`[data-lz-team="${zone}"]:not([hidden], [hidden] *)`)) return map;
+    const findRow = () => map.querySelector(`button[data-ch="Z${zone}"]`)
+      || map.querySelector(`.mp-row[data-zone="${zone}"]`)
       || map.querySelector(`.mp-row[data-ch="Z${zone}"]`);
     let row = findRow();
     if (!row) {
       const region = self.PokecatchBattleData.legendZones.ZONES.find((entry) => entry.id === zone)?.region;
-      const tab = region && map.querySelector(`.rg.open[data-rg="${region}"]`);
+      const tab = region && mapRegionTab(map, region);
       if (!tab) throw new Error("该传说区域所属地区的地图入口不可用");
       requireClosedTeamPicker();
       tab.click();
@@ -4547,31 +4547,44 @@
     return isMegaZone(zone) ? { zone, upcoming: false } : null;
   }
 
+  async function closeOtherRaidPage() {
+    const close = document.querySelector("#screen-raid [data-raid-close]")
+      || document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
+    if (!close) return;
+    requireClosedTeamPicker();
+    pointerActivate(close);
+    // The drawer animates out while its home-page banners are still mounted.
+    if (!await waitFor(() => !close.isConnected, 2000)) throw new Error("Raid 子页未关闭");
+  }
+
   async function openMegaRaidDetails(zone) {
     requireClosedTeamPicker();
     const activeRaid = () => document.querySelector("#screen-raid.active");
     if (!activeRaid()) openGameTab("raid");
     if (!await waitFor(activeRaid, 2000)) throw new Error("Raid 页面未打开");
 
-    const findDetails = () => document.querySelector("#screen-raid [data-mr-moves]");
-    let details = findDetails();
-    if (!details) {
+    const findDetails = () => document.querySelector("#screen-raid [data-mr-moves]")
+      || document.querySelector("#screen-raid [data-mr-team]");
+    const raidTab = () => document.querySelector('#screen-raid [data-mr-view="raid"]:not(.on):not(:disabled)');
+    if (!findDetails() && !raidTab()) {
       const findDrawer = () => document.querySelector('#screen-raid [data-raid-drawer="mega"]');
-      if (!findDrawer()) {
-        const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
-        if (back) {
-          requireClosedTeamPicker();
-          pointerActivate(back);
-        }
-      }
+      await closeOtherRaidPage();
       const drawer = await waitFor(findDrawer, 5000);
       if (!drawer) throw new Error("Raid 首页的 Mega 周本入口当前不可用");
       requireClosedTeamPicker();
       pointerActivate(drawer);
-      details = await waitFor(findDetails, 3000);
+      await waitFor(() => findDetails() || raidTab(), 3000);
     }
+    // History has neither a boss ID nor a team button. Return to the raid
+    // before validating the boss, even if the drawer reopened on history.
+    const view = raidTab();
+    if (view) {
+      requireClosedTeamPicker();
+      pointerActivate(view);
+    }
+    const details = view ? await waitFor(findDetails, 2000) : findDetails();
     if (!details) throw new Error("游戏未打开 Mega 周本详情");
-    const displayedZone = Number(details.dataset.mrMoves);
+    const displayedZone = Number(details.dataset.mrMoves ?? details.dataset.mrTeam);
     if (displayedZone !== zone) {
       const boss = self.PokecatchBattleData.pokemon[displayedZone]?.name || "其他 Boss";
       throw new Error(`Raid 当前展示的是${boss}，未开放所选团体战入口`);
@@ -4597,11 +4610,13 @@
 
   async function openLeagueTeamDetails(region) {
     const map = await openTeamFillMap();
-    const tab = map.querySelector(`.rg.open[data-rg="${region}"]`);
+    if (map.querySelector(`[data-lg-team="${region}"]:not([hidden], [hidden] *)`)) return map;
+    const tab = mapRegionTab(map, region);
     if (!tab || tab.disabled) throw new Error("该联盟所属地区的地图入口不可用");
     requireClosedTeamPicker();
     tab.click();
-    const row = await waitFor(() => map.querySelector('.mp-row[data-ch="L"]'), 2000);
+    const row = await waitFor(() => map.querySelector('button[data-ch="L"]')
+      || map.querySelector('.mp-row[data-ch="L"]'), 2000);
     if (!row || row.disabled) throw new Error("该联盟的地图入口不可用");
     requireClosedTeamPicker();
     row.click();
@@ -4660,7 +4675,7 @@
       }
       throw new Error(`${label}的队伍选择器未打开`);
     }
-    if (activeTeamPicker()) await closeTeamPicker();
+    requireClosedTeamPicker();
     if (kind.startsWith("under:")) {
       const bay = Number(kind.split(":")[1]);
       const screenSelector = "#screen-underground.active";
@@ -4669,38 +4684,39 @@
       if (!screen) throw new Error("请先打开游戏的地下通道探险页");
       const expeditionTab = screen.querySelector('[data-ug-tab="exp"]');
       if (expeditionTab && !expeditionTab.classList.contains("on")) pointerActivate(expeditionTab);
-      const slot = screen.querySelector(`.ug-bay.idle[data-bay="${bay}"] [data-ug-slot="${bay}.0"]`);
+      const slot = await waitFor(() => screen.querySelector(
+        `[data-bay="${bay}"] [data-ug-slot="${bay}.0"]:not(:disabled):not([hidden], [hidden] *)`), 2000);
       if (!slot) throw new Error(`找不到槽位 ${bay + 1} 的空闲选队入口`);
-      pointerActivate(slot);
-      const dialog = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
-      if (!dialog) throw new Error("队伍选择器没有打开");
-      return ownZonePicker(dialog);
+      return openActivityPicker(slot);
     }
+    if (kind !== "candy" && kind !== "bloc") throw new Error("未知的活动队伍");
+    const activeRaid = () => document.querySelector("#screen-raid.active");
+    if (!activeRaid()) openGameTab("raid");
+    if (!await waitFor(activeRaid, 3000)) throw new Error("Raid 页面未打开");
     const selector = kind === "candy" ? "[data-cr-team]" : "[data-bb-team]";
-    if (!document.querySelector(selector)) {
-      if (!document.querySelector("#screen-raid.active")) {
-        openGameTab("raid");
-      }
-      let banner = document.querySelector(kind === "candy" ? ".rh-hb.candy" : ".rh-hb.bloc");
-      if (!banner) {
-        const back = document.querySelector('#screen-raid .rh-back[data-raid-page="home"]');
-        if (back) {
-          pointerActivate(back);
-          await waitFor(() =>
-            document.querySelector(".rh-hb.candy") || document.querySelector(".rh-hb.bloc"), 3000);
-        }
-        banner = document.querySelector(kind === "candy" ? ".rh-hb.candy" : ".rh-hb.bloc");
-      }
+    const findButton = () => activeRaid() && document.querySelector(
+      `#screen-raid ${selector}:not(:disabled):not([hidden], [hidden] *)`);
+    let button = findButton();
+    if (!button) {
+      await closeOtherRaidPage();
+      const banner = await waitFor(() => activeRaid() && (
+        document.querySelector(`#screen-raid [data-raid-page="${kind}"]:not(:disabled)`)
+        || document.querySelector(`#screen-raid .rh-hb.${kind}:not(:disabled)`)), 3000);
       if (!banner) throw new Error("找不到 Raid 首页里的对应入口");
+      requireClosedTeamPicker();
       pointerActivate(banner);
-      await waitFor(() => document.querySelector(selector), 5000);
+      button = await waitFor(findButton, 5000);
     }
-    const button = document.querySelector(selector);
-    if (!button) throw new Error("找不到打开队伍选择器的按钮");
+    if (!button) throw new Error("游戏当前未提供选队入口，请查看活动页的挑战状态");
+    return openActivityPicker(button);
+  }
+
+  function openActivityPicker(button) {
+    requireClosedTeamPicker();
     pointerActivate(button);
-    const open = await waitFor(() => document.querySelector("#evt-pick.open"), 3000);
-    if (!open) throw new Error("队伍选择器没有打开");
-    return ownZonePicker(open);
+    const dialog = activeTeamPicker();
+    if (!dialog) throw new Error("队伍选择器没有打开");
+    return ownZonePicker(dialog);
   }
 
   function fillPlanMessage(plan) {
@@ -4715,10 +4731,12 @@
   function readNativeFillTeam(kind, save = readSave()) {
     if (kind.startsWith("under:")) {
       const bay = Number(kind.split(":")[1]);
-      const stage = document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] .ug-team`);
-      if (stage) return Array.from(stage.querySelectorAll(".ally[data-uid]"), node => node.dataset.uid);
+      const stage = document.querySelector(`#screen-underground [data-bay="${bay}"]:has([data-ug-slot]) [data-p="team"]`)
+        || document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] .ug-team`);
+      if (stage) return Array.from(stage.querySelectorAll("[data-uid]"), node => node.dataset.uid);
     }
-    return save?.eventTeams?.[kind] ?? [];
+    const order = save?.eventTeams?.[kind];
+    return Array.isArray(order) ? order : [];
   }
 
   function sameTeamOrder(actual, expected) {
@@ -4726,33 +4744,47 @@
       && expected.every((uid, index) => actual[index] === uid);
   }
 
-  async function findZonePickerCell(owner, number, uid) {
+  async function findPickerCell(owner, uid, mon) {
     owner.check();
     const input = owner.dialog.querySelector("#evt-search");
-    const grid = owner.dialog.querySelector("#evt-pc");
-    if (!input || !grid) return null;
-    grid.scrollTop = 0;
-    input.value = String(number);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await delay(100);
+    const number = self.PokecatchBattleData.pokemon[mon?.id]?.num ?? mon?.id;
+    // Search narrows the virtual list. Only the exact UID identifies a member.
+    const queries = input && number != null ? [String(number), ""] : [""];
     const findCell = () => {
       owner.check();
-      return [...grid.querySelectorAll(".pc-cell[data-uid]")]
-        .find((cell) => cell.dataset.uid === uid && !cell.classList.contains("evt-lock"));
+      const grid = owner.dialog.querySelector("#evt-pc");
+      if (!grid || grid.hidden) return null;
+      return [...grid.querySelectorAll("[data-uid]")].find(cell => cell.dataset.uid === uid);
     };
-    for (let page = 0; page < 100; page++) {
-      const cell = findCell();
-      if (cell) return cell;
-      const next = Math.min(grid.scrollTop + grid.clientHeight, grid.scrollHeight - grid.clientHeight);
-      if (!(next > grid.scrollTop)) break;
-      grid.scrollTop = next;
-      await delay(40);
+    for (const query of queries) {
+      owner.check();
+      if (input) {
+        input.value = query;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        owner.check();
+      }
+      const grid = owner.dialog.querySelector("#evt-pc");
+      if (!grid || grid.hidden) return null;
+      grid.scrollTop = 0;
+      await delay(100);
+      for (let page = 0; page < 100; page++) {
+        const cell = findCell();
+        if (cell) return cell;
+        const next = Math.min(grid.scrollTop + grid.clientHeight, grid.scrollHeight - grid.clientHeight);
+        if (!(next > grid.scrollTop)) break;
+        grid.scrollTop = next;
+        await delay(40);
+      }
     }
     return waitFor(findCell, 1500);
   }
 
+  function pickerCellLocked(cell) {
+    return cell.disabled || cell.classList?.contains("evt-lock") || cell.getAttribute?.("aria-disabled") === "true";
+  }
+
   async function runTeamFill(kind, result, validate, {
-    capacity, allowPartial = false, available, byUid, keyOf, findCell, beforeOpen,
+    capacity, allowPartial = false, available, byUid, keyOf, beforeOpen,
   } = {}) {
     const target = Array.isArray(result.order) ? result.order : [];
     if (!target.length) throw new Error("推荐队伍不可用");
@@ -4774,13 +4806,13 @@
     let owner;
     let started = false;
     let registrationChangedOnOpen = false;
-    const readPicker = () => pickerTeam(owner?.dialog);
+    const readPicker = () => pickerTeam(owner.dialog);
     const matches = (expected) => sameTeamOrder(readPicker(), expected)
       && (!registered || sameTeamOrder(readNativeFillTeam(kind), expected));
     const cellFor = async (uid, mon) => {
-      owner?.check();
-      const cell = findCell ? await findCell(owner, uid, mon) : await pickerCell(uid, mon);
-      owner?.check();
+      owner.check();
+      const cell = await findPickerCell(owner, uid, mon);
+      owner.check();
       return cell;
     };
     try {
@@ -4808,8 +4840,10 @@
         if (!mon) throw new Error(`推荐成员 ${uid} 不在当前可选盒子${preflightSuffix}`);
         const cell = await cellFor(uid, mon);
         if (!cell) throw new Error(`选择器里找不到 ${mon?.name || uid}${preflightSuffix}`);
-        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选${preflightSuffix}`);
+        if (pickerCellLocked(cell)) throw new Error(`${mon?.name || uid} 当前不可选${preflightSuffix}`);
       }
+      owner.check();
+      if (!matches(original)) throw new Error("预检期间队伍发生变化，请重试");
       validate?.(readSave());
       started = true;
       await clearPickerTeam(owner);
@@ -4819,7 +4853,7 @@
         const mon = monOf(uid);
         const cell = await cellFor(uid, mon);
         if (!cell) throw new Error(`选择器里无法选取 ${mon?.name || uid}`);
-        if (cell.classList?.contains("evt-lock")) throw new Error(`${mon?.name || uid} 当前不可选`);
+        if (pickerCellLocked(cell)) throw new Error(`${mon?.name || uid} 当前不可选`);
         pointerActivate(cell);
         const expected = target.slice(0, index + 1);
         if (!await waitFor(() => matches(expected), 2500)) {
@@ -4845,14 +4879,13 @@
       if (!started) throw error;
       throw new Error(`${error.message}；已清空或部分填入的成员不会自动恢复，请检查${teamLabel}`);
     } finally {
-      if ((!league || owner) && document.querySelector("#evt-pick.open")) await closeTeamPicker(owner).catch(() => {});
+      if (owner?.current()) await closeTeamPicker(owner).catch(() => {});
       owner?.release();
     }
   }
 
-  async function fillUndergroundSlot(bay) {
+  async function fillUndergroundSlot(bay, slot) {
     if (openingRegisteredMap || undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
-    const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
     if (!slot) return;
     const validate = () => {
       const save = readSave();
@@ -4875,10 +4908,16 @@
     }
   }
 
-  function showUndergroundFillConfirm(bay) {
-    const slot = undergroundPlans?.plan?.slots.find(row => row.bay === bay);
-    if (!slot) return;
+  function showUndergroundFillConfirm(bay, single = false) {
     const save = readSave();
+    const requestModel = self.PokecatchUndergroundRequest;
+    const report = single ? undergroundReports.get(bay) : null;
+    const selection = report?.source?.selection;
+    const slot = single
+      ? selection?.bay === bay && report.result?.recommended
+        && { bay, start: selection.start, theme: selection.theme, team: report.result.recommended.team }
+      : undergroundPlans?.plan?.slots.find(row => row.bay === bay);
+    if (!slot || requestModel.expeditionAt(save, bay) || (single && selection.occupied)) return;
     const changed = save && (save.under?.next?.[bay] !== slot.theme || undergroundSlotStart(save, bay) !== slot.start);
     openTeamFillDialog({
       title: `填入槽位 ${bay + 1}`,
@@ -4886,22 +4925,28 @@
       target: `槽位 ${bay + 1}`,
       text: (changed ? "洞窟主题或起始层已变，原模拟成绩可能过期。" : "")
         + `将填入槽位 ${bay + 1} 的推荐队伍，不开始派遣。确定填入 ${slot.team.length} 只吗？`,
-      confirm: () => void fillUndergroundSlot(bay),
+      confirm: () => void fillUndergroundSlot(bay, slot),
     });
+  }
+
+  function dailyFillResult(kind) {
+    const result = recommendController.snapshot().result?.[kind];
+    const save = readSave();
+    const context = readRecommendContext(save)[kind];
+    const capacity = kind === "candy" ? 6 : 10;
+    if (result?.ok && result.team.length === capacity && context.canRecommend
+      && context.blockedReason !== "run-active") return result;
+    const text = context.blockedReason === "run-active" ? "挑战进行中，队伍已锁定" : "当前推荐或当天活动信息不完整，未填入";
+    fillStatus = { kind, status: "error", text };
+    showRecommendToast(text, "error");
+    renderRecommend(save);
+    return null;
   }
 
   async function fillRecommendedTeam(kind) {
     if (openingRegisteredMap || undergroundPlanStatus === "filling" || fillStatus?.status === "filling") return;
-    const snapshot = recommendController.snapshot();
-    const result = snapshot.result?.[kind];
-    const context = readRecommendContext(readSave())[kind];
-    const capacity = kind === "candy" ? 6 : 10;
-    if (!result?.ok || result.team.length !== capacity || !context.actionable) {
-      fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
-      showRecommendToast(fillStatus.text, "error");
-      renderRecommend(readSave());
-      return;
-    }
+    const result = dailyFillResult(kind);
+    if (!result) return;
     fillStatus = { kind, status: "filling", text: "正在填入游戏原生队伍…" };
     showRecommendToast(fillStatus.text, "info", 0);
     renderRecommend(readSave());
@@ -4919,16 +4964,8 @@
   }
 
   function showRecommendedFillConfirm(kind) {
-    const snapshot = recommendController.snapshot();
-    const result = snapshot.result?.[kind];
-    const context = readRecommendContext(readSave())[kind];
-    const capacity = kind === "candy" ? 6 : 10;
-    if (!result?.ok || result.team.length !== capacity || !context.actionable) {
-      fillStatus = { kind, status: "error", text: "当前推荐或当天状态不可用，未填入" };
-      showRecommendToast(fillStatus.text, "error");
-      renderRecommend(readSave());
-      return;
-    }
+    const result = dailyFillResult(kind);
+    if (!result) return;
     const label = kind === "candy" ? "糖果工厂" : "方块首领";
     const target = kind === "candy" ? "糖果队伍" : "首领队伍";
     openTeamFillDialog({
@@ -4970,7 +5007,7 @@
     const latest = results[zone];
     const latestTier = latest?.tier ?? targets?.find((row) => row.zone === zone)?.nextTier;
     const result = resultsByTier[zone]?.[tier] ?? (latestTier === tier ? latest : null);
-    const entry = teamKey === "current" ? result?.current : result?.teams?.[teamKey];
+    const entry = teamKey === "current" ? result?.current : (result?.teams ?? result?.previousTeams)?.[teamKey];
     const order = entry?.order ?? entry?.team?.map((mon) => mon.uid);
     if (!entry || !order?.length) return null;
     const target = targets?.find((row) => row.zone === zone);
@@ -4978,7 +5015,8 @@
     const region = mega ? "Mega 周本" : ((typeof dexRegions !== "undefined" && dexRegions[target?.region]) || target?.region || "");
     const rank = tier === 6 ? "✦" : tier === 7 ? "捕获" : (["I", "II", "III", "IV", "V"][tier - 1] || tier);
     const tierLabel = tier === 6 || tier === 7 ? rank : `阶 ${rank}`;
-    const label = teamKey === "current" ? "当前配队" : `推荐 ${Number(teamKey) + 1}`;
+    const label = teamKey === "current" ? "当前配队"
+      : `${result.teams ? "推荐" : "旧版阵容"} ${Number(teamKey) + 1}`;
     return {
       entry, order, target, label,
       title: [region, target?.name || (mega ? "Mega 周本" : "区域"), tierLabel].filter(Boolean).join(" · "),
@@ -5039,11 +5077,12 @@
     const target = targets.find(row => row.region === region);
     const latest = results[region];
     const result = resultsByTier[region]?.[tier] ?? ((latest?.tier ?? target?.nextTier) === tier ? latest : null);
-    const entry = teamKey === "current" ? result?.current : result?.teams?.[teamKey];
+    const entry = teamKey === "current" ? result?.current : (result?.teams ?? result?.previousTeams)?.[teamKey];
     const order = entry?.order ?? entry?.team?.map(mon => mon.uid);
     if (!entry || !order?.length) return null;
     const rank = ["I", "II", "III", "IV", "V"][tier - 1] || tier;
-    const label = teamKey === "current" ? "当前配队" : `推荐 ${Number(teamKey) + 1}`;
+    const label = teamKey === "current" ? "当前配队"
+      : `${result.teams ? "推荐" : "旧版阵容"} ${Number(teamKey) + 1}`;
     return { entry, order, label, title: `${dexRegions[region] || region} · 精英 ${rank}` };
   }
 
@@ -5097,9 +5136,6 @@
         allowPartial: true,
         available: new Set(byUid.keys()),
         byUid,
-        findCell: (owner, uid, mon) => findZonePickerCell(
-          owner, self.PokecatchBattleData.pokemon[mon?.id]?.num ?? mon?.id, uid,
-        ),
         beforeOpen: (original) => {
           const latest = readSave();
           if (!sameTeamOrder(readNativeFillTeam(kind, latest), original)) {
@@ -5897,9 +5933,10 @@
         void openUndergroundSetup();
         return;
       }
-      const underFill = target.closest("[data-under-fill]");
+      const underFill = target.closest("[data-under-fill], [data-under-single-fill]");
       if (underFill) {
-        showUndergroundFillConfirm(Number(underFill.dataset.underFill));
+        const single = underFill.dataset.underSingleFill;
+        showUndergroundFillConfirm(Number(single ?? underFill.dataset.underFill), single !== undefined);
         return;
       }
       if (target.closest("[data-team-fill-cancel]")) {
@@ -6260,7 +6297,6 @@
     return candidates.filter(({ entry, settings, source }) => entry && source?.build === build
       && settings.theme === theme && settings.start === start
       && sameTeamOrder(order, entry.team.map(mon => mon.uid))
-      && !self.PokecatchUndergroundRequest.fillBlock(save, { bay, team: entry.team }, undefined, { allowBorrowed: true })
       && memberKey === undergroundEstimateKey(source.save, order))
       .sort((left, right) => right.samples - left.samples)[0];
   }
@@ -6268,9 +6304,9 @@
   const nativeDailyEstimates = new Map();
   function nativeDailyEstimate(save, kind, order) {
     const ctx = kind === "candy" ? readCandyContext(save) : readBlocContext(save);
-    if (!ctx.actionable) return null;
+    if (!ctx.canRecommend) return null;
     const roster = recommender.currentTeam(save, kind);
-    if (!sameTeamOrder(order, roster.map(mon => mon.uid))) return null;
+    if (!roster.length || (ctx.blockedReason !== "run-active" && !sameTeamOrder(order, roster.map(mon => mon.uid)))) return null;
     const key = recommendSignature({ save, [kind]: ctx }, roster);
     if (nativeDailyEstimates.get(kind)?.key !== key) {
       const result = kind === "candy" ? recommender.currentCandy(save, ctx) : recommender.currentBloc(save, ctx);
@@ -6300,22 +6336,17 @@
       const result = response.ok && response.result;
       const entry = mode === "current" ? result?.current : result?.results?.[target]?.[0];
       if (entry) return { entry, samples: result.seeds?.length };
-      return { error: response.error || (result?.currentUnavailable ? "当前队伍有成员无法派遣" : "没有收到模拟结果") };
+      return { error: response.error || (result?.currentUnavailable ? "当前队伍资料不完整或队员组合无效" : "没有收到模拟结果") };
     },
     refresh: () => scheduleNativeTeamEstimates(),
   });
 
-  function rankedNativeSlot(spot, save, order, asOf) {
-    const { kind, tier, boss, anchor } = spot;
-    if (!Number.isInteger(tier) || tier < 0 || order.length > 6 || new Set(order).size !== order.length) return null;
-    const build = gameBuild();
-    if (!build || anchor.querySelectorAll(".lz-mon:not(.free)").length !== order.length) return null;
+  function rankedNativeSlot(spot, save, team, asOf, build) {
+    const { kind, tier, boss } = spot;
     const mode = kind.startsWith("zone:") ? "legend" : "league";
     const id = kind.split(":")[1];
     const target = mode === "legend" ? Number(id) : id;
-    const team = order.map(uid => self.PokecatchUndergroundRequest.borrowedMember(save, uid)
-      || save.mons?.find(mon => mon?.uid === uid));
-    if (team.some(mon => !mon)) return null;
+    const order = team.map(mon => mon.uid);
     const signature = saveSignatureOf();
     const conditions = signature.rankedParts({ ...save, mons: [] }, asOf);
     const rotation = tier === 0 ? localDayKey() : boss;
@@ -6344,31 +6375,52 @@
         return nativeTeams.expeditionMetrics(expeditions.find(record => record.bay === bay));
       }
       const order = readNativeFillTeam(kind, save);
-      if (!order.length) return null;
       if (bay !== undefined) {
         const settings = nativeUndergroundSettings(save, bay, order);
         if (!settings) return null;
         const estimate = nativeUndergroundEstimate(save, bay, order, settings);
         if (estimate) return nativeTeams.metrics(kind, estimate.entry, estimate.samples);
         const { build, start, theme, memberKey } = settings;
-        const dispatch = anchor.closest(".ug-bay")?.querySelector("[data-ug-go]");
-        if (!build || !theme || dispatch?.disabled) return null;
+        if (!build) return ["助手模拟", "未识别到游戏版本，请刷新游戏页"];
+        if (!theme) return ["助手模拟", "未读到洞窟主题"];
         const key = JSON.stringify([build, start, theme, memberKey, localDayKey(), save.travel?.to, save.adv?.badges]);
         return automaticMetrics(kind, { id: kind, mode: "current", save, bay, build, start, theme, order, key, asOf });
       }
-      if (kind === "candy" || kind === "bloc") return nativeTeams.metrics(kind, nativeDailyEstimate(save, kind, order));
+      if (kind === "candy" || kind === "bloc") {
+        if (!order.length && !(kind === "candy" && save.candy?.run)) return null;
+        return nativeTeams.metrics(kind, nativeDailyEstimate(save, kind, order))
+          ?? ["助手预估", "正在核对今日活动和队伍"];
+      }
       const isLegend = kind.startsWith("zone:");
-      const snapshot = isLegend ? (legend ??= legendController.updateSave(save)) : (league ??= leagueController.updateSave(save));
       const id = kind.split(":")[1];
+      if (!Number.isInteger(tier) || tier < (isLegend ? 0 : 1) || tier > (isLegend ? 7 : 5)) {
+        return ["助手模拟", "无法识别挑战阶数"];
+      }
+      // Use the game's effective roster, including its elite filters. Borrowed
+      // members live outside the box and must not become recommendation candidates.
+      const borrowed = order.map(uid => self.PokecatchUndergroundRequest.borrowedMember(save, uid)).filter(Boolean);
+      const rosterSave = borrowed.length ? { ...save, mons: [...(save.mons || []), ...borrowed] } : save;
+      const { team, source } = isLegend ? legendModel.currentTeam(rosterSave, Number(id), tier)
+        : leagueModel.currentTeam(rosterSave, id);
+      if (order.length && (!team.length || source === "adventure" || new Set(order).size !== order.length)) {
+        return ["助手模拟", "无法核对队员，请重新选队"];
+      }
+      if (!team.length) return null;
+      if (!nativeTeams.rosterMatches(anchor, order.length ? team : [])) return ["助手模拟", "正在同步队伍"];
+      const build = gameBuild();
+      if (!build) return ["助手模拟", "未识别到游戏版本，请刷新游戏页"];
+      const snapshot = isLegend ? (legend ??= legendController.updateSave(save)) : (league ??= leagueController.updateSave(save));
       const result = snapshot.resultsByTier[id]?.[tier];
       const teams = snapshot.staleTeamsByTier[id]?.[tier] ? [] : result?.teams ?? [];
       const current = snapshot.staleCurrentByTier[id]?.[tier] ? null : result?.current;
-      const entry = [current, ...teams].find(team =>
-        sameTeamOrder(order, team?.order ?? team?.team?.map(mon => mon.uid)));
-      const metrics = nativeTeams.metrics(kind, entry);
-      if (metrics) return metrics;
-      const slot = rankedNativeSlot(spot, save, order, asOf);
-      return slot && automaticMetrics(kind, slot);
+      const effectiveOrder = team.map(mon => mon.uid);
+      const entry = [current, ...teams].find(row =>
+        sameTeamOrder(effectiveOrder, row?.order ?? row?.team?.map(mon => mon.uid)));
+      const lines = nativeTeams.metrics(kind, entry)
+        ?? automaticMetrics(kind, rankedNativeSlot(spot, save, team, asOf, build));
+      if (source === "adventure") lines[0] += " · 冒险队";
+      if (source === "active") lines[0] += " · 挑战中";
+      return lines;
     });
     const paused = Boolean(activeTeamPicker() || undergroundPlanStatus === "filling"
       || fillStatus?.status === "filling" || teamJobCenter.snapshot().jobs.some(job => job.status === "running"));
@@ -6412,6 +6464,8 @@
     },
   });
   refreshTasteForecast();
+  nativeTeams.watch(document, scheduleNativeTeamEstimates);
+  scheduleNativeTeamEstimates();
   document.addEventListener("click", scheduleNativeTeamEstimates, true);
   document.addEventListener("pointerup", scheduleNativeTeamEstimates, true);
   document.addEventListener("change", scheduleNativeTeamEstimates, true);

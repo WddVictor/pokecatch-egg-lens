@@ -256,7 +256,7 @@ function peakMedian(slots, limit) {
   return low;
 }
 
-function bestPlan(groups, remaining, limit) {
+function bestPlan(groups, limit) {
   const assigned = [];
   const used = new Set();
   let best = null;
@@ -273,8 +273,8 @@ function bestPlan(groups, remaining, limit) {
     return false;
   }
   function visit(index) {
-    if (best && assigned.length + Math.min(remaining - assigned.length, groups.length - index) < best.score[0]) return;
-    if (index === groups.length || assigned.length === remaining) {
+    if (best && assigned.length + groups.length - index < best.score[0]) return;
+    if (index === groups.length) {
       if (!assigned.length) return;
       const current = score();
       if (!best || better(current, best.score)) best = { score: current, slots: [...assigned] };
@@ -322,7 +322,6 @@ async function solveRemaining(request, engine, report) {
   const finalistLimit = preview ? PREVIEW_FINALISTS : BATCH_FINALISTS;
   const floorLimit = CONFIG.UNDERGROUND.FLOORS;
   const record = Math.min(floorLimit, Math.max(0, Math.trunc(request.save.under.best || 0)));
-  const remaining = Underground.unlocked() ? Underground.left() : 0;
   const available = [];
   const unavailable = [];
   for (let bay = 0; bay < Math.min(4, Underground.slotsMax()); bay++) {
@@ -330,8 +329,8 @@ async function solveRemaining(request, engine, report) {
     const themeKey = request.save.under.next?.[bay];
     const theme = themeKey && Underground.themeOf(themeKey);
     const start = request.starts?.[bay] ?? 1;
-    const reason = !Underground.unlocked() ? "locked" : remaining <= 0 ? "daily-limit"
-      : !theme?.types?.length || theme.key !== themeKey ? "theme" : !Underground.starts().includes(start) ? "start" : null;
+    const reason = !theme?.types?.length || theme.key !== themeKey ? "theme"
+      : !Underground.starts().includes(start) ? "start" : null;
     if (reason) unavailable.push({ bay, reason });
     else available.push({ bay, theme, start });
   }
@@ -346,7 +345,7 @@ async function solveRemaining(request, engine, report) {
     const byUid = availableMons(request, game);
     const roster = candidateRoster(byUid);
     const selectors = teamSelectors(engine, "remaining");
-    const limit = Math.min(available.length, remaining);
+    const limit = available.length;
     const fallback = new Map();
     const clientByBay = new Map();
     const reserved = new Set();
@@ -358,7 +357,6 @@ async function solveRemaining(request, engine, report) {
       if (!team) continue;
       fallback.set(bay, team);
       for (const mon of team) reserved.add(mon.uid);
-      if (fallback.size >= limit) break;
     }
     const shortlists = [];
     for (const { bay, theme, start } of available) {
@@ -430,7 +428,7 @@ async function solveRemaining(request, engine, report) {
       else unavailable.push({ bay: shortlists[index].bay, reason: "team" });
     }
     if (trials < samples && groups.length) {
-      const provisional = bestPlan(groups, remaining, floorLimit);
+      const provisional = bestPlan(groups, floorLimit);
       const selected = new Map();
       for (const slot of provisional.slots) {
         if (!selected.has(slot.bay)) selected.set(slot.bay, new Set());
@@ -451,8 +449,8 @@ async function solveRemaining(request, engine, report) {
     }
   }
   report({ stage: "combine" });
-  const plan = bestPlan(groups, remaining, floorLimit);
-  return { mode: "remaining", plan, available: available.map(row => row.bay), unavailable, record, remaining,
+  const plan = bestPlan(groups, floorLimit);
+  return { mode: "remaining", plan, available: available.map(row => row.bay), unavailable, record,
     samples, bundle: { hash, version }, timeZone: request.timeZone, ...(preview ? { preview } : {}) };
 }
 
@@ -471,23 +469,19 @@ export async function solve(request, engine, report = () => {}) {
   if (expedition ? request.start > CONFIG.UNDERGROUND.FLOORS : !Underground.starts().includes(request.start)) {
     throw new Error("该起始层不可用");
   }
-  if (request.bay !== undefined && !expedition) {
-    if (!Underground.unlocked()) throw new Error("地下通道尚未解锁");
-    if (request.bay >= Underground.slotsMax()) throw new Error("该地下通道槽位尚未解锁");
-    if (Underground.left() <= 0) throw new Error("今天的地下通道派遣次数已用完");
-  }
-  const roster = availableMons(request, game);
   const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
-  const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => roster.get(uid));
-  const compareCurrent = expedition
-    ? selected.length >= 3 && selected.every(mon => mon && typeof mon.uid === "string" && Game.DEX[mon.id] &&
-      Number.isInteger(mon.level) && mon.level > 0) && new Set(selected.map(mon => mon.uid)).size === selected.length
-    : selected?.every(Boolean) && selected.filter(mon => mon.lent).length <= 1 && legal(selected)
-      && (!currentOnly || !Underground.canSend(request.currentTeam));
+  const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => {
+    const loan = request.save.fl?.copies?.[uid];
+    return Game.S.mons.find(mon => mon.uid === uid) ?? loan;
+  });
+  const validRoster = selected?.length >= 3 && selected.every(mon => mon && typeof mon.uid === "string"
+    && Game.DEX[mon.id] && Number.isInteger(mon.level) && mon.level > 0)
+    && new Set(selected.map(mon => mon.uid)).size === selected.length;
+  const compareCurrent = validRoster && (Boolean(expedition) || (selected.filter(mon => mon.lent).length <= 1 && legal(selected)));
   let eligible = 0;
   let teamOptions = [];
   if (!currentOnly) {
-    const rosterMons = candidateRoster(roster);
+    const rosterMons = candidateRoster(availableMons(request, game));
     eligible = rosterMons.length;
     const selectors = teamSelectors(engine, "single");
     const recommended = selectors.client(rosterMons, theme);
@@ -499,10 +493,6 @@ export async function solve(request, engine, report = () => {}) {
     }
     teamOptions = [...optionMap.values()].slice(0, scoutLimit);
     if (!teamOptions.length && !expedition && !compareCurrent) throw new Error("盒子里没有可派遣的 100 级三人队");
-  }
-  if (request.bay !== undefined && !expedition && teamOptions.length) {
-    const blocked = Underground.canSend(teamOptions[0].map(mon => mon.uid));
-    if (blocked) throw new Error(`游戏当前无法派遣 · ${blocked}`);
   }
   if (expedition) setTime(expedition.start);
 

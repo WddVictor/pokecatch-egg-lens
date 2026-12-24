@@ -100,7 +100,11 @@
     }
 
     function currentResult(entry, sourceSave = save) {
-      const result = entry.result;
+      let result = entry.result;
+      if (result?.previousTeams && entry.key !== contextKey()) {
+        const { previousTeams, ...rest } = result;
+        result = rest;
+      }
       if (!evaluationSignature || !result || !Object.hasOwn(result, "current")
         || (sourceSave && entry.evaluationKey === evaluationSignature(sourceSave, entry.zone))) return result;
       const { current, warnings, ...recommendation } = result;
@@ -179,21 +183,50 @@
       return { ...evaluation, ...recommendation, teams, ...(teamSampleCount(teams) < settings.seeds && { preview: true }) };
     }
 
+    // V1 keys include both the page build and the client SHA used to generate
+    // battle data. Only those two fields may differ for a roster-only restore.
+    function previousRoster(entry, key, members) {
+      const prefix = /^([1-6]):[a-f0-9]{10}:\["[a-f0-9]{64}",\[\],(?=\{)/;
+      if (!save.trainer?.id || !prefix.test(key) || !prefix.test(entry.key)
+        || entry.key.replace(prefix, "$1:") !== key.replace(prefix, "$1:")) return null;
+      const rows = entry.result?.teams ?? entry.result?.previousTeams;
+      if (!Array.isArray(rows)) return null;
+      const previousTeams = [];
+      for (const row of rows) {
+        const order = row?.order;
+        if (!Array.isArray(order) || !order.length || order.length > 6 || new Set(order).size !== order.length
+          || !Array.isArray(row.team) || row.team.length !== order.length) continue;
+        const team = row.team.map(mon => members.get(mon?.uid));
+        if (team.some((mon, i) => !mon || mon.id !== row.team[i].id || !order.includes(mon.uid))
+          || new Set(team).size !== order.length) continue;
+        previousTeams.push({ team, order });
+      }
+      return previousTeams.length ? { tier: entry.tier, previousTeams } : null;
+    }
+
     function maybeApplyCache() {
       if (cacheApplied || !cacheLoaded || !save || loadingSettings) return;
+      if (saveParts && Object.hasOwn(saveParts, "游戏版本") && !saveParts["游戏版本"]) return;
       cacheApplied = true;
       const key = contextKey();
       const liveZones = new Set(Object.keys(results));
+      let members;
       let applied = false;
       for (const entry of Array.isArray(storedCache?.entries) ? storedCache.entries : []) {
         if (typeof entry.key !== "string" || entry.zone == null || entry.tier == null) continue;
-        const result = entry.key === key ? currentResult(entry) : cachedEvaluation(entry, saveKey);
+        let result = entry.key === key ? currentResult(entry) : cachedEvaluation(entry, saveKey);
+        if (entry.key !== key && !Object.hasOwn(result, "current")) {
+          members ??= new Map((save.mons || []).filter(mon => mon?.uid && Number(mon.level) === 100)
+            .map(mon => [mon.uid, mon]));
+          result = previousRoster(entry, key, members);
+        }
         if (!result || !Object.keys(result).length) continue;
         const zoneKey = `${entry.zone}/${entry.tier}`;
         const live = tierCache.get(zoneKey);
         if (live) {
           if (live.key !== key) continue;
           const combined = { ...result, ...live.result };
+          if (combined.teams) delete combined.previousTeams;
           if (teamSampleCount(result.teams) > teamSampleCount(live.result.teams)) {
             combined.teams = result.teams;
             if (result.preview || (live.result.preview && teamSampleCount(result.teams) < settings.seeds)) combined.preview = true;
@@ -323,7 +356,7 @@
       const normalized = Object.fromEntries(Object.entries(results)
         .map(([zone, result]) => {
           const entry = tierCache.get(`${zone}/${resultTier(zone, result, targetRows)}`);
-          return [zone, displayResult(currentResult({ zone, evaluationKey: entry?.evaluationKey, result }))];
+          return [zone, displayResult(currentResult({ zone, key: entry?.key, evaluationKey: entry?.evaluationKey, result }))];
         }));
       const staleParts = stale ? diffParts(coverage?.parts ?? scanParts, contextParts()) : [];
       return { status, targets, results: { ...normalized, ...partial }, resultsByTier,
@@ -503,7 +536,10 @@
           if (computed) {
             const mergeZone = patch => {
               const combined = { ...current, ...patch, tier };
-              if (action === "recommend" && Array.isArray(patch.teams)) delete combined.preview;
+              if (action === "recommend" && Array.isArray(patch.teams)) {
+                delete combined.preview;
+                delete combined.previousTeams;
+              }
               return combined;
             };
             const publishZone = (update, partial) => publish(update, partial?.[zone]

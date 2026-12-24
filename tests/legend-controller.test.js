@@ -1060,3 +1060,87 @@ test("legend-controller：非满级盒子变化不会让缓存过期", async () 
   assert.equal(changed.stale, true);
   assert.deepEqual(changed.staleParts, ["盒子"]);
 });
+
+for (const zone of [250, "kanto"]) {
+  test(`客户端更新后 ${zone} 可沿用同条件的推荐顺序，但不能沿用评分或当前队结果`, async () => {
+    const team = [{ uid: "one", id: 6, level: 100 }, { uid: "two", id: 9, level: 100 }];
+    const order = ["two", "one"];
+    const save = { mons: team, trainer: { id: "tester", since: 1 } };
+    const rows = [{ zone, region: "kanto", boss: 250, nextTier: 2 }];
+    let stored;
+    const calls = [];
+    const load = async (build, input = save) => {
+      const data = { generated: { sha256: { client: build.repeat(64) } } };
+      const signature = require("../save-signature.js").create({ data });
+      const controller = create({
+        signature: value => ({ key: build.repeat(10) + ":" + signature.rankedSignature(value, [], 1000),
+          parts: { 游戏版本: build.repeat(10), ...signature.rankedParts(value, 1000) } }),
+        targets: () => rows,
+        cache: { load: async () => structuredClone(stored), save: async data => { stored = structuredClone(data); } },
+        computeZone: async (_save, _zone, _tier, _settings, _publish, { action }) => {
+          calls.push(action);
+          const entry = { order, team, seeds: 10, wins: 7, clears: 7 };
+          return action === "evaluate" ? { current: entry } : { teams: [entry] };
+        },
+        computeScan: async (_save, _settings, _publish, { cached }) => {
+          assert.equal(cached[zone]?.teams, undefined);
+          return { [zone]: { tier: 2, teams: [{ order, team, seeds: 10, wins: 9, clears: 9 }] } };
+        },
+      });
+      controller.updateSave(input);
+      await new Promise(setImmediate);
+      return controller;
+    };
+    const old = await load("a");
+    await old.recommend(zone, 2);
+    await old.evaluate(zone, 2);
+    const restored = await load("b");
+    const result = restored.snapshot().resultsByTier[zone]?.[2];
+    assert.deepEqual(result?.previousTeams, [{ team, order }]);
+    assert.equal(result.teams, undefined);
+    assert.equal(result.current, undefined);
+    for (const input of [{ ...save, mons: team.slice(1) }, { ...save, trainer: { id: "other" } },
+      { ...save, adv: { unlocked: 3 } }]) {
+      assert.equal((await load("b", input)).snapshot().resultsByTier[zone], undefined);
+      const changed = restored.updateSave(input);
+      assert.equal(changed.resultsByTier[zone]?.[2]?.previousTeams, undefined);
+      assert.equal(changed.results[zone]?.previousTeams, undefined);
+    }
+    restored.updateSave(save);
+    const evaluated = await restored.evaluate(zone, 2);
+    assert.equal(evaluated.resultsByTier[zone][2].current.wins, 7);
+    assert.deepEqual(evaluated.resultsByTier[zone][2].previousTeams, [{ team, order }]);
+    const next = await load("b");
+    assert.deepEqual(next.snapshot().resultsByTier[zone][2].previousTeams, [{ team, order }]);
+    const refreshed = zone === 250 ? await next.recommend(zone, 2) : await next.scan();
+    assert.equal(refreshed.resultsByTier[zone][2].previousTeams, undefined);
+    assert.equal(refreshed.resultsByTier[zone][2].teams[0].wins, zone === 250 ? 7 : 9);
+    assert.deepEqual(calls, ["recommend", "evaluate", "evaluate", ...(zone === 250 ? ["recommend"] : [])]);
+  });
+}
+
+test("游戏启动时暂未识别版本，稍后恢复旧名单仍需匹配轮换和推荐队数", async () => {
+  const team = [{ uid: "one", id: 6, level: 100 }];
+  const save = { trainer: { id: "tester", since: 1 }, mons: team };
+  const data = { generated: { sha256: { client: "a".repeat(64) } } };
+  const signature = require("../save-signature.js").create({ data }).rankedSignature(save, [], 1000);
+  const old = { tier: 2, zone: 250, key: `1:aaaaaaaaaa:${signature}:[[250,250]]`,
+    result: { teams: [{ team, order: ["one"], runs: [{ win: true }], wins: 1, seeds: 1 }] } };
+  async function restore(entry) {
+    let build = null;
+    const controller = create({
+      signature: () => ({ key: `${build}:${signature}:[[250,250]]`, parts: { 游戏版本: build } }),
+      cache: { load: async () => ({ entries: [entry] }) },
+    });
+    controller.updateSave(save);
+    await new Promise(setImmediate);
+    assert.equal(controller.snapshot().resultsByTier[250], undefined);
+    build = "bbbbbbbbbb";
+    return controller.updateSave(save).resultsByTier[250]?.[2];
+  }
+  assert.deepEqual((await restore(old))?.previousTeams, [{ team, order: ["one"] }]);
+  assert.equal(await restore({ ...old, key: old.key.replace("250,250", "250,251") }), undefined);
+  assert.equal(await restore({ ...old, key: "2" + old.key.slice(1) }), undefined);
+  assert.equal(await restore({ ...old, key: old.key.replace("aaaaaaaaaa", "unknown") }), undefined);
+  assert.equal(await restore({ ...old, result: { teams: [{ team, order: ["missing"] }] } }), undefined);
+});

@@ -75,7 +75,7 @@ test("underground marks actual short samples in both result scopes and leaves re
 test("daily previews identify their deterministic reference and keep fill for an actual team", () => {
   const team = [1, 2, 3, 4, 5, 6].map(id => ({ ...mon, id, uid: String(id) }));
   const result = { candy: { ok: true, team, score: 123 } };
-  const markup = html({ tab: "candy", preview: true, result, context: { candy: { actionable: true } } });
+  const markup = html({ tab: "candy", preview: true, result, context: { candy: { canRecommend: true } } });
   assert.match(markup, /快速预览 · 确定性参考/);
   assert.match(markup, /相对强度 123/);
   assert.ok(button(markup, 'data-rec-fill="candy"'));

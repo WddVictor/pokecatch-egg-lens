@@ -106,6 +106,10 @@ test("自动地下预估只模拟当前三只并沿用单槽快览种子", async
   }
   const automatic = await run("current");
   const manual = await run();
+  input.save.under.sent = 8;
+  input.save.under.used["mon-1"] = 1;
+  const exhausted = await run("current");
+  assert.deepEqual(exhausted.result.current, automatic.result.current);
   assert.deepEqual(automatic.result.current, manual.result.current);
   assert.equal(automatic.result.current.floors.length, 5);
   assert.equal(automatic.result.recommended, null);
@@ -153,7 +157,7 @@ test("地下现有队伍按好友借用副本模拟，推荐仍从自己的盒�
   assert.deepEqual(requestShape.snapshot(snapshot), snapshot);
 
   save.fl.used[uid] = 1;
-  assert.equal(run().current, null);
+  assert.deepEqual(run().current, report.current);
   save.fl.used = {};
   save.mons = members.slice(0, 2);
   const withoutRecommendations = run();
@@ -210,7 +214,7 @@ test("地下队伍允许填入主题已变的空闲槽，仍检查个体与草�
   const save = { mons: uids.map(uid => ({ uid })), under: { extra: 2, next: { 1: "volcanic" } },
     eventTeams: { "under:1": ["old"] } };
   const when = Date.parse("2026-12-10T01:00:00+08:00");
-  const check = () => requestShape.fillBlock(save, slot, when);
+  const check = () => requestShape.fillBlock(save, slot);
   assert.equal(check(), null);
   save.under.next[1] = "dark";
   assert.equal(check(), null);
@@ -219,7 +223,7 @@ test("地下队伍允许填入主题已变的空闲槽，仍检查个体与草�
   delete save.eventTeams["under:2"];
   save.under.day = "2026-12-09";
   save.under.used = { b: 1 };
-  assert.match(check(), /今天已派出/);
+  assert.equal(check(), null);
   save.under.slots = [{ bay: 1, start: when }];
   assert.match(check(), /槽位 2 已出发/);
 });
@@ -608,7 +612,7 @@ test("模拟器提示存档或游戏版本错误", { skip: process.platform !== 
   assert.match(invalid.stderr, /宝可梦/);
 });
 
-test("槽位推荐排除其他草稿，并提示当日次数已用完", { skip: process.platform !== "darwin" }, (t) => {
+test("槽位推荐保留草稿约束，派遣次数用完仍返回完整模拟", { skip: process.platform !== "darwin" }, (t) => {
   const { data, input, invoke } = fixture(t);
   data.bay = 0;
   data.save.eventTeams = { "under:0": ["mon-4"], "under:1": ["mon-25"] };
@@ -619,8 +623,8 @@ test("槽位推荐排除其他草稿，并提示当日次数已用完", { skip: 
   data.save.under.sent = 8;
   writeFileSync(input, JSON.stringify(data));
   const exhausted = invoke(["--input", input]);
-  assert.equal(exhausted.status, 1);
-  assert.match(exhausted.stderr, /次数已用完/);
+  assert.equal(exhausted.status, 0, exhausted.stderr);
+  assert.deepEqual(JSON.parse(exhausted.stdout), JSON.parse(free.stdout));
 });
 
 test("同一时刻按请求的本地时区计算昼夜", { skip: process.platform !== "darwin" }, (t) => {
@@ -687,8 +691,7 @@ test("联合深度推荐跳过已出发槽位，并把同一个体分给最需�
     assert.equal(response.status, 0, response.stderr);
     return JSON.parse(response.stdout);
   }
-  const { plan, remaining } = calculate();
-  assert.equal(remaining, 2);
+  const { plan } = calculate();
   assert.deepEqual(plan.slots.map(slot => slot.bay), [0, 2]);
   assert.equal(plan.slots[1].start, 25);
   assert.deepEqual(plan.slots.map(slot => slot.floors.length), [16, 16]);
@@ -699,11 +702,11 @@ test("联合深度推荐跳过已出发槽位，并把同一个体分给最需�
   assert.ok(plan.peakMedian > 0);
   data.save.under.sent = 7;
   const one = calculate();
-  assert.deepEqual(one.plan.slots.map(slot => slot.bay), [0]);
+  assert.deepEqual(one.plan, plan);
   data.save.under.sent = 8;
   const none = calculate();
-  assert.equal(none.plan.slots.length, 0);
-  assert.deepEqual(none.unavailable.map(slot => slot.reason), ["daily-limit", "daily-limit"]);
+  assert.deepEqual(none.plan, plan);
+  assert.deepEqual(none.unavailable, []);
 });
 
 test("可用个体不足时不重复配队，所有槽位已出发则返回空方案", { skip: process.platform !== "darwin" }, (t) => {

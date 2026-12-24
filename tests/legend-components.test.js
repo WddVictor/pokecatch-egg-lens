@@ -325,3 +325,17 @@ test("legend panel：只有 Raid 已公布的 Mega 显示当期或下期", () =>
   assert.match(render({ zone: 73801, upcoming: false }), /今日开放/);
   assert.match(render({ zone: 73801, upcoming: true }), /下期预告/);
 });
+
+test("旧版阵容可确认填入，但不展示旧评分或参与胜率筛选", () => {
+  const team = [{ uid: "one", id: 6, level: 100 }];
+  for (const [tab, zone] of [["legend", 250], ["league", "kanto"]]) {
+    const html = components.recommendPanel({
+      tab, targets: [{ zone, region: "kanto", boss: 250, nextTier: 2, open: true }],
+      resultsByTier: { [zone]: { 2: { tier: 2, previousTeams: [{ team, order: ["one"] }] } } },
+    });
+    assert.match(html, /旧版阵容/);
+    assert.match(html, new RegExp(`data-${tab}-fill="${zone}"`));
+    assert.match(html, /data-target-state="new"/);
+    assert.doesNotMatch(html, /NaN|undefined|最差血量|样本胜率|样本全通率/);
+  }
+});

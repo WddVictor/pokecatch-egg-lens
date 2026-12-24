@@ -35,9 +35,9 @@ test("battle-data：基础、形态、招式与配置完整", () => {
   assert.ok(data.blocBoss.STEPS.length >= 5);
 });
 
-test("battle-data: the pinned v0.6.312 inputs provide Kalos forms and Mega learnsets", () => {
-  assert.equal(data.generated.sha256.client, "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83");
-  assert.equal(data.generated.sha256.language, "26ab52b876012e8ff81a6de66cc52075a1b681fdc2d8e1761cb82ff9e958e77f");
+test("battle-data: the pinned v0.6.313 inputs provide Kalos forms and Mega learnsets", () => {
+  assert.equal(data.generated.sha256.client, "ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35");
+  assert.equal(data.generated.sha256.language, "736867ca0456c737be3b2ec2266d319d753880f3235b46d5911d363aac4287e4");
   assert.equal(data.pokemon[658].name, "甲贺忍蛙");
   assert.equal(data.pokemon[721].id, 721);
   assert.deepEqual(data.pokemon[68101].types, ["steel", "ghost"]);

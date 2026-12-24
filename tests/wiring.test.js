@@ -34,6 +34,11 @@ test("活动推荐只按满级候选判断过期，当前队评估会跟踪实�
   };
   const before = { save };
   const recommendation = functions.recommendSignature(before);
+  const original = functions.currentRecommendSignature(before);
+  save.eventTeams.candy = ["maxed"];
+  save.eventTeams.bloc = ["maxed", "training"];
+  assert.equal(functions.recommendSignature(before), recommendation);
+  assert.notEqual(functions.currentRecommendSignature(before), original);
   const current = functions.currentRecommendSignature(before);
   save.mons[1].level = 99;
   assert.equal(functions.recommendSignature(before), recommendation);
@@ -851,7 +856,7 @@ test("wiring：地下单槽计算后离开游戏地下通道仍能查看同一�
   for (const [first, last] of [
     ["function undergroundPredictionModel(", "function undergroundPanelOpen("],
     ["function undergroundSlotStart(", "async function predictRemainingUnderground("],
-    ["function readNativeFillTeam(", "function sameTeamOrder("],
+    ["function readNativeFillTeam(", "async function findPickerCell("],
   ]) vm.runInContext(content.slice(content.indexOf(first), content.indexOf(last)), context);
   const save = { under: { best: 50, next: ["flooded"] }, eventTeams: { "under:0": team } };
   const started = context.undergroundPredictionModel(save, []);
@@ -861,6 +866,13 @@ test("wiring：地下单槽计算后离开游戏地下通道仍能查看同一�
   const restored = context.undergroundPredictionModel(save, []);
   assert.equal(restored.start, 50);
   assert.equal(restored.result?.recommended.median, 80);
+
+  context.undergroundReports.get(0).source = { selection: started };
+  context.undergroundReports.get(0).result.current = { team: team.map(uid => ({ uid })), median: 75 };
+  save.eventTeams["under:0"] = [...team].reverse();
+  const filled = context.undergroundPredictionModel(save, []);
+  assert.equal(filled.result?.recommended.median, 80);
+  assert.equal(filled.result?.current, null);
 });
 
 test("wiring：传说、四天王和地下通道在面板关闭时报告进度，完成后可直达结果", async () => {
