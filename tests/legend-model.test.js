@@ -89,6 +89,36 @@ test("legend targets：第 V 阶通关后开放 ✦，捕获后全通", () => {
   assert.equal(model.gemOf(25), null);
 });
 
+test("传说登记保留暂离队员的位置，归队后按当前登记出战", () => {
+  const active = { uid: "active", id: 6, level: 100 };
+  const pension = { uid: "pension", id: 25, level: 100 };
+  const under = { uid: "under", id: 3, level: 100 };
+  const trade = { uid: "trade", id: 9, level: 100 };
+  const save = {
+    mons: [active],
+    eventTeams: { "zone:250": [active.uid] },
+    teamAway: { "zone:250": [[trade.uid, 3], [pension.uid, 0], [under.uid, 2]] },
+    pension: { mons: [{ mon: pension }] },
+    under: { slots: [{ mons: [under] }] },
+    mktOut: [{ mon: trade }],
+  };
+  const before = structuredClone(save);
+  const current = model.currentTeam(save, 250, 1);
+  assert.deepEqual(current.team, [active]);
+  assert.deepEqual(current.away, [
+    { mon: pension, position: 0, reason: "培育屋" },
+    { mon: under, position: 2, reason: "地下通道" },
+    { mon: trade, position: 3, reason: "交换中" },
+  ]);
+  assert.deepEqual(save, before);
+  const beforeRegistrationSync = { ...save, mons: [pension, active], pension: { mons: [] } };
+  assert.deepEqual(model.currentTeam(beforeRegistrationSync, 250, 1).team, [pension, active]);
+  const returned = { ...save, mons: [pension, active], eventTeams: { "zone:250": [pension.uid, active.uid] }, pension: { mons: [] } };
+  assert.deepEqual(model.currentTeam(returned, 250, 1).team, [pension, active]);
+  assert.deepEqual(model.currentTeam(returned, 250, 1).away.map(row => row.mon.uid), ["under", "trade"]);
+  assert.notEqual(model.evaluationSignature(returned, 250), model.evaluationSignature(save, 250));
+});
+
 test("legend targets：Chroma 捕获后即使阶数重置仍全通，仅获胜则继续下一阶", () => {
   const save = { mons: [{ uid: "a", id: 250, level: 100 }], dex: { 250: {} } };
   const caught = model.targets({ ...save, elite: { 250: { t: 5, r: { t: 2 }, cx: { caught: 1 } } } }, day).find((row) => row.zone === 250);

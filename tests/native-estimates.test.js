@@ -127,15 +127,17 @@ test("多个地下完整槽位依次自动模拟，同一阵容只发一次请�
 });
 
 function nativeGame({ bay, kind = "zone:250", tier = 2, order = [], shown = order.length, build = "1122334455",
-  renderedIds, secondId = 9, team = ["a", "b"], cached, day = { canRecommend: true }, copies = {} } = {}) {
+  renderedIds, awayIds = [], pension, secondId = 9, team = ["a", "b"], cached, day = { canRecommend: true }, copies = {} } = {}) {
   const data = require("../battle-data.js");
-  const save = { team, eventTeams: { [kind]: order }, adv: {}, fl: { copies },
+  const save = { team, eventTeams: { [kind]: order }, adv: {}, fl: { copies }, pension,
     mons: [{ uid: "a", id: 6, level: 100 }, { uid: "b", id: secondId, level: 100 }] };
   if (day.blockedReason === "run-active") save.candy = { run: { ...day, mons: save.mons } };
   const anchor = { closest: () => ({ querySelector: () => ({ disabled: true }) }), querySelectorAll(selector) {
-    if (selector === ".lz-mon:not(.free)") return Array(shown).fill({});
+    if (selector === ".lz-mon:not(.free, .lz-away)") return Array(shown).fill({});
     if (selector === ".lz-mon") return renderedIds ? [] : Array(6).fill({});
-    if (selector === "img[data-id]") return (renderedIds ?? []).map(id => ({ dataset: { id: String(id) } }));
+    if (selector === "img[data-id]") return [...(renderedIds ?? []), ...awayIds].map(id => ({
+      dataset: { id: String(id) }, closest: selector => selector === ".lz-away" && awayIds.includes(id) ? {} : null,
+    }));
     return [];
   } };
   let lines;
@@ -203,6 +205,17 @@ test("原生模拟保留借用队员和真实出场顺序", () => {
   const uid = "f:friend:copy";
   const { requests } = nativeGame({ order: [uid, "b"], copies: { [uid]: { uid, id: 25, level: 100, lent: true } } });
   assert.deepEqual(Array.from(requests[0].team, mon => mon.id), [25, 9]);
+});
+
+test("原生评估从尚未整理的登记跳过暂离队员，仅在无可出战登记时回退", () => {
+  const pension = { mons: [{ mon: { uid: "away", id: 25, level: 100 } }] };
+  const partial = nativeGame({ order: ["a", "away"], renderedIds: [6], awayIds: [25], pension });
+  assert.deepEqual([...partial.requests[0].order], ["a"]);
+  assert.doesNotMatch(partial.lines.join(" "), /冒险队/);
+
+  const empty = nativeGame({ order: ["away"], renderedIds: [], awayIds: [25], pension });
+  assert.match(empty.lines.join(" "), /冒险队/);
+  assert.deepEqual([...empty.requests[0].order], ["a", "b"]);
 });
 
 test("糖果工厂读取当天属性后仍有当前队评分", () => {
@@ -306,6 +319,17 @@ test("空登记栏改换样式后可识别六个空位，无法识别的结构�
   assert.equal(rosterMatches(anchor, [{ id: 6 }]), false);
   anchor.children.pop();
   assert.equal(rosterMatches(anchor, []), false);
+});
+
+test("传说原生栏的灰色队员不参与出场顺序校验", () => {
+  const { rosterMatches } = require("../native-team-estimates.js");
+  const away = { dataset: { id: "25" }, closest: selector => selector === ".lz-away" ? {} : null };
+  const active = { dataset: { id: "6" }, closest: () => null };
+  const anchor = { querySelectorAll: selector => selector === "img[data-id]" ? [active, away] : [] };
+  assert.equal(rosterMatches(anchor, [{ id: 6 }]), true);
+  assert.equal(rosterMatches(anchor, [{ id: 6 }, { id: 25 }]), false);
+  const onlyAway = { querySelectorAll: selector => selector === "img[data-id]" || selector === ".lz-mon" ? [away] : [] };
+  assert.equal(rosterMatches(onlyAway, []), true);
 });
 
 test("联盟未读到对应地区阶数时保留原位提示，不拿其他地区的阶数模拟", () => {

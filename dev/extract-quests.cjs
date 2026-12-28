@@ -7,12 +7,12 @@ const pokemonName = (id) => zh.pokemon?.[id]?.[0] || pokemon.get(id)?.name || St
 
 const IDS = [
   "rotom-tv", "rotom-fan", "rotom-wash", "rotom-mow", "rotom-frost", "rotom-heat",
-  "spiritomb", "axew-nest", "red-gyarados", "marowak-ghost", "egg:636", "egg:490",
+  "spiritomb", "axew-nest", "red-gyarados", "marowak-ghost", "egg:636", "egg:490", "egg:490:shiny",
 ];
 const ORDERS = {
   "axew-nest": 1, "rotom-tv": 2, "red-gyarados": 3, "rotom-fan": 4.1,
   "rotom-wash": 4.2, "rotom-mow": 4.3, "rotom-frost": 4.4, "rotom-heat": 4.5,
-  "egg:636": 5, "egg:490": 6, "spiritomb": 7, "marowak-ghost": 8,
+  "egg:636": 5, "egg:490": 6, "egg:490:shiny": 6.1, "spiritomb": 7, "marowak-ghost": 8,
 };
 const FORM_NAMES = {
   "rotom-fan": "旋转洛托姆", "rotom-wash": "清洗洛托姆", "rotom-mow": "切割洛托姆",
@@ -21,6 +21,7 @@ const FORM_NAMES = {
 const DISPLAY_NAMES = {
   "rotom-tv": "洛托姆", "red-gyarados": "红色暴鲤龙",
   "marowak-ghost": "嘎啦嘎啦的幽灵", "egg:636": "燃烧虫蛋", "egg:490": "玛纳霏蛋",
+  "egg:490:shiny": "玛纳霏蛋（后续）",
 };
 
 function staticQuest(step, chapter) {
@@ -57,10 +58,12 @@ function staticQuest(step, chapter) {
 
 function eggQuest(key, sightings) {
   const first = sightings[0].loot;
-  const species = +key.slice(4);
+  const species = Number(key.split(":")[1]);
   const requires = {};
   if (first.badge) requires.badgeKey = first.badge;
   if (first.eggs != null) requires.eggs = first.eggs;
+  if (first.after) requires.dex = [first.after];
+  if (first.team) requires.team = first.team;
   return {
     id: key,
     card: key,
@@ -78,6 +81,8 @@ function eggQuest(key, sightings) {
     badgeKey: first.badge || null,
     requires,
     text: translate(first.text),
+    ...(first.shiny ? { shiny: true } : {}),
+    ...(first.plain ? { plainText: translate(first.plain) } : {}),
     order: ORDERS[key],
   };
 }

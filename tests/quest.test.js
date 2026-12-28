@@ -152,11 +152,11 @@ test("quest：不修改传入的 save", () => {
   assert.equal(JSON.stringify(save), before);
 });
 
-test("quest：8 张卡 / 12 个条目，形态合成一张卡", () => {
+test("quest：9 张卡 / 13 个条目，形态合成一张卡", () => {
   const model = build();
-  assert.equal(model.cards.length, 8);
+  assert.equal(model.cards.length, 9);
   const entries = model.cards.reduce((n, c) => n + Math.max(1, c.entries.length), 0);
-  assert.equal(entries, 12);
+  assert.equal(entries, 13);
   const forms = model.cards.find((c) => c.id === "rotom-forms");
   assert.equal(forms.entries.length, 5);
   assert.equal(forms.status, "blocked");
@@ -258,6 +258,153 @@ test("quest：玛纳霏 13/20、基线缺失、多地点解锁", () => {
   assert.equal(build(locked).cards.find((c) => c.id === "egg:490").status, "blocked");
 });
 
+const followUpKey = "egg:490:shiny";
+const followUpCard = (save) => build(save).cards.find((card) => card.id === followUpKey);
+
+function followUpSave() {
+  const save = makeSave({
+    mons: [{ uid: "manaphy", id: 490, egg: true, ek: 89 }],
+    team: ["manaphy"],
+    stats: { hatched: 190 },
+  });
+  save.dex[490] = { caught: 1 };
+  return save;
+}
+
+test("quest：玛纳霏后续要求图鉴登记和神奥冠军", () => {
+  const save = followUpSave();
+  save.adv.gifts["egg:490"] = true;
+  delete save.dex[490];
+  const missingDex = followUpCard(save);
+  assert.ok(missingDex);
+  assert.equal(missingDex.status, "blocked");
+  assert.match(missingDex.next, /图鉴登记.*玛纳霏/);
+  assert.equal(missingDex.progress[0].started, false);
+
+  save.dex[490] = { caught: 1 };
+  save.adv.badges = ["Maître Unys"];
+  save.adv.questFrom[followUpKey] = 80;
+  const missingBadge = followUpCard(save);
+  assert.equal(missingBadge.status, "blocked");
+  assert.match(missingBadge.next, /神奥冠军/);
+  assert.equal(missingBadge.progress[0].current, 0);
+});
+
+test("quest：玛纳霏后续优先读取独立基线，孵化进度不受队伍影响", () => {
+  const save = followUpSave();
+  save.adv.questFrom[followUpKey] = 91;
+  save.team = [];
+  const card = followUpCard(save);
+  assert.ok(card);
+  assert.equal(card.status, "conditional");
+  assert.deepEqual(card.progress[0], {
+    key: "egg", label: "孵蛋", current: 99, total: 100, done: false, started: true,
+  });
+  assert.match(card.next, /再孵化 1 颗蛋/);
+  assert.match(card.next, /水路拾取道具/);
+});
+
+test("quest：玛纳霏后续恢复最早的孵化序号，用旧基线兜底", () => {
+  const save = followUpSave();
+  save.mons = [{ uid: "trade", id: 490, ek: 4 }];
+  save.pension.mons = [{ mon: { uid: "daycare", id: 490, egg: true, ek: 95 } }];
+  save.worldOuts = [{ mon: { uid: "outgoing", id: 490, egg: true, ek: 89 } }];
+  save.under = { slots: [{ mons: [{ id: 490, egg: true, ek: 3, lent: true }] }] };
+  save.stats.hatched = 162;
+  const recovered = followUpCard(save);
+  assert.ok(recovered);
+  assert.equal(recovered.progress[0].current, 72);
+  assert.equal(save.adv.questFrom[followUpKey], undefined);
+
+  delete save.worldOuts[0].mon.ek;
+  assert.equal(followUpCard(save).progress[0].current, 85);
+
+  delete save.adv.questFrom["egg:490"];
+  const fresh = followUpCard(save);
+  assert.equal(fresh.progress[0].current, 0);
+  assert.equal(fresh.progress[0].started, true);
+
+  save.adv.questFrom["egg:490"] = 77;
+  delete save.worldOuts;
+  delete save.pension.mons;
+  assert.equal(followUpCard(save).progress[0].current, 0);
+});
+
+test("quest：玛纳霏后续以当前冒险队伍判断，提示到可用水路拾取", () => {
+  const save = followUpSave();
+  save.adv.chapter = 58;
+  save.adv.unlocked = 59;
+  save.mons.push({ uid: "other", id: 130 });
+  save.road = ["other"];
+  const waiting = followUpCard(save);
+  assert.ok(waiting);
+  assert.equal(waiting.status, "conditional");
+  assert.equal(waiting.progress[0].done, true);
+  assert.match(waiting.next, /玛纳霏.*当前队伍/);
+
+  save.road = ["manaphy"];
+  save.team = ["other"];
+  const ready = followUpCard(save);
+  assert.equal(ready.status, "ready");
+  assert.deepEqual(ready.locations.map(({ place, jump }) => [place, jump?.chapter]), [
+    ["220号水路", 58], ["223号水路", 59], ["226号水路", undefined],
+  ]);
+  assert.match(ready.next, /水路拾取道具/);
+  assert.doesNotMatch(ready.next, /培育屋领取/);
+});
+
+test("quest：玛纳霏后续只提示尚未走过的水路道具节点", () => {
+  const save = followUpSave();
+  save.adv.chapter = 58;
+  save.adv.node = 1;
+  save.adv.nodes = [
+    { type: "wild", name: "Chenal 220", loot: { [followUpKey]: { p: 1 } } },
+    { type: "item", name: "Chenal 220", loot: { [followUpKey]: { p: 1 } } },
+  ];
+  assert.match(followUpCard(save).next, /继续前进到220号水路拾取道具/);
+
+  save.adv.node = 2;
+  assert.match(followUpCard(save).next, /重新进入220号水路/);
+});
+
+test("quest：玛纳霏后续孵化槽满仍可拾取，蛋会排队", () => {
+  const save = followUpSave();
+  save.pension.open.eggs = 1;
+  const card = followUpCard(save);
+  assert.equal(card.status, "ready");
+  assert.match(card.next, /水路拾取道具/);
+  assert.ok(card.chips.some((chip) => chip.kind === "pension" && chip.label.includes("领取后自动排队")));
+});
+
+test("quest：玛纳霏后续只拥有异色个体时预告普通蛋，已领取后按存档记录显示", () => {
+  const save = followUpSave();
+  save.mons[0].shiny = true;
+  const plain = followUpCard(save);
+  assert.ok(plain);
+  assert.equal(plain.status, "ready");
+  assert.equal(plain.shiny, false);
+  assert.match(plain.statusReason, /普通/);
+  assert.match(plain.detail, /第二颗蓝色透明的蛋/);
+
+  save.pension.mons = [{ mon: { id: 490, shiny: false } }];
+  const shiny = followUpCard(save);
+  assert.equal(shiny.shiny, true);
+  assert.match(shiny.detail, /第二颗闪闪发光的蛋/);
+
+  save.adv.gifts[followUpKey] = "plain";
+  const claimedPlain = followUpCard(save);
+  assert.equal(claimedPlain.status, "done");
+  assert.equal(claimedPlain.shiny, false);
+  assert.match(claimedPlain.statusReason, /普通/);
+
+  delete save.pension.mons;
+  save.adv.gifts[followUpKey] = true;
+  const claimedShiny = followUpCard(save);
+  assert.equal(claimedShiny.status, "done");
+  assert.equal(claimedShiny.shiny, true);
+  assert.match(claimedShiny.statusReason, /异色/);
+});
+
 test("quest：燃烧虫蛋按晴天 + 合众冠军判定", () => {
   assert.equal(build(makeSave(), { weather: { key: "sun", chapter: 69 } })
     .cards.find((c) => c.id === "egg:636").status, "ready");
@@ -269,15 +416,15 @@ test("quest：燃烧虫蛋按晴天 + 合众冠军判定", () => {
 
 test("quest：缺 adv/stats/pension 不抛异常", () => {
   const model = build({});
-  assert.equal(model.cards.length, 8);
+  assert.equal(model.cards.length, 9);
   assert.ok(model.cards.every((c) => c.status === "blocked"));
 });
 
 test("quest：白天的四组计数", () => {
   const model = build();
-  assert.deepEqual(model.counts, { ready: 1, conditional: 4, blocked: 2, done: 1 });
+  assert.deepEqual(model.counts, { ready: 1, conditional: 4, blocked: 3, done: 1 });
   const night = build(makeSave(), { now: NIGHT });
-  assert.deepEqual(night.counts, { ready: 2, conditional: 3, blocked: 2, done: 1 });
+  assert.deepEqual(night.counts, { ready: 2, conditional: 3, blocked: 3, done: 1 });
 });
 
 test("quest：缺前置带地区，章节未开时 jumpBlocked", () => {

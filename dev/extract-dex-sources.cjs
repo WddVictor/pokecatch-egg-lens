@@ -28,7 +28,7 @@ function children(node) {
   return Object.values(node).flat().filter((value) => value?.type);
 }
 
-// Only look in the lexical blocks that enclose CHAPTERS. Minified aliases are
+// Only look in the lexical blocks that enclose the data. Minified aliases are
 // resolved by their declaration and never evaluated as application code.
 function bindingsAt(node, offset, bindings = new Map()) {
   for (const statement of Array.isArray(node.body) ? node.body : []) {
@@ -81,10 +81,36 @@ function sha256(source) {
   return createHash("sha256").update(source).digest("hex");
 }
 
+function encounterRegistry(bindings, namespace) {
+  const proxy = bindings.get(namespace);
+  if (proxy?.type !== "NewExpression" || proxy.callee.name !== "Proxy") return;
+  const getter = propertyOf(proxy.arguments[1], "get");
+  const key = getter?.params?.[1];
+  if (key?.type !== "Identifier") return;
+
+  // In proxy-based clients, the getter reads registered keys from the backing object.
+  for (const statement of getter.body.body ?? []) {
+    const branch = statement.type === "IfStatement" ? statement.consequent : statement;
+    if (branch.type !== "ReturnStatement") continue;
+    const value = branch.argument;
+    if (value?.type !== "MemberExpression" || !value.computed ||
+        value.property.type !== "Identifier" || value.property.name !== key.name ||
+        value.object.type !== "Identifier") continue;
+    const name = value.object.name;
+    if (propertyOf(bindings.get(name), "ENCOUNTERS")) return name;
+  }
+}
+
 function extractEncounters(client, namespace, literal) {
-  const encounters = literal(extractNode(client, namespace + ".ENCOUNTERS="));
+  const encounterNode = extractNode(client, namespace + ".ENCOUNTERS=");
+  const encounters = literal(encounterNode);
+  const ast = parse(client, acornOptions);
+  const bindings = bindingsAt(ast, encounterNode.start);
+  const registry = encounterRegistry(bindings, namespace);
   for (const match of client.matchAll(/Object\.assign\(\s*([\w$]+)\.ENCOUNTERS\s*,\s*/g)) {
-    if (match[1] !== namespace) continue;
+    const target = match[1];
+    if (target !== namespace && target !== registry) continue;
+    if (bindingsAt(ast, match.index).get(target) !== bindings.get(target)) continue;
     Object.assign(encounters, literal(expression(client, match.index + match[0].length)));
   }
   return encounters;

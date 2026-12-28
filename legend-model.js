@@ -411,24 +411,26 @@
     }
 
     function currentTeam(save = {}, zone, tier) {
-      const byUid = new Map(list(save.mons).filter(usable).map((mon) => [mon.uid, mon]));
+      const byUid = new Map(eligible(save, zone).map(mon => [mon.uid, mon]));
+      const kind = `zone:${zone}`;
+      const { order, away } = teamRules.registeredTeam(save, kind, byUid, teamRulesOf, TEAM_SIZE);
       const warnings = [];
       function resolve(uids) {
         return list(uids).flatMap((uid) => {
           const mon = byUid.get(uid);
-          if (mon && zoneAllowed(save, zone, mon)) return [mon];
+          if (mon) return [mon];
           warnings.push(`${uid} 不可用，已移除`);
           return [];
         });
       }
 
-      const registered = resolve(save.eventTeams?.[`zone:${zone}`]);
+      const registered = resolve(order);
       const link = save.link;
       const side = regionKey(zones.get(Number(zone))?.region) === regionKey(link?.to) ? "to" : "from";
       const adventure = link && side !== link.side ? link.stash?.team : save.team;
       const roster = registered.length ? registered : resolve(adventure);
       const source = registered.length ? "zone" : roster.length ? "adventure" : "none";
-      if (tier === 0) return { team: roster.slice(0, TEAM_SIZE), source, warnings };
+      if (tier === 0) return { team: roster.slice(0, TEAM_SIZE), source, warnings, away };
       const keys = new Set();
       const distinct = [];
       for (const mon of roster) {
@@ -449,7 +451,7 @@
         return false;
       });
       if (team.length > TEAM_SIZE) warnings.push(`队伍超过 ${TEAM_SIZE} 只，已移除超出的成员`);
-      return { team: team.slice(0, TEAM_SIZE), source, warnings };
+      return { team: team.slice(0, TEAM_SIZE), source, warnings, away };
     }
 
     function evaluationSignature(save, zone) {

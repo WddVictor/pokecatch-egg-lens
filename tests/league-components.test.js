@@ -3,6 +3,15 @@ const assert = require("node:assert/strict");
 const { create } = require("../components.js");
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
+test("四天王将灰色登记位与回退出赛的冒险队分别显示", () => {
+  const html = components.leaguePanel({
+    targets: [{ region: "kanto", nextTier: 1, open: true }],
+    currentTeams: { kanto: { source: "adventure", team: [{ uid: "starter", id: 6, level: 100 }],
+      away: [{ mon: { uid: "away", id: 25, level: 100 }, position: 2, reason: "交换中" }] } },
+  });
+  assert.match(html, /当前配队 · 冒险队伍[\s\S]*data-uid="starter"[\s\S]*联盟登记 · 暂离[\s\S]*rec-mon-away[\s\S]*交换中/);
+});
+
 test("league panel：推荐队与填入直接可见，对手完整阵容按需展开", () => {
   const team = { order: ["a"], team: [{ uid: "a", id: 445, level: 100 }], clears: 9, seeds: 10, worstHp: 0.18, mostCommonFurthest: 5 };
   const html = components.leaguePanel({

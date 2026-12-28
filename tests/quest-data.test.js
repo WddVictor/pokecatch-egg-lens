@@ -4,12 +4,12 @@ const data = require("../quest-data.js");
 
 const IDS = [
   "rotom-tv", "rotom-fan", "rotom-wash", "rotom-mow", "rotom-frost", "rotom-heat",
-  "spiritomb", "axew-nest", "red-gyarados", "marowak-ghost", "egg:636", "egg:490",
+  "spiritomb", "axew-nest", "red-gyarados", "marowak-ghost", "egg:636", "egg:490", "egg:490:shiny",
 ];
 
-test("quest-data：12 个白名单条目，普通 static 不出现", () => {
+test("quest-data：13 个白名单条目，普通 static 不出现", () => {
   assert.equal(data.version, 1);
-  assert.equal(data.quests.length, 12);
+  assert.equal(data.quests.length, 13);
   assert.deepEqual(new Set(data.quests.map((q) => q.id)), new Set(IDS));
   for (const quest of data.quests) {
     assert.ok(quest.card, quest.id);
@@ -19,6 +19,21 @@ test("quest-data：12 个白名单条目，普通 static 不出现", () => {
   for (const id of [143, 185, 101]) {
     assert.ok(!data.quests.some((q) => q.species.includes(id)));
   }
+});
+
+test("quest-data：玛纳霏后续任务保留领取路线和两种奖励", () => {
+  const quest = data.quests.find((entry) => entry.id === "egg:490:shiny");
+  assert.ok(quest);
+  assert.deepEqual(quest.species, [490]);
+  assert.deepEqual(quest.requires, { badgeKey: "Maître Sinnoh", eggs: 100, dex: [490], team: [490] });
+  assert.deepEqual(quest.locations, [
+    { chapter: 58, place: "220号水路" },
+    { chapter: 59, place: "223号水路" },
+    { chapter: 65, place: "226号水路" },
+  ]);
+  assert.equal(quest.shiny, true);
+  assert.match(quest.text, /第二颗闪闪发光的蛋/);
+  assert.match(quest.plainText, /第二颗蓝色透明的蛋/);
 });
 
 test("quest-data：形态、嘎啦嘎啦、红暴、任务蛋字段", () => {
@@ -60,13 +75,14 @@ test("提取器支持重命名的章节别名、训练者池和分地区遭遇�
     a.HABITATS={};
     const trainerPool=[659].map(id=>({id,min:2,max:4,w:1}));
     const eggReward={p:1,badge:"Maître Sinnoh",eggs:20,text:"Blue egg"};
+    const followUp={p:1,sure:!0,badge:"Maître Sinnoh",after:490,eggs:100,team:[490],shiny:!0,text:"Sparkling egg",plain:"Second blue egg"};
     a.STORY={CHAPTERS:[{name:"Kalos test",reg:"kalos",steps:[
-      {kind:"route",name:"Test route",wild:2,areas:["xy:test"],pool:trainerPool,loot:{"egg:490":eggReward}}
+      {kind:"route",name:"Test route",wild:2,areas:["xy:test"],pool:trainerPool,loot:{"egg:490":eggReward,"egg:490:shiny":followUp}}
     ]}]};
   `);
   writeFileSync(lang, `
     (window.I18N_DATA=window.I18N_DATA||{})["zh-Hans"]={pokemon:{490:["玛纳霏"]}};
-    (window.I18N=window.I18N||{})["zh-Hans"]={"Test route":"测试道路","Blue egg":"蓝色的蛋"};
+    (window.I18N=window.I18N||{})["zh-Hans"]={"Test route":"测试道路","Blue egg":"蓝色的蛋","Sparkling egg":"异色蛋","Second blue egg":"第二颗蓝色的蛋"};
   `);
   const output = (file) => {
     const module = { exports: {} };
@@ -79,4 +95,11 @@ test("提取器支持重命名的章节别名、训练者池和分地区遭遇�
   const quests = output("../dev/extract-quests.cjs");
   assert.equal(quests.quests[0].requires.eggs, 20);
   assert.equal(quests.quests[0].text, "蓝色的蛋");
+  const quest = quests.quests.find((entry) => entry.id === "egg:490:shiny");
+  assert.ok(quest);
+  assert.deepEqual(JSON.parse(JSON.stringify(quest.requires)), {
+    badgeKey: "Maître Sinnoh", eggs: 100, dex: [490], team: [490],
+  });
+  assert.equal(quest.text, "异色蛋");
+  assert.equal(quest.plainText, "第二颗蓝色的蛋");
 });

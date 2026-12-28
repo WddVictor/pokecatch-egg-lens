@@ -33,6 +33,40 @@ const formInitializers = initializers(client, namespace + ".FORMS=");
 const megaLearn = literal(formInitializers[0], client);
 const formLearn = formInitializers.length >= 3 ? literal(formInitializers[1], client) : {};
 
+function initializerOf(body, name) {
+  return body.flatMap((statement) => statement.declarations || [])
+    .find((declaration) => declaration.id.name === name)?.init;
+}
+
+// Resolve the rule tables by their use in the Game initializer. The bundle's local names change between builds.
+const gameInit = extractNode(client,
+  /(?=function\(\)\s*\{\s*const\s+[\w$]+=[\w$]+\.CONFIG,\s*[\w$]+=\{\};\s*for\(const\s+[\w$]+\s+of\s+[\w$]+\.POKEDEX\))/);
+const game = gameInit.callee || gameInit;
+const gameSource = client.slice(game.start, game.end);
+function learnsetRule(reference, description, unwrap = (node) => node) {
+  const name = reference.exec(gameSource)?.[1];
+  const node = name && initializerOf(game.body.body, name);
+  if (!node) throw new Error("Missing Game learnset rule: " + description);
+  return literal(unwrap(node), client);
+}
+
+const addedLearn = learnsetRule(
+  /Object\.entries\(\s*([\w$]+)\s*\)\s*\)\s*[\w$]+\[[\w$]+\]\s*&&\s*\(\s*[\w$]+\[[\w$]+\]\.learn\s*=\s*\[\.\.\./,
+  "added direct moves");
+const omittedLearn = learnsetRule(/\.learn\.filter\(\s*[\w$]+\s*=>\s*!\s*([\w$]+)\[[\w$]+\.id\]\?\.includes\(/,
+  "omitted moves");
+const protectedLearn = learnsetRule(/\.size\s*>\s*1\s*&&\s*!\s*([\w$]+)\[[\w$]+\.id\]\?\.includes\(/,
+  "protected moves");
+const forcedLevels = learnsetRule(/Object\.entries\(\s*([\w$]+)\[[\w$]+\.id\]\s*\|\|\s*\1\[[\w$]+\.mega\b/,
+  "fixed move levels");
+const inheritFinalLearn = new Set(learnsetRule(
+  /([\w$]+)\.has\([\w$]+\.id\)\s*&&\s*[\w$]+\[[\w$]+\.id\]\s*&&\s*[^;]+?\?\.learnAll\b/,
+  "finalized parent learnsets", (node) => node.arguments[0]));
+
+const statusBody = extractNode(client, namespace + ".STATUS=").callee.body.body;
+const statusExports = statusBody.findLast((statement) => statement.type === "ReturnStatement").argument;
+const statusMoves = literal(initializerOf(statusBody, property(statusExports, "MOVES").name), client);
+
 const story = extractNode(client, namespace + ".STORY=");
 const regions = literal(property(story, "REGIONS"), client).filter((region) => region.dex);
 const chapters = property(story, "CHAPTERS").elements.map((chapter, index) => {
@@ -279,6 +313,11 @@ function familyEntries(baseId) {
   ].filter(Boolean);
 }
 
+for (const [id, additions] of Object.entries(addedLearn)) {
+  const entry = pokemon.get(Number(id));
+  if (entry) entry.learn = [...entry.learn, ...additions.filter(([, key]) => moves[key])];
+}
+
 for (const entry of familyEntries(671)) {
   entry.learn = (entry.learn || []).filter(([, key]) => key !== "moonblast");
 }
@@ -303,6 +342,8 @@ function movePower(key, mon) {
 const learnPower = (key) => config.movePowerOverrides[key] ?? movePower(key, { learn: true });
 const usableMove = (key) =>
   learnPower(key) > 0 && config.movePowerOverrides[key] == null && !config.moveBlacklist.includes(key);
+const countsForProgression = (key) =>
+  !config.moveBlacklist.includes(key) && (learnPower(key) > 0 || !!statusMoves[key]);
 
 const prevo = {};
 for (const [from, entries] of Object.entries(evolutions)) {
@@ -310,10 +351,6 @@ for (const [from, entries] of Object.entries(evolutions)) {
 }
 for (const [from, entries] of Object.entries({ 137: [233], 233: [474] })) {
   for (const to of entries) prevo[to] ??= { from: Number(from), family: true };
-}
-
-function baseOf(id) {
-  return pokemon.get(id)?.base ?? id;
 }
 
 const formsById = new Map(forms.map((form) => [form.id, form]));
@@ -342,27 +379,34 @@ function moveLevel(key) {
     : 0;
 }
 
+function familyRoot(id) {
+  const parent = prevo[id];
+  return parent && pokemon.has(parent.from) ? familyRoot(parent.from) : id;
+}
+
 const moveUsers = {};
 for (const entry of pokemon.values()) {
   for (const [, key] of entry.learn || []) {
-    (moveUsers[key] ??= new Set()).add(baseOf(entry.id));
+    (moveUsers[key] ??= new Set()).add(familyRoot(formBaseOf(entry.id)));
   }
 }
 
-for (const entry of pokemon.values()) {
+function buildLearnAll(entry) {
   const weight = (key) => learnPower(key) * ((moves[key]?.cat === "phys") ? entry.stats.atk : entry.stats.spa);
   const learned = (entry.learn || [])
-    .filter(([, key]) => !({ 475: ["feint", "fury-cutter", "false-swipe"] })[entry.id]?.includes(key))
+    .filter(([, key]) => !omittedLearn[entry.id]?.includes(key))
     .map(([level, key]) => [level, key, entry.id]);
   const seen = new Set((entry.learn || []).map(([, key]) => key));
   const inheritFromBase = entry.mega || (!prevo[entry.id] && !formLearn[entry.id]);
-  for (let id = inheritFromBase ? formBaseOf(entry.id) : entry.id, parent;
-    (parent = prevo[id]) && pokemon.has(parent.from);
-    id = parent.from) {
-    for (const [level, key] of pokemon.get(parent.from).learn || []) {
-      if (!seen.has(key) && entry.id !== 475) {
-        seen.add(key);
-        learned.push([level, key, parent.from]);
+  if (!inheritFinalLearn.has(entry.id)) {
+    for (let id = inheritFromBase ? formBaseOf(entry.id) : entry.id, parent;
+      (parent = prevo[id]) && pokemon.has(parent.from);
+      id = parent.from) {
+      for (const [level, key] of pokemon.get(parent.from).learn || []) {
+        if (!seen.has(key)) {
+          seen.add(key);
+          learned.push([level, key, parent.from]);
+        }
       }
     }
   }
@@ -380,7 +424,6 @@ for (const entry of pokemon.values()) {
     if (!usableMove(row[1])) continue;
     (byType[moves[row[1]].type] ??= []).push(row);
   }
-  const special = { 379: ["iron-head"], 480: ["mystical-power"], 481: ["mystical-power"], 482: ["mystical-power"] };
   for (const rows of Object.values(byType)) {
     const kept = [];
     let previous = 0;
@@ -389,7 +432,7 @@ for (const entry of pokemon.values()) {
       if (weight(row[1]) > previous) {
         previous = weight(row[1]);
         kept.push(row);
-      } else if (moveUsers[row[1]]?.size > 1 && !special[entry.id]?.includes(row[1])) {
+      } else if (moveUsers[row[1]]?.size > 1 && !protectedLearn[entry.id]?.includes(row[1])) {
         excluded.add(row);
       } else {
         const index = kept.findIndex((item) => weight(item[1]) > weight(row[1]));
@@ -422,7 +465,9 @@ for (const entry of pokemon.values()) {
   for (const row of learned) row[0] = Math.max(row[0], moveLevel(row[1]));
 
   const allowed = learned.filter((row) => !excluded.has(row));
-  const damaging = allowed.filter((row) => learnPower(row[1]) > 0);
+  // All allowed rows are emitted. Only battle-usable moves affect level spacing.
+  const progression = allowed.filter(([, key]) => countsForProgression(key));
+  const damaging = progression.filter(([, key]) => learnPower(key) > 0);
   let previous = 0;
   for (const row of [...damaging].sort((a, b) =>
     a[0] - b[0] || originalLevel.get(a) - originalLevel.get(b) || weight(a[1]) - weight(b[1]))) {
@@ -435,7 +480,7 @@ for (const entry of pokemon.values()) {
     [...rows].sort((a, b) => weight(a[1]) - weight(b[1]) || a[0] - b[0])
       .forEach((row, index) => { row[0] = levels[index]; });
   }
-  const ordered = allowed
+  const ordered = progression
     .sort((a, b) => a[0] - b[0] || (learnPower(b[1]) > 0) - (learnPower(a[1]) > 0) ||
       weight(a[1]) - weight(b[1]));
   const [step, extra] = config.moveStep;
@@ -458,13 +503,35 @@ for (const entry of pokemon.values()) {
   });
   let previousLevel = 0;
   ordered.forEach((row, index) => {
-    if (learnPower(row[1]) > 0 && previousLevel && row[0] > previousLevel + config.moveGapMax) {
+    if (learnPower(row[1]) <= 0) return;
+    if (previousLevel && row[0] > previousLevel + config.moveGapMax) {
       row[0] = Math.max(index ? ordered[index - 1][0] + Math.min(step, row[0] - ordered[index - 1][0]) : 0,
         previousLevel + config.moveGapMax);
     }
     previousLevel = row[0];
   });
-  entry.learnAll = ordered.sort((a, b) => a[0] - b[0]);
+
+  if (inheritFinalLearn.has(entry.id) && prevo[entry.id]) {
+    const parent = pokemon.get(prevo[entry.id].from);
+    if (parent) {
+      parent.learnAll ??= buildLearnAll(parent);
+      const own = new Set(allowed.map(([, key]) => key));
+      allowed.push(...parent.learnAll.filter(([, key]) => !own.has(key)).map((row) => [...row]));
+    }
+  }
+
+  // Apply fixed levels after progression. Mega forms receive missing moves at the fixed level.
+  const overrides = forcedLevels[entry.id] || (entry.mega && forcedLevels[formBaseOf(entry.id)]) || {};
+  for (const [key, level] of Object.entries(overrides)) {
+    const row = allowed.find(([, move]) => move === key);
+    if (!row) allowed.push([level, key, entry.id]);
+    else if (!entry.mega) row[0] = level;
+  }
+  return allowed.sort((a, b) => a[0] - b[0]);
+}
+
+for (const entry of pokemon.values()) {
+  entry.learnAll ??= buildLearnAll(entry);
 }
 
 const output = {

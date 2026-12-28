@@ -934,6 +934,9 @@ progress.quest-bar::-webkit-progress-value{background:var(--gold);border-radius:
 .rec-order,.rec-mon img{grid-row:1/3}
 .rec-order{color:#d2bc8f;text-align:center;font-size:10.5px;font-variant-numeric:tabular-nums}
 .rec-mon img{width:26px;height:26px;object-fit:contain;image-rendering:pixelated}
+.rec-mon-away{color:var(--dim);background:#252832}
+.rec-mon-away img{filter:grayscale(1)}
+.rec-mon-away .rec-order{color:var(--dim)}
 .rec-name{min-width:0;overflow-wrap:anywhere;font-size:11px;line-height:1.3;font-weight:600}
 .rec-lv{color:var(--dim);font-size:10px;white-space:nowrap}
 .legend-view,.legend-body{display:grid;gap:6px;min-width:0}

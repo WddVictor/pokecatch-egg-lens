@@ -4322,6 +4322,7 @@
         jobs: teamJobCenter.snapshot().jobs,
         megaAnnouncement: snapshot.settings?.region === "mega" ? readMegaRaidAnnouncement() : null,
         targets: snapshot.targets,
+        currentTeamOf: (zone, tier) => legendModel.currentTeam(save, zone, tier),
         fillState: (target, tier, order) => ({ block: legendModel.legendFillBlock(save, target.zone, tier, order, target) }),
         nameOf: id => self.PokecatchBattleData.pokemon[id]?.name || engine.nameOf(id) };
     } else if (recommendTab === "league") {
@@ -6600,13 +6601,15 @@
       // members live outside the box and must not become recommendation candidates.
       const borrowed = order.map(uid => self.PokecatchUndergroundRequest.borrowedMember(save, uid)).filter(Boolean);
       const rosterSave = borrowed.length ? { ...save, mons: [...(save.mons || []), ...borrowed] } : save;
-      const { team, source } = isLegend ? legendModel.currentTeam(rosterSave, Number(id), tier)
+      const { team, source, away = [] } = isLegend ? legendModel.currentTeam(rosterSave, Number(id), tier)
         : leagueModel.currentTeam(rosterSave, id);
-      if (order.length && (!team.length || source === "adventure" || new Set(order).size !== order.length)) {
+      const registeredOrder = order.filter(uid => !away.some(({ mon }) => mon.uid === uid));
+      if (registeredOrder.length && (!team.length || source === "adventure" || new Set(registeredOrder).size !== registeredOrder.length)) {
         return ["助手模拟", "无法核对队员，请重新选队"];
       }
       if (!team.length) return null;
-      if (!nativeTeams.rosterMatches(anchor, order.length ? team : [])) return ["助手模拟", "正在同步队伍"];
+      const hasRegistration = registeredOrder.length || source === "zone" || source === "league";
+      if (!nativeTeams.rosterMatches(anchor, hasRegistration ? team : [])) return ["助手模拟", "正在同步队伍"];
       const build = gameBuild();
       if (!build) return ["助手模拟", "未识别到游戏版本，请刷新游戏页"];
       const snapshot = isLegend ? (legend ??= legendController.updateSave(save)) : (league ??= leagueController.updateSave(save));

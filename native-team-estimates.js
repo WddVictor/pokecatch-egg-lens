@@ -53,10 +53,11 @@
   function rosterMatches(anchor, team) {
     const images = [...anchor.querySelectorAll("img[data-id]")];
     if (images.length) {
-      return images.length === team.length && images.every((image, i) => Number(image.dataset.id) === team[i].id);
+      const active = images.filter(image => !image.closest(".lz-away"));
+      return active.length === team.length && active.every((image, i) => Number(image.dataset.id) === team[i].id);
     }
     if (anchor.querySelectorAll(".lz-mon").length) {
-      return anchor.querySelectorAll(".lz-mon:not(.free)").length === team.length;
+      return anchor.querySelectorAll(".lz-mon:not(.free, .lz-away)").length === team.length;
     }
     return !team.length && anchor.children?.length === 6
       && [...anchor.children].every(slot => slot.textContent.trim() === "+");

@@ -74,6 +74,21 @@ test("link sides filter eligible members and select the appropriate adventure te
   assert.deepEqual(input, snapshot);
 });
 
+test("登记仅有忙碌队员时模拟冒险队，登记占位仍显示", () => {
+  const model = create({ data });
+  const busy = mon(130, "busy");
+  const input = save({
+    eventTeams: { "league:kanto": [busy.uid] },
+    tradeOut: { mon: busy },
+  });
+  const current = model.currentTeam(input, "kanto");
+  assert.equal(current.source, "adventure");
+  assert.deepEqual(current.team.map(member => member.uid), ["a", "b"]);
+  assert.deepEqual(current.away, [{ mon: busy, position: 0, reason: "交换中" }]);
+  assert.deepEqual(current.warnings, []);
+  assert.match(model.leagueFillBlock(input, "kanto", 1, ["a", busy.uid]), /不可用/);
+});
+
 test("fill allows any simulated tier when the native registration is open", () => {
   const model = create({ data });
   const input = save({ mons: [...save().mons, mon(250, "legend"), mon(150, "legend2"), mon(445, "duplicate")] });

@@ -5,6 +5,23 @@ const { create: createLegendController } = require("../legend-controller.js");
 
 const components = create({ formatRemain: () => "", formatClock: () => "", formatWeekdayTime: () => "" });
 
+test("传说当前队在计算前就显示灰色登记位置，计算结果只数可出战成员", () => {
+  const active = { uid: "starter", id: 6, level: 100 };
+  const away = { mon: { uid: "away", id: 25, level: 100 }, position: 0, reason: "培育屋" };
+  const model = {
+    targets: [{ zone: 250, boss: 250, name: "凤王", nextTier: 1 }],
+    currentTeamOf: () => ({ source: "zone", team: [active], away: [away], warnings: [] }),
+  };
+  const pending = components.legendPanel(model);
+  assert.match(pending, /当前配队 · 区域登记<\/b><em>1\/6/);
+  assert.match(pending, /data-mon-detail="25"[^>]*class="rec-mon rec-mon-away"[\s\S]*培育屋[\s\S]*data-uid="starter"/);
+  const html = components.legendPanel({ ...model, results: {
+    250: { tier: 1, current: { team: [active], source: "zone", order: [active.uid], wins: 8, seeds: 10, worstHp: 0.4 } },
+  } });
+  assert.match(html, /8\/10/);
+  assert.doesNotMatch(html, /data-legend-team="current"/);
+});
+
 test("legend panel：推荐队与填入直接可见，当前队评估按需展开", () => {
   const html = components.legendPanel({
     tab: "legend", status: "ready", at: 1, stale: false,

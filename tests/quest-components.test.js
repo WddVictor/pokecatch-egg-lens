@@ -92,3 +92,30 @@ test("quest components：异色只作为 chip 出现，卡片不复用 quest-bad
   assert.equal((html.match(/异色/g) || []).length, 1);
   assert.doesNotMatch(html, /class="quest-badge"/);
 });
+
+test("quest components：玛纳霏后续显示领取水路和已领取的蛋", () => {
+  const { create } = require("../quest.js");
+  const quest = create({
+    questData: require("../quest-data.js"),
+    chapters: require("../dex-source-data.js").chapters,
+  });
+  const key = "egg:490:shiny";
+  const save = {
+    adv: { chapter: 65, unlocked: 65, badges: ["Maître Sinnoh"], gifts: {}, questFrom: { [key]: 20 } },
+    mons: [{ id: 490, uid: "manaphy", shiny: true }],
+    road: ["manaphy"],
+    dex: { 490: { caught: 1, shiny: true } },
+    stats: { hatched: 120 },
+  };
+  const render = () => comp.questChecklist(model(quest.build(save).cards.filter((entry) => entry.id === key)));
+  const ready = render();
+  assert.match(ready, /data-id="egg:490:shiny" data-status="ready"/);
+  assert.match(ready, /水路拾取道具/);
+  for (const chapter of [58, 59, 65]) assert.match(ready, new RegExp('data-ch="' + chapter + '"'));
+
+  save.adv.gifts[key] = "plain";
+  const done = render();
+  assert.match(done, /data-id="egg:490:shiny" data-status="done"/);
+  assert.match(done, /已领取普通玛纳霏蛋/);
+  assert.doesNotMatch(done, /异色/);
+});

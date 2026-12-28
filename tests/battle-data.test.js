@@ -1,6 +1,100 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { runInNewContext } = require("node:vm");
 const data = require("../battle-data.js");
+
+test("battle extractor applies runtime learnset rules to a synthetic client", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pokecatch-battle-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const client = join(dir, "app.js");
+  const language = join(dir, "lang.js");
+  writeFileSync(client, `
+    out.POKEDEX=[{id:901,name:"Fixture",types:["normal"],stats:{atk:10,spa:10},
+      learn:[[1,"tap"],[2,"display-only"],[2,"guard"],[3,"retime"],[20,"skip"],[25,"locked"]]}];
+    out.FORMS=function(){const mega={}, own={}, forms=[{id:90101,base:901,mega:true}];return forms;}();
+    out.KALOS={forms:[],megas:[]};
+    out.EVOLUTIONS={};
+    out.SPECIALS=function(){const list=[];return list;}();
+    out.HABITATS={};
+    out.MOVES={tap:{type:"normal",power:30,cat:"phys"},retime:{type:"ice",power:90,cat:"phys"},
+      coverage:{type:"fighting",power:90,cat:"phys"},locked:{type:"ghost",power:90,cat:"phys"},
+      "display-only":{power:0},guard:{power:0},skip:{power:0}};
+    out.TYPE_CHART={};
+    out.STATUS=function(){const effects={guard:["guard",100],skip:["sleep",100]};return {MOVES:effects};}();
+    out.STORY={REGIONS:[],CHAPTERS:[]};
+    out.CONFIG={SPIKY_PICHU:0,FLIP_EVOLUTIONS:{},SHINY_DEX:{},ONLINE_TRADE:{QUEST:[]},CANDY_RUN:{},BLOC_BOSS:{},
+      CELLS:{},MEGA_RAID:{},ELITE:{TIERS:[],REWARDS:{},HURT:{},RESIST:{},OVER:{},BASE:{},HP:{},POWER:{},
+      LEGENDS:[],ITEMS:{},LEAGUE:{},CHROMA:{}},LEGEND_ZONE:{RAGE:1,BURST:1,COUNTER:1,HP:1,POWER:1},
+      TASTES:{MAX:1},TEAM_APART:[],ACC_CURVE:[0,100,100],MULTI_HIT:{},MULTI_HIT_ODDS:[],MOVE_BLACKLIST:["locked"],
+      MOVE_POWER_OVERRIDES:{},SIGNATURE_POWER:{},MOVE_LEVELS:[[1000,1]],MOVE_STEP:[4,4],MOVE_RECHARGE:[],
+      RANK_STAT:1,RANK_MAX:5,MAX_LEVEL:100,ENEMY_HP_PER_ALLY:1,SHINY_STAT_BONUS:1,HP_LEVEL_SCALE:1,
+      HP_LEVEL_MAX:1,HP_BOOST:1,MOVE_FLOOR_FROM:1000,MOVE_GAP_MAX:99};
+    (function(){const engine=registry.CONFIG, dex={};for(const mon of registry.POKEDEX)dex[mon.id]=mon;
+      const additions={};for(const [id,extra] of Object.entries(additions))dex[id]&&(dex[id].learn=[...dex[id].learn,...extra]);
+      const protectedMoves={}, previous=new Set([]), omitted={901:["skip"]},
+        levels={901:{retime:22,coverage:12}};
+      const learn=mon=>{
+        const rows=mon.learn.filter(row=>!omitted[mon.id]?.includes(row[1]));
+        for(const row of rows) if(users[row[1]].size>1&&!protectedMoves[mon.id]?.includes(row[1])) rows.pop();
+        const from=previous.has(mon.id)&&parents[mon.id]&&dex[parents[mon.id].from]?.learnAll;
+        for(const [key,level] of Object.entries(levels[mon.id]||levels[mon.mega?registry.FORMS?.baseOf?.(mon.id):0]||{})) {}
+        return rows;
+      };
+      for(const mon of registry.POKEDEX) Object.defineProperty(mon,"learnAll",{get:()=>learn(mon)});
+      out.Game={DEX:dex};
+    })();
+    (function(){const game=()=>out.Game,door=key=>({cond:{kind:"door",key:key}}),zones=[{id:1}],roam=[{roam:!0}],mega=[{mega:!0}],adjust={1:[[1]]},chroma={1:[1]};
+      out.LegendZones={ZONES:zones,ROAM_ZONES:roam,MEGA_ZONES:mega,ELITE_ADJ:adjust,ELITE_CHROMA:chroma};})();
+    out.MegaRaid=function(){const first=1,bosses=[1],weekday=2,format=new Intl.DateTimeFormat("en-CA",{timeZone:"UTC"}),
+      start=Date.parse("2026-01-01");return {BOSSES:bosses};}();
+    out.Noel=function(){};
+  `);
+  writeFileSync(language, '(window.I18N_DATA=window.I18N_DATA||{})["zh-Hans"]={};(window.I18N=window.I18N||{})["zh-Hans"]={};');
+  const script = execFileSync(process.execPath, ["--expose-internals", require.resolve("../dev/extract-battle-data.cjs"),
+    client, language], { encoding: "utf8" });
+  const module = { exports: {} };
+  runInNewContext(script, { module });
+  const { pokemon } = JSON.parse(JSON.stringify(module.exports));
+  assert.deepEqual(pokemon[901].learnAll, [
+    [1, "tap", 901], [2, "display-only", 901], [5, "guard", 901], [12, "coverage", 901],
+    [22, "retime", 901], [25, "locked", 901],
+  ]);
+  assert.ok(pokemon[901].learn.some(([, key]) => key === "skip"));
+  assert.deepEqual(pokemon[90101].learnAll.filter(([, key]) => ["coverage", "retime"].includes(key)),
+    [[9, "retime", 90101], [12, "coverage", 90101]]);
+});
+
+test("battle-data uses the pinned client's learnset exceptions and levels", () => {
+  const expected = {
+    99: { "hammer-arm": 52, crabhammer: 62 },
+    110: { "heat-wave": 55 },
+    389: { "leaf-storm": 70, "wood-hammer": 75 },
+    468: { "aura-sphere": 40, "air-slash": 50 },
+    475: { "psycho-cut": 42, "brick-break": 46, "leaf-blade": 50, "zen-headbutt": 54, "future-sight": 58 },
+    491: { "dark-void": 28, hypnosis: undefined },
+    503: { megahorn: 75 },
+    579: { "future-sight": 60, "hammer-arm": 68 },
+    74751: { "leaf-blade": 50, "brick-break": 70, "zen-headbutt": 74 },
+  };
+  for (const [id, moves] of Object.entries(expected)) {
+    const levels = new Map(data.pokemon[id].learnAll.map(([level, key]) => [key, level]));
+    for (const [move, level] of Object.entries(moves)) {
+      assert.equal(levels.get(move), level, `species ${id} learns ${move}`);
+    }
+  }
+  assert.deepEqual(data.pokemon[475].learnAll.find(([, key]) => key === "future-sight"), [58, "future-sight", 281]);
+});
+
+test("activity move selection uses Togekiss's Aura Sphere starting at level 40", () => {
+  const battle = require("../battle-model.js").create(data);
+  const targetTypes = ["rock", "steel"];
+  assert.notEqual(battle.bestMoveAgainst({ id: 468, level: 39 }, targetTypes).key, "aura-sphere");
+  assert.equal(battle.bestMoveAgainst({ id: 468, level: 40 }, targetTypes).key, "aura-sphere");
+});
 
 test("battle-data：精英联盟成员、完成判定与阶级常量完整", () => {
   const regions = data.league?.regions || {};

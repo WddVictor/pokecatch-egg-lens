@@ -54,7 +54,7 @@ test("keyboard Cancel and row summary keep focus across streamed legend frames",
   const content = source("content.js");
   const render = content.slice(content.indexOf("function renderRecommend(save,"), content.indexOf("function openGameTab("));
   const cancel = content.slice(content.indexOf('const teamCancel = target.closest'), content.indexOf('const recTab = target.closest'));
-  await evaluate(`${source("components.js")}\n${source("legend-controller.js")}\n${source("team-job-center.js")}
+  await evaluate(`${source("battle-data.js")}\n${source("team-rules.js")}\n${source("save-signature.js")}\n${source("legend-model.js")}\n${source("components.js")}\n${source("legend-controller.js")}\n${source("team-job-center.js")}
     document.head.innerHTML = '<meta http-equiv="Content-Security-Policy" content="img-src data:">';
     const shadow = document.body.attachShadow({mode: 'open'});
     shadow.innerHTML = '<div class="recommend-slot"></div>';
@@ -62,6 +62,7 @@ test("keyboard Cancel and row summary keep focus across streamed legend frames",
     const recommendPositions = new Map();
     let lastRecommendHtml = '', publish, signal;
     const components = PokecatchEggComponents.create({formatClock: () => ''});
+    const legendModel = PokecatchLegendModel.create({data: PokecatchBattleData});
     const stopRecommendSpinner = () => {}, updateTeamActivity = () => {}, legendPanelOpen = () => true;
     const renderLegendIfOpen = () => renderRecommend(save);
     const legendController = PokecatchLegendController.create({signature: () => '', onChange: renderLegendIfOpen,

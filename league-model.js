@@ -57,7 +57,8 @@
     function currentTeam(save = {}, region) {
       const byUid = new Map(eligible(save, region).map((mon) => [mon.uid, mon]));
       const active = save.adv?.league?.reg === region;
-      const registered = list(save.eventTeams?.[`league:${region}`]);
+      const kind = `league:${region}`;
+      const { order: registered, away } = teamRules.registeredTeam(save, kind, byUid, rules, TEAM_SIZE);
       const side = regionKey(region) === regionKey(save.link?.to) ? "to" : "from";
       const adventure = save.link && side !== save.link.side ? save.link.stash?.team : save.team;
       const roster = active ? list(save.adv.league.team) : registered.length ? registered : list(adventure);
@@ -89,7 +90,7 @@
       });
       if (team.length > TEAM_SIZE) warnings.push(`队伍超过 ${TEAM_SIZE} 只，已移除超出的成员`);
       const source = active ? "active" : registered.length ? "league" : team.length ? "adventure" : "none";
-      return { team: team.slice(0, TEAM_SIZE), source, warnings };
+      return { team: team.slice(0, TEAM_SIZE), source, warnings, away };
     }
 
     function leagueFillBlock(save, region, tier, order, target = save && targets(save).find(row => row.region === region)) {

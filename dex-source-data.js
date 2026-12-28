@@ -303,6 +303,7 @@
     {"chapter":70,"place":"4号道路（北）","members":{"551":{"base":1,"sand":1},"554":{"base":1,"sun":1},"559":{"base":1,"summer":1},"592":{"base":1}}},
     {"chapter":70,"place":"16号道路","members":{"510":{"base":1},"568":{"base":1},"572":{"base":1,"winter":1},"574":{"base":1,"day":0},"577":{"base":1,"night":0}}},
     {"chapter":70,"place":"5号道路","members":{"510":{"base":1},"568":{"base":1},"572":{"base":1,"winter":1},"574":{"base":1,"day":0},"577":{"base":1,"night":0},"595":{"storm":1}}},
+    {"chapter":71,"place":"帆巴吊桥","members":{"580":{"base":1}}},
     {"chapter":71,"place":"冷冻仓库","members":{"507":{"base":1},"532":{"base":1},"572":{"base":1},"582":{"base":1}}},
     {"chapter":72,"place":"6号道路","members":{"520":{"base":1},"535":{"rain":1},"541":{"base":1,"spring":1},"550":{"base":1,"day":0},"582":{"base":1,"winter":1},"585":{"spring":1},"588":{"base":1,"autumn":1},"590":{"base":1,"autumn":1},"602":{"storm":1},"55001":{"base":1,"night":0}}},
     {"chapter":72,"place":"6号道路（北）","members":{"520":{"base":1},"535":{"rain":1},"541":{"base":1,"spring":1},"550":{"base":1,"day":0},"582":{"base":1,"winter":1},"585":{"spring":1},"588":{"base":1,"autumn":1},"590":{"base":1,"autumn":1},"602":{"storm":1},"55001":{"base":1,"night":0}}},

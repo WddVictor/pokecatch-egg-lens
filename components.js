@@ -1293,13 +1293,24 @@
         + `<summary>${titleHtml || esc(title)}</summary>${body}</details>`;
     }
 
-    function recommendTeamGrid(team, nameOf) {
-      return `<div class="rec-grid">${(team || []).map((mon, index) => pokemonButton(mon, `
-          <b class="rec-order">${index + 1}</b>
+    function recommendTeamGrid(team, nameOf, away = []) {
+      const members = (team || []).map(mon => ({ mon }));
+      for (const member of away) members.splice(Math.min(member.position, members.length), 0, member);
+      return `<div class="rec-grid">${members.map(({ mon, position, reason }, index) => pokemonButton(reason ? { id: mon.id } : mon, `
+          <b class="rec-order">${(team?.length ? index : position ?? index) + 1}</b>
           <img src="${esc(assetUrl(mon.shiny ? "shiny" : "mon", mon.id))}" alt="">
           <span class="rec-name">${esc(mon.name || nameOf?.(mon.id) || `#${mon.id}`)}</span>
-          <small class="rec-lv">Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}</small>
-        `, "rec-mon", [mon.reason, `Lv.${mon.level}`, mon.rank ? `${mon.rank}阶` : ""].filter(Boolean).join(" · "))).join("")}</div>`;
+          <small class="rec-lv">${reason ? esc(reason) : `Lv.${esc(mon.level)}${mon.rank ? ` · ${esc(mon.rank)}阶` : ""}`}</small>
+        `, reason ? "rec-mon rec-mon-away" : "rec-mon", [reason || mon.reason, `Lv.${mon.level}`, mon.rank ? `${mon.rank}阶` : ""].filter(Boolean).join(" · "))).join("")}</div>`;
+    }
+
+    function awayRegistration(away, nameOf, label) {
+      return away.length ? `<div class="legend-team"><div class="rec-subhead"><b>${label} · 暂离</b></div>${recommendTeamGrid([], nameOf, away)}</div>` : "";
+    }
+
+    function matchesCurrentTeam(entry, roster, source) {
+      return Boolean(roster.length && entry?.source === source && entry?.order?.length === roster.length
+        && roster.every((mon, index) => mon.uid === entry.order[index]));
     }
 
     function recommendRefresh(busy, stale, label, animate = true, unavailable = false) {
@@ -1403,7 +1414,7 @@
 
     function legendPanel(model) {
       const { status, targets = [], regionNames = {}, nameOf, settings, at, stale, staleParts = [], error,
-        progress, fillState, staleTeamsByTier = {}, jobs = [], training, megaAnnouncement } = model;
+        progress, fillState, staleTeamsByTier = {}, jobs = [], training, megaAnnouncement, currentTeamOf } = model;
       const busy = status === "computing";
       const running = runningTeamJob(jobs, "legend", training);
       const disabled = busy || running ? " disabled" : "";
@@ -1450,13 +1461,19 @@
           const byUid = new Map(members.map(mon => [mon.uid, mon]));
           const ordered = entry.order ? entry.order.map(uid => byUid.get(uid)).filter(Boolean) : members;
           const count = `${ordered.length}/6`;
-          const showFill = Boolean(ordered.length) && (key !== "current" || entry.source === "adventure");
+          const hasMetrics = key !== "current" || Number.isInteger(entry.seeds);
+          const showFill = Boolean(ordered.length) && (key !== "current" || (hasMetrics && entry.source === "adventure"));
           const state = showFill ? fillState?.(target, tier, entry.order ?? ordered.map(mon => mon.uid)) : null;
-          return `<div class="legend-team"${key !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b><span>${previous && key !== "current" ? "需重新计算评分" : legendMetrics(entry)}</span><em>${count}</em>`
+          const metrics = hasMetrics ? `<span>${previous && key !== "current" ? "需重新计算评分" : legendMetrics(entry)}</span>` : "";
+          return `<div class="legend-team"${key !== "current" ? ' data-team-result="recommended"' : ""}><div class="rec-subhead"><b>${label}</b>${metrics}<em>${count}</em>`
             + (showFill ? teamActionGroup([registeredTeamButton("legend", zoneKey, tier, key, disabled, state)]) : "")
-            + `</div>${state?.block ? `<p class="rec-target-message">${esc(state.block)}</p>` : ""}${recommendTeamGrid(ordered, nameOf)}</div>`;
+            + `</div>${state?.block ? `<p class="rec-target-message">${esc(state.block)}</p>` : ""}${recommendTeamGrid(ordered, nameOf, entry.source === "zone" && key === "current" ? entry.away : undefined)}</div>`;
         };
-        const current = result?.current;
+        const live = currentTeamOf?.(zone, tier);
+        const evaluated = result?.current;
+        const matchesRoster = live && matchesCurrentTeam(evaluated, live.team, live.source);
+        const current = live ? (live.team.length ? { ...(matchesRoster ? evaluated : {}), ...live } : null) : evaluated;
+        const warnings = live?.warnings ?? result?.warnings ?? [];
         const source = { zone: " · 区域登记", adventure: " · 冒险队伍" }[current?.source] || "";
         const mapLink = registeredMapButton(`zone:${zoneKey}`, mega ? "前往团体战" : "前往地图");
         const controls = '<div class="legend-controls">'
@@ -1474,7 +1491,8 @@
             + `<div class="legend-controls"><button type="button" data-legend-evaluate="${zoneKey}"${disabled}>计算当前队</button></div>`
             + (current ? teamHtml(current, "current", `当前配队${source}`)
               : `<div class="rec-state">${current === null ? "无可用的当前配队" : "暂无当前配队结果"}</div>`)
-            + (result?.warnings?.length ? `<ul class="rec-warnings">${result.warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
+            + (live && live.source !== "zone" ? awayRegistration(live.away ?? [], nameOf, "区域登记") : "")
+            + (warnings.length ? `<ul class="rec-warnings">${warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
             + "</div>",
         });
         const attrs = targetAttributes([name, target.baseName, target.zoneName, regionNames[target.region], target.region,
@@ -1549,10 +1567,9 @@
         const previous = !result?.teams && result?.previousTeams?.length;
         const teams = (result?.teams ?? result?.previousTeams ?? []).slice(0, candidates);
         const active = region === activeRegion;
-        const { team: roster = [], source, warnings = [] } = currentTeams[region] || {};
+        const { team: roster = [], source, warnings = [], away = [] } = currentTeams[region] || {};
         const evaluated = result?.current;
-        const matchesRoster = roster.length > 0 && evaluated && evaluated.source === source
-          && evaluated.order?.length === roster.length && roster.every((mon, index) => mon.uid === evaluated.order[index]);
+        const matchesRoster = matchesCurrentTeam(evaluated, roster, source);
         const metrics = entry => {
           const failedMember = members[entry.mostCommonFurthest - 1];
           const failure = failedMember?.champion ? "冠军" : `第 ${entry.mostCommonFurthest} 位`;
@@ -1577,10 +1594,10 @@
           + `<em>${roster.length}/6</em>`
           + (matchesRoster && !active
             ? teamActionGroup([registeredTeamButton("league", key, tier, "current", disabled, fillState?.(target, tier, evaluated.order))]) : "") + "</div>"
-          + (roster.length ? recommendTeamGrid(roster, nameOf) : `<div class="rec-state">${unavailable}</div>`)
+          + (roster.length ? recommendTeamGrid(roster, nameOf, source === "league" ? away : undefined) : `<div class="rec-state">${unavailable}</div>`)
           + (evaluated && !matchesRoster ? `<div class="rec-state">队伍已变更${roster.length ? "，请重新计算当前队" : ""}</div>` : "")
           + (warnings.length ? `<ul class="rec-warnings">${warnings.map(warning => `<li>${esc(warning)}</li>`).join("")}</ul>` : "")
-          + "</div>";
+          + "</div>" + (source !== "league" || !roster.length ? awayRegistration(away, nameOf, "联盟登记") : "");
         const choices = LEGEND_RANKS.map((rank, index) => index + 1);
         const memberHtml = members.map(member => `<div class="league-member${member.champion ? " league-champion" : ""}">`
           + `${member.champion ? "冠军 · " : ""}${esc(member.leader)} · ${esc(TYPE_NAMES[member.type] || member.type)}`

@@ -14,6 +14,7 @@
     done: "已完成",
   };
   const ITEM_LABELS = { "axew-fang": "碎牙", soul: "灵魂" };
+  const MANAPHY_FOLLOW_UP = "egg:490:shiny";
 
   function emptyCounts() {
     return { ready: 0, conditional: 0, blocked: 0, done: 0 };
@@ -60,10 +61,12 @@
       const id = entry.id;
       const cardKey = entry.card || id;
       const speciesId = Array.isArray(entry.species) ? entry.species[0] : undefined;
-      const progress = buildProgress(entry, ctx);
       const missing = buildMissing(entry, ctx);
+      const followUp = id === MANAPHY_FOLLOW_UP ? manaphyFollowUp(entry, ctx, missing) : null;
+      const progress = followUp?.progress ?? buildProgress(entry, ctx);
       const nodeState = staticNodeState(entry, ctx);
-      const { status, reason } = entryStatus(entry, ctx, progress, missing, nodeState);
+      const { status, reason } = followUp ?? entryStatus(entry, ctx, progress, missing, nodeState);
+      const shiny = followUp?.shiny ?? Boolean(entry.shiny);
       return {
         id,
         card: cardKey,
@@ -71,15 +74,15 @@
         number: String(speciesId ?? entry.art ?? ""),
         artId: entry.art,
         kind: entry.kind || "static",
-        shiny: Boolean(entry.shiny),
+        shiny,
         status,
         statusLabel: STATUS_LABELS[status],
         statusReason: reason,
         progress,
-        chips: buildChips(entry, ctx, status, nodeState),
-        next: nextText(entry, status, progress, missing, nodeState),
+        chips: buildChips(entry, ctx, status, nodeState, shiny),
+        next: followUp?.next ?? nextText(entry, status, progress, missing, nodeState),
         nodeState,
-        detail: entry.text || "",
+        detail: followUp?.detail ?? (entry.text || ""),
         locations: buildLocations(entry, ctx),
         missing,
       };
@@ -183,13 +186,7 @@
         ];
       }
       if (entry.kind === "egg" && entry.requires?.eggs) {
-        const total = entry.requires.eggs;
-        const baseline = ctx.adv.questFrom?.[entry.gift];
-        const started = baseline != null;
-        const current = started
-          ? Math.min(total, Math.max(0, (Number(ctx.stats.hatched) || 0) - baseline))
-          : 0;
-        return [{ key: "egg", label: "孵蛋", current, total, done: current >= total, started }];
+        return [eggProgress(ctx.stats.hatched, entry.requires.eggs, ctx.adv.questFrom?.[entry.gift])];
       }
       const items = Array.isArray(entry.requires?.items) ? entry.requires.items : [];
       return items.map((item) => {
@@ -197,6 +194,52 @@
         const total = item.amount || 1;
         return { key: item.key, label: ITEM_LABELS[item.key] || item.key, current, total, done: current >= total };
       });
+    }
+
+    function manaphyFollowUp(entry, ctx, missing) {
+      const species = entry.species[0];
+      const owned = ownedMonsOf(ctx.save, species);
+      const claimed = ctx.gifts[entry.gift];
+      const shiny = Boolean(entry.shiny) && (claimed
+        ? claimed !== "plain"
+        : !(owned.length && owned.every((mon) => mon.shiny)));
+      const reward = shiny ? "异色玛纳霏蛋" : "普通玛纳霏蛋";
+      const badge = ctx.badges.includes(entry.requires.badgeKey);
+      const hatched = Number(ctx.stats.hatched) || 0;
+      const questFrom = ctx.adv.questFrom;
+      const baseline = badge && !missing.length
+        ? questFrom?.[entry.gift] ?? recoverEggBaseline(owned, hatched, questFrom?.[`egg:${species}`])
+        : null;
+      const egg = eggProgress(hatched, entry.requires.eggs, baseline);
+      const detail = (shiny ? entry.text : entry.plainText) || "";
+      const result = { progress: [egg], shiny, detail };
+      if (claimed) {
+        const reason = `已领取${reward}`;
+        return { ...result, status: "done", reason, next: `${reason}。` };
+      }
+      if (!entryOpen(entry, ctx)) {
+        return { ...result, status: "blocked", reason: "章节未开", next: "先推进到对应章节。" };
+      }
+      if (missing.length) {
+        return { ...result, status: "blocked", reason: "需要登记玛纳霏", next: "先在图鉴登记玛纳霏，可孵化第一颗玛纳霏蛋。" };
+      }
+      if (!badge) {
+        return { ...result, status: "blocked", reason: "需要神奥冠军", next: "先成为神奥冠军。" };
+      }
+      if (!egg.done) {
+        const remaining = egg.total - egg.current;
+        return {
+          ...result,
+          status: "conditional",
+          reason: `还需孵化 ${remaining} 颗蛋`,
+          next: `再孵化 ${remaining} 颗蛋，然后带玛纳霏去对应水路拾取道具。`,
+        };
+      }
+      const team = activeAdventureSpecies(ctx.save);
+      if (!entry.requires.team.every((id) => team.has(id))) {
+        return { ...result, status: "conditional", reason: "当前队伍缺少玛纳霏", next: "把玛纳霏编入当前队伍，再去对应水路拾取道具。" };
+      }
+      return { ...result, status: "ready", reason: `可领取${reward}`, next: manaphyRouteAction(entry, ctx) };
     }
 
     function entryStatus(entry, ctx, progress, missing, nodeState) {
@@ -378,9 +421,9 @@
       return { status: "ready", reason: "去培育屋领取" };
     }
 
-    function buildChips(entry, ctx, status, nodeState) {
+    function buildChips(entry, ctx, status, nodeState, shiny) {
       const chips = [];
-      if (entry.shiny) chips.push({ kind: "shiny", label: "异色", state: "met" });
+      if (shiny) chips.push({ kind: "shiny", label: "异色", state: "met" });
       if (status === "done") return chips;
       if (status !== "blocked" && nodeState === "active") {
         chips.push({ kind: "node", label: "本关：已生成", state: "active" });
@@ -409,7 +452,8 @@
         const eggs = Array.isArray(pension?.eggs) ? pension.eggs : [];
         const openSlots = pension?.open?.eggs;
         if (typeof openSlots === "number" && eggs.length >= openSlots) {
-          chips.push({ kind: "pension", label: "孵化槽满，等空位", state: "waiting" });
+          const label = entry.id === MANAPHY_FOLLOW_UP ? "孵化槽满，领取后自动排队" : "孵化槽满，等空位";
+          chips.push({ kind: "pension", label, state: "waiting" });
         }
       }
       return chips;
@@ -479,6 +523,58 @@
     }
 
     return { build };
+  }
+
+  function eggProgress(hatched, total, baseline) {
+    const started = baseline != null;
+    const current = started ? Math.min(total, Math.max(0, (Number(hatched) || 0) - baseline)) : 0;
+    return { key: "egg", label: "孵蛋", current, total, done: current >= total, started };
+  }
+
+  function list(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function ownedMonsOf(save, id) {
+    const mons = [
+      ...list(save.mons),
+      ...list(save.pension?.mons).map((entry) => entry?.mon),
+      ...list(save.under?.slots).flatMap((slot) => list(slot?.mons).filter((mon) => !mon?.lent)),
+      save.tradeOut?.mon,
+      ...list(save.worldOuts).map((entry) => entry?.mon),
+      save.tradeIn?.mon,
+      ...list(save.mktOut).map((entry) => entry?.mon),
+    ];
+    return mons.filter((mon) => mon?.id === id);
+  }
+
+  function recoverEggBaseline(owned, hatched, originalBaseline) {
+    const eggMons = owned.filter((mon) => mon.egg);
+    if (!eggMons.length) return hatched;
+    const eggKeys = eggMons.map((mon) => mon.ek);
+    // Older individuals may lack an egg index. The client then uses the first quest's baseline.
+    const recovered = eggKeys.every(Number.isInteger) ? Math.min(...eggKeys) + 1 : originalBaseline;
+    return Math.min(hatched, recovered ?? hatched);
+  }
+
+  function activeAdventureSpecies(save) {
+    const eligible = new Map(list(save.mons).filter((mon) => {
+      if (!mon?.uid) return false;
+      const region = mon.reg === "kanto2" ? "johto" : mon.reg || "kanto";
+      return !save.link || (region === save.link.to) === (save.link.side === "to");
+    }).map((mon) => [mon.uid, mon.id]));
+    const road = list(save.road).filter((uid) => eligible.has(uid));
+    return new Set((road.length ? road : list(save.team)).map((uid) => eligible.get(uid)));
+  }
+
+  function manaphyRouteAction(entry, ctx) {
+    const location = entry.locations.find(({ chapter }) => chapter === ctx.chapter && ctx.chapterOpen(chapter));
+    if (!location || !ctx.nodes.length) return "带玛纳霏进入对应水路拾取道具，蛋会送到培育屋。";
+    const pending = ctx.nodes.slice(ctx.adv.node ?? 0).some((node) =>
+      node?.type === "item" && !node.find && Object.hasOwn(node.loot || {}, entry.gift));
+    return pending
+      ? `继续前进到${location.place}拾取道具，蛋会送到培育屋。`
+      : `带玛纳霏重新进入${location.place}拾取道具，蛋会送到培育屋。`;
   }
 
   function nowOf(nowMs) {
