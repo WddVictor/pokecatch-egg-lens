@@ -16,7 +16,7 @@ test("battle-data 覆盖 data.js 的全部基础种且名称一致", () => {
       assert.deepEqual(other[field], mon[field], `${id} 的 ${field} 不一致`);
     }
   }
-  assert.equal(Object.keys(battle.pokemon).length, 882);
+  assert.equal(Object.keys(battle.pokemon).length, 883);
 });
 
 test("battle-data 覆盖 data.js 的全部形态且名称一致", () => {

@@ -941,6 +941,106 @@ test("wiring：传说、四天王和地下通道在面板关闭时报告进度�
   }
 });
 
+test("wiring：游戏内一键推荐跑完整模拟，显示进度并填入剩余槽位", async () => {
+  const fixture = nativeUndergroundRecommendationContext();
+  const pending = fixture.context.toggleNativeUndergroundRecommendation();
+  const { request, onProgress } = fixture.simulation();
+  assert.equal(request.mode, "remaining");
+  assert.equal(request.preview, undefined);
+  assert.equal(request.includeFriends, true);
+  assert.equal(request.respectDrafts, true);
+  assert.deepEqual({ ...request.starts }, { 0: 25, 2: 50 });
+  onProgress({ stage: "sample", completed: 3, total: 8 });
+  assert.match(fixture.context.nativeUndergroundButtonText(), /3[/]8.*取消/);
+  fixture.finish();
+  await pending;
+  assert.deepEqual(fixture.filled, [0, 2]);
+  assert.match(fixture.context.nativeUndergroundButtonText(), /已填入 2 个槽位/);
+  assert.equal(fixture.context.undergroundPlans.plan.slots.length, 2);
+});
+
+test("wiring：再次点击游戏内一键推荐会取消，忽略晚到结果", async () => {
+  const fixture = nativeUndergroundRecommendationContext();
+  const pending = fixture.context.toggleNativeUndergroundRecommendation();
+  await fixture.context.toggleNativeUndergroundRecommendation();
+  assert.equal(fixture.simulation().signal.aborted, true);
+  fixture.finish();
+  await pending;
+  assert.deepEqual(fixture.filled, []);
+  assert.match(fixture.context.nativeUndergroundButtonText(), /已取消/);
+  assert.equal(fixture.context.undergroundPlans, null);
+});
+
+test("wiring：游戏内一键推荐跳过模拟期间被改动的槽位", async () => {
+  const fixture = nativeUndergroundRecommendationContext();
+  const pending = fixture.context.toggleNativeUndergroundRecommendation();
+  fixture.save.under.next = ["ancient", "crystal", "flooded"];
+  fixture.finish();
+  await pending;
+  assert.deepEqual(fixture.filled, [2]);
+  assert.match(fixture.context.nativeUndergroundButtonText(), /已填入 1 个槽位.*槽位 1.*已变化/);
+});
+
+test("wiring：填入期间取消会停止处理后续槽位", async () => {
+  const fixture = nativeUndergroundRecommendationContext();
+  let finishFill;
+  fixture.context.applyUndergroundSlot = async (slot, validate) => {
+    validate(fixture.save);
+    await new Promise(resolve => { finishFill = resolve; });
+    fixture.filled.push(slot.bay);
+    return { ok: true };
+  };
+  const pending = fixture.context.toggleNativeUndergroundRecommendation();
+  fixture.finish();
+  await new Promise(setImmediate);
+  assert.match(fixture.context.nativeUndergroundButtonText(), /填入队伍 0[/]2/);
+  await fixture.context.toggleNativeUndergroundRecommendation();
+  finishFill();
+  await pending;
+  assert.deepEqual(fixture.filled, [0]);
+  assert.match(fixture.context.nativeUndergroundButtonText(), /已填入 1 个槽位.*已取消/);
+});
+
+function nativeUndergroundRecommendationContext() {
+  const filled = [];
+  const save = { under: { extra: 2, next: ["dark", "crystal", "flooded"] }, eventTeams: {} };
+  const slots = [{ bay: 0, theme: "dark", start: 25 }, { bay: 2, theme: "flooded", start: 50 }];
+  let simulation;
+  let resolve;
+  const context = vm.createContext({
+    AbortController,
+    self: { PokecatchUndergroundRequest: require("../underground-request.js") },
+    teamJobCenter: require("../team-job-center.js").create(),
+    undergroundRunning: false, undergroundPlanStatus: "idle", undergroundPlanMessage: "",
+    undergroundPlans: null, undergroundProgress: null, nativeUndergroundRun: null, nativeUndergroundMessage: "",
+    openingRegisteredMap: false, fillStatus: null,
+    gameBuild: () => "1234567890", readSave: () => save,
+    undergroundPredictionModel: () => ({ bays: [0, 1, 2].map(bay => ({ bay, occupied: bay === 1 })) }),
+    undergroundSlotStart: (_, bay) => bay === 0 ? 25 : 50,
+    prepareUndergroundSnapshot: save => ({ ...save, under: { ...save.under } }),
+    simulationClientOf: () => ({ request: options => {
+      simulation = options;
+      return new Promise(done => { resolve = done; });
+    } }),
+    runTeamJob: (_tab, _options, work) => work(),
+    applyUndergroundResponse() {}, renderRecommend() {}, renderTeamIfOpen() {}, scheduleNativeTeamEstimates() {},
+    document: { querySelector: () => ({}) },
+    sameTeamOrder: (a, b) => a.join() === b.join(),
+    applyUndergroundSlot: async (slot, validate) => { validate(save); filled.push(slot.bay); return { ok: true }; },
+  });
+  for (const [first, last] of [
+    ["async function predictRemainingUnderground(", "async function openUndergroundSetup("],
+    ["function nativeUndergroundTabs(", "const nativeTeams ="],
+  ]) {
+    const start = content.indexOf(first);
+    if (start >= 0) vm.runInContext(content.slice(start, content.indexOf(last, start)), context);
+  }
+  assert.equal(typeof context.toggleNativeUndergroundRecommendation, "function");
+  return { context, filled, save, simulation: () => simulation, finish: () => resolve({
+    ok: true, result: { mode: "remaining", plan: { slots } },
+  }) };
+}
+
 test("wiring：地下单槽任务关闭面板后继续并在返回时定位槽位", async () => {
   const fixture = undergroundJobContext();
   const { context, center } = fixture;

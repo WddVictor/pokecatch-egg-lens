@@ -46,7 +46,7 @@ test("五种评估分别显示最近成功任务的耗时，不串用其他标�
   }
 });
 
-for (const [label, client, registry] of [["当前客户端", bundle, "kl"], ["v0.6.26", previousBundle, "yl"]]) {
+for (const [label, client, registry] of [["当前客户端", bundle, "rl"], ["v0.6.26", previousBundle, "yl"]]) {
   test(`${label} 优化前后，四天王、传说、Mega 与地下逐局成绩一致`, {
     skip: !fs.existsSync(client),
   }, async () => {
@@ -55,11 +55,12 @@ for (const [label, client, registry] of [["当前客户端", bundle, "kl"], ["v0
     const { simulateLegendBatch } = await import("../underground-predictor/legend-sim.mjs");
     const source = fs.readFileSync(client, "utf8");
     const registryName = new RegExp("(?<![$\\p{ID_Continue}])" + registry + "(?![$\\p{ID_Continue}])", "gu");
-    const repacked = source.replaceAll(registryName, "repackedAccessors")
-      .replace("a.TabLock=function", "/* a.TabLock=function */ a . TabLock = function ")
-      .replace("a.POKEDEX=", "/* repack example: a.POKEDEX= */ a . POKEDEX = ")
-      .replace("a.Events=function", "/* a.Events=function */ a . Events = function ")
-      .replace("a.MegaChapters=function", "/* a.MegaChapters=function */ a . MegaChapters = function ");
+    const clock = source.search(/[\w$]+\.TabLock=function/);
+    const repacked = (source.slice(0, clock).replaceAll(registryName, "repackedAccessors") + source.slice(clock))
+      .replace(/([\w$]+)\.TabLock=function/, "/* a.TabLock=function */ $1 . TabLock = function ")
+      .replace(/([\w$]+)\.POKEDEX=/, "/* repack example: a.POKEDEX= */ $1 . POKEDEX = ")
+      .replace(/([\w$]+)\.Events=function/, "/* a.Events=function */ $1 . Events = function ")
+      .replace(/([\w$]+)\.MegaChapters=function/, "/* a.MegaChapters=function */ $1 . MegaChapters = function ");
     const team = [445, 448, 373, 376, 149, 94].map(id => ({ uid: "ally" + id, id, level: 100, rank: 5 }));
     const order = team.map(member => member.uid);
     const save = { v: 2, trainer: { id: "test", tag: "1234", since: 1700000000000 },

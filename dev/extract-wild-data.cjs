@@ -4,7 +4,9 @@ const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
+const { namespaceOf, moduleBindings } = require("./lib/client-ast.cjs");
 const client = readFileSync(process.argv[2], "utf8");
+const namespace = namespaceOf(client);
 const bindings = {};
 const first = (node) => node.type === "SequenceExpression" ? node.expressions[0] : node;
 const expressionAt = (offset) => parseExpressionAt(client, offset, { ecmaVersion: "latest" });
@@ -88,37 +90,41 @@ function literal(node, scope = bindings) {
   throw new Error(`Unsupported data expression ${client.slice(node.start, node.end).slice(0, 120)}`);
 }
 
-const config = after("a.CONFIG=");
-const storyStart = client.indexOf("a.STORY=");
-const story = after("a.STORY=");
-const pokemon = literal(after("a.POKEDEX="));
-const evolutions = literal(after("a.EVOLUTIONS="));
-const habitats = literal(after("a.HABITATS="));
-const kalos = after("a.KALOS=");
+const config = after(namespace + ".CONFIG=");
+const storyStart = client.indexOf(namespace + ".STORY=");
+const story = after(namespace + ".STORY=");
+const pokemon = literal(after(namespace + ".POKEDEX="));
+const evolutions = literal(after(namespace + ".EVOLUTIONS="));
+const habitats = literal(after(namespace + ".HABITATS="));
+const kalos = after(namespace + ".KALOS=");
 const readConfig = (key) => literal(member(config, key));
 const readStory = (key) => literal(member(story, key));
-const unownCall = after("a.UNOWN=");
+const unownCall = after(namespace + ".UNOWN=");
 const [letters, ids] = unownCall.callee.body.body[0].declarations;
 const unownIds = literal(ids.init, { [letters.id.name]: literal(letters.init) });
 const pensionBerries = literal(member(member(config, "PENSION"), "BERRIES"));
-bindings.a = { UNOWN: { ids: unownIds }, KALOS: { forms: literal(member(kalos, "forms")) }, CONFIG: { PENSION: { BERRIES: pensionBerries } } };
+bindings[namespace] = { UNOWN: { ids: unownIds }, KALOS: { forms: literal(member(kalos, "forms")) }, CONFIG: { PENSION: { BERRIES: pensionBerries } } };
 
 // The literal Chapter table references the local data declarations just before
 // STORY. Resolve their bindings structurally, since the minifier renames them.
-const localStart = client.lastIndexOf("const ", storyStart);
-const localData = expressionAt(localStart + "const ".length);
-for (const { left, right, operator } of localData.expressions ?? [localData]) {
-  if (left?.type !== "Identifier" || operator !== "=") throw new Error("Unexpected Story data declaration");
-  bindings[left.name] = literal(right);
+const localStart = client.lastIndexOf("}();", storyStart) + 4;
+const localSource = client.slice(localStart, storyStart);
+for (const match of localSource.matchAll(/(?:^|;)const /g)) {
+  const localData = expressionAt(localStart + match.index + match[0].length);
+  for (const { left, right, operator } of localData.expressions ?? [localData]) {
+    if (left?.type !== "Identifier" || operator !== "=") throw new Error("Unexpected Story data declaration");
+    if (right.type !== "ArrowFunctionExpression") bindings[left.name] = literal(right);
+  }
 }
 
-const formDeclarations = after("a.FORMS=").callee.body.body[0].declarations;
+const formDeclarations = after(namespace + ".FORMS=").callee.body.body[0].declarations;
 const formList = formDeclarations.find(({ init }) => init.type === "ArrayExpression").init;
+Object.assign(bindings, moduleBindings(client.slice(formList.start, formList.end), bindings[namespace]));
 const forms = formList.elements.flatMap((entry) => {
   if (entry.type !== "SpreadElement") return [literal(entry)];
   // Mega forms belong to a separate encounter mode. The normal form list
   // also spreads them from KALOS, through a filter over the entire Pokédex.
-  if (/^\(a\.KALOS\?\.megas\|\|\[\]\)\.filter\(/.test(client.slice(entry.argument.start, entry.argument.end))) return [];
+  if (/^\([\w$]+\.KALOS\?\.megas\|\|\[\]\)\.filter\(/.test(client.slice(entry.argument.start, entry.argument.end))) return [];
   return literal(entry.argument);
 });
 const formBase = Object.fromEntries(forms.map(({ id, base }) => [id, base]));

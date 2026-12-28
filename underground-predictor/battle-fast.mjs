@@ -1,13 +1,16 @@
 import { battleShape } from "./battle-shape.mjs";
 
 export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
-export const CURRENT_REVIEWED_CLIENT = "ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35";
+export const CURRENT_REVIEWED_CLIENT = "9cd34683c1bceb74f19f53de068e52e0629d502dc4a2f80499b1b9dacac8727b";
+export const REVIEWED_CLIENT_313 = "ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35";
 export const REVIEWED_CLIENT_312 = "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83";
 export const REVIEWED_CLIENT_311 = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
 export const REVIEWED_CLIENT_292 = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
 const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
 
 const rankedShapes = new Set([
+  "c8a0edc4e83338f063be13d6243ae13f434755a83e683398f2ddaf69c1e55f3e", // v0.6.35
+  "1a5451f8bb410a480b567d24d8c16cae6c54f670884d327aa05dfb23ac74162e", // v0.6.342
   "38bc1d08d7997ab37245e2ed07273f5b3dbbc2315678b1eac7b88f66819040fd", // v0.6.313
   "93276780819b1529fa913665dbaac18a4cbf14eafa4e71deb96e68e4d6f52760", // v0.6.311
   "2138bfc0a82a3b0fb76c7a603781c69af87915e32a33934f8334c20201c10691", // v0.6.292
@@ -15,6 +18,8 @@ const rankedShapes = new Set([
   "25cc3f70550e104a64962374236b74d71e9b4004a0d26660e1e124ed2e0c0295", // v0.6.26
 ]);
 const undergroundShapes = new Set([
+  "2cf792b573153bba5be70fcc4db3c1856ac0bb84e7d4d9ee6cb92d3110519a4a", // v0.6.35
+  "5efbfaf587bd4696ee5802cc78f86618e5f5a712e621267edaffe77a9ff51118", // v0.6.342
   "b6e695b33f000bdc18f9d85517eea785fe28ccf912a0d5347aa47e111e639875", // v0.6.313
   "5ba586732ca10205557ed5fb11c5ee7658fc379826151917576d7fcf2e37bb4a", // v0.6.311
   "dbc03fa0d3c0f47615abce17e4b72edf054eb1ec18f58615d0031e035c568629", // v0.6.292
@@ -33,6 +38,7 @@ export function memoStats(stats, active, shared) {
       entry.level !== member.level ||
       entry.rank !== member.rank ||
       entry.shiny !== member.shiny ||
+      entry.sb !== member.sb ||
       entry.taste !== member.taste ||
       entry.mult !== member.statMult
     ) {
@@ -41,6 +47,7 @@ export function memoStats(stats, active, shared) {
         level: member.level,
         rank: member.rank,
         shiny: member.shiny,
+        sb: member.sb,
         taste: member.taste,
         mult: member.statMult,
         value: stats(member, raw),
@@ -110,6 +117,12 @@ export function commonBattleSource(source) {
 // workers. Repacked clients always use the scoped AST and its source positions.
 const reviewedBindings = new Map([
   [CURRENT_REVIEWED_CLIENT, {
+    registry: "xl", game: "o", capBinding: "at",
+    step: "io", init: "Rt()", adv: "c", state: "p", find: "xe", uid: "m",
+    frame: "wa", log: "Wa", foe: "Ve", stats: "ga", config: "a",
+    cap: "Math.min(wr(m),Vo?(Vo[m.uid]??=m.level)+a.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_313, {
     registry: "kl", game: "n", capBinding: "So",
     step: "Bn", init: "La()", adv: "l", state: "k", find: "Ee", uid: "g",
     frame: "kt", log: "Qt", foe: "ea", stats: "Ze", config: "t",
@@ -144,7 +157,7 @@ const reviewedBindings = new Map([
   }],
 ]);
 
-function reviewedHooks(source, bindings, ranked) {
+function reviewedHooks(source, bindings, namespace, ranked) {
   const { step, init, adv, state, find: member, uid, frame: base, log, foe, stats, config, cap: capText,
     registry = "yl", game = "o", capBinding = "Hs" } = bindings;
   const one = anchor => {
@@ -157,7 +170,7 @@ function reviewedHooks(source, bindings, ranked) {
   const start = before + bootHead.indexOf(init);
   const mons = `${state}.mons`;
   const find = `${mons}.find(${member}=>${member}.uid===${uid})`;
-  const roster = one(find + `||a.Raids?.allyMon(${uid})`);
+  const roster = one(find + `||${namespace}.Raids?.allyMon(${uid})`);
   const fields = `hp:${game}.curHp(${foe}),maxHp:${game}.maxHp(${foe})`;
   const frameText = `{...${base},...${log},${fields}}`;
   const frame = one(frameText);
@@ -171,13 +184,13 @@ function reviewedHooks(source, bindings, ranked) {
     const capHead = `${capBinding}=${uid}=>`;
     const cap = one(capHead + capText) + capHead.length;
     hooks.cap = { start: cap, end: cap + capText.length, original: capText, mon: uid, config };
-    hooks.stats = { before: one("a.Game={"), name: stats, state };
+    hooks.stats = { before: one(namespace + ".Game={"), name: stats, state };
   }
   return hooks;
 }
 
 function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
-  const { boot, roster, frame, registry, cap, stats } = hooks;
+  const { boot, roster, frame, registry, keepProxy, cap, stats } = hooks;
   const fresh = stem => {
     let name = stem;
     while (hooks.names?.has(name) || prefix.includes(name) || source.includes(name)) name += "$";
@@ -191,9 +204,9 @@ function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
   const match = ranked ? adv + "?.battle&&" + adv + ".nodes?.length" : adv + "?.nodes?.length&&" + adv + ".nodes===" + ready;
   const edits = [
     [boot.start, boot.end, "(" + match + "?" + adv + ":" + boot.init + ")"],
-    [roster.start, roster.end, lookup + "(" + roster.mons + "," + roster.uid + ")"],
     [frame.start, frame.end, assign + "(" + frame.base + "," + frame.log + ",{ " + frame.fields + "})"],
   ];
+  if (roster) edits.push([roster.start, roster.end, lookup + "(" + roster.mons + "," + roster.uid + ")"]);
   if (!ranked) {
     const limit = cap.config + ".MAX_LEVEL";
     edits.push(
@@ -210,8 +223,9 @@ function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
     last = start;
   }
   return "{const {Math,Object,Date,Array,Set,Map,String,Number}=globalThis;"
-    + namespace + "=Object.create(" + namespace + ",Object.getOwnPropertyDescriptors(" + registry + "));"
-    + "const " + assign + "=Object.assign," + lookup + "=(" + indexRoster + ")();"
+    + (keepProxy ? "" : namespace + "=Object.create(" + namespace + ",Object.getOwnPropertyDescriptors(" + registry + "));")
+    + "const " + assign + "=Object.assign;"
+    + (roster ? "const " + lookup + "=(" + indexRoster + ")();" : "")
     + (ranked ? "" : "const " + memo + "=" + memoStats + ";") + source + "\nvoid 0;"
     + "(" + cacheMoveValues + ")(" + namespace + ");"
     + (ranked ? "" : "(" + cacheBattleMoves + ")(" + namespace + ",false);") + "}";
@@ -226,7 +240,7 @@ export function battleSource(source, hash, ranked, { prefix = "", namespace = "a
   }
   let prepared = source;
   try {
-    const hooks = bindings ? reviewedHooks(source, bindings, ranked) : battleShape(prefix, source, namespace, ranked);
+    const hooks = bindings ? reviewedHooks(source, bindings, namespace, ranked) : battleShape(prefix, source, namespace, ranked);
     if (bindings || (ranked ? rankedShapes : undergroundShapes).has(hooks.hash)) {
       prepared = applyBattleHooks(source, hooks, prefix, namespace, ranked);
     }

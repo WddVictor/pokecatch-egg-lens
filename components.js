@@ -947,7 +947,7 @@
     }
 
     function undergroundMemberName(mon, nameOf) {
-      return nameOf(mon.id) || `#${mon.id}`;
+      return (nameOf(mon.id) || `#${mon.id}`) + (mon.lent ? "（好友）" : "");
     }
 
     function undergroundMemberLevel(mon) {
@@ -970,7 +970,7 @@
     }
 
     function undergroundSimulationProgress(progress) {
-      const labels = { prepare: "正在准备当前游戏版本", loading: "正在启动本地模拟器", scout: "初筛队伍", sample: "模拟候选队伍", refine: "复算入围队伍", combine: "整理推荐结果" };
+      const labels = { friends: "正在读取游戏好友名单", prepare: "正在准备当前游戏版本", loading: "正在启动本地模拟器", scout: "初筛队伍", sample: "模拟候选队伍", refine: "复算入围队伍", combine: "整理推荐结果" };
       const label = labels[progress?.stage] || labels.loading;
       const { total, completed, bay } = progress || {};
       const determinate = Number.isInteger(total) && total > 0 && Number.isInteger(completed) && completed >= 0 && completed <= total;
@@ -987,6 +987,19 @@
         ? `${label} ${completed}/${total}` : label;
     }
 
+    const undergroundUnavailable = {
+      theme: "请先打开游戏地下通道生成主题",
+      start: "起始层不可用",
+      team: "没有可用的 100 级三人队",
+      friend: "暂无可借用的 100 级好友宝可梦",
+      "friend-team": "可用成员无法组成含 1 只好友宝可梦的 100 级三人队",
+    };
+
+    function undergroundFriendEstimate(teams) {
+      return teams.some(team => team?.some(mon => mon.approximate))
+        ? '<p class="under-predict-note">好友成绩按游戏选队器显示的属性估算，口味和异色图鉴加成以游戏内为准。</p>' : "";
+    }
+
     function undergroundRemainingPanel(model, nameOf, tabBusy) {
       if (!model) return "";
       const { empty, result, status, message, setup } = model;
@@ -994,8 +1007,6 @@
       const disabled = busy ? " disabled" : "";
       const plan = result?.plan;
       const number = value => Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-      const reasons = { theme: "请先打开游戏地下通道生成主题",
-        start: "起始层不可用", team: "没有可用的 100 级三人队" };
       const filled = new Set(plan?.slots.map(slot => slot.bay));
       const unavailable = new Set(result?.unavailable.map(slot => slot.bay));
       const omitted = result?.available.filter(bay => !filled.has(bay) && !unavailable.has(bay)) || [];
@@ -1019,8 +1030,9 @@
         + (!empty ? '<p class="under-predict-note">没有未出发的槽位</p>' : "")
         + (message ? `<p class="under-predict-note" role="status">${esc(message)}</p>` : "")
         + (result?.preview ? previewNote(result.samples, { perSlot: true }) : "")
+        + undergroundFriendEstimate(plan?.slots.map(slot => slot.team) ?? [])
         + (plan?.slots.length ? `<ol class="under-roster" role="list" aria-label="推荐槽位">${plan.slots.map(slotRow).join("")}</ol>` : "")
-        + (result ? result.unavailable.map(({ bay, reason }) => `<p class="under-predict-note">槽位 ${esc(bay + 1)}：${esc(reasons[reason] || "不可安排")}</p>`).join("")
+        + (result ? result.unavailable.map(({ bay, reason }) => `<p class="under-predict-note">槽位 ${esc(bay + 1)}：${esc(undergroundUnavailable[reason] || "不可安排")}</p>`).join("")
           + (omitted.length ? `<p class="under-predict-note">${esc(omitted.map(bay => `槽位 ${bay + 1}`).join("、"))} 未安排（可用队伍不足）</p>` : "")
           + teamDisclosure({
             key: "under-plan",
@@ -1067,8 +1079,9 @@
         + (result ? (result.preview ? previewNote(result.seeds?.length) : "")
           + (actual ? `<div class="under-predict-team"><strong>游戏记录</strong><span>${esc(record)}</span></div>` : "")
           + (result.current ? describe(actual ? "已出发队伍 · 模拟" : "当前队", result.current) : "")
+          + undergroundFriendEstimate([result.recommended?.team])
           + (result.recommended ? describe(actual ? "推荐队 · 模拟" : "推荐队", result.recommended, true)
-            : '<p class="under-predict-note">盒子里暂无可用的推荐队伍</p>')
+            : `<p class="under-predict-note">${esc(undergroundUnavailable[result.recommendationUnavailable] || "盒子里暂无可用的推荐队伍")}</p>`)
           + `<p class="under-predict-note">${esc(result.theme)} · ${esc(result.start)} 层起${result.preview ? "" : ` · ${result.seeds.length} 局`} · ${actual ? "按出发设置模拟" : "出发前估计"}</p>`
           + (cache ? `<p class="under-predict-note">${cache}</p>` : "")
           + (result.currentUnavailable ? `<p class="under-predict-note">${actual ? "已出发队伍记录不完整" : "当前队伍资料不完整或队员组合无效"}</p>` : "") : "")

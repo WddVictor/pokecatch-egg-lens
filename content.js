@@ -313,6 +313,8 @@
   let undergroundSetupChecking = false;
   let undergroundSetupFailedBuild = null;
   let undergroundProgress = null;
+  let nativeUndergroundRun = null;
+  let nativeUndergroundMessage = "";
   let legendRunId = null;
   let onLegendProgress = null;
   const teamJobCenter = self.PokecatchTeamJobCenter.create({
@@ -3486,7 +3488,7 @@
   }
 
   function undergroundPredictionModel(save, squads) {
-    const { themes, expeditionAt } = self.PokecatchUndergroundRequest;
+    const { themes, expeditionAt, deepest } = self.PokecatchUndergroundRequest;
     const count = Math.min(4, 1 + Math.max(0, Math.floor(Number(save?.under?.extra) || 0)));
     const indices = new Set(Array.from({ length: count }, (_, bay) => bay));
     for (const { bay } of squads) if (bay < 4) indices.add(bay);
@@ -3500,7 +3502,7 @@
     const gameStart = gameBay?.querySelector("[data-ug-from]");
     const starts = expedition ? [expedition.from ?? 1] : gameStart?.options.length ? Array.from(gameStart.options, option => Number(option.value))
       .filter(value => Number.isInteger(value) && value > 0)
-      : [1, ...[25, 50, 75, 100, 150].filter(floor => floor <= (save?.under?.best || 0))];
+      : [1, ...[25, 50, 75, 100, 150].filter(floor => floor <= deepest(save))];
     const start = [undergroundStart, gameStart ? Number(gameStart.value) : undergroundSlotStart(save, bay)]
       .find(floor => starts.includes(floor)) ?? starts[0] ?? 1;
     const teamUids = !expedition && bay != null ? readNativeFillTeam(`under:${bay}`, save) : [];
@@ -4050,8 +4052,67 @@
     }
   }
 
+  function prepareUndergroundSnapshot(save, bays) {
+    const request = self.PokecatchUndergroundRequest;
+    const storage = globalThis.localStorage;
+    const options = { includeFriends: true, storage };
+    if (!globalThis.document?.body || !bays.length) return request.snapshot(save, options);
+    const picker = activeTeamPicker();
+    if (request.friendOffers(storage).length && !picker?.querySelector("#evt-pick-head .ug-leg")) {
+      return request.snapshot(save, options);
+    }
+    return readUndergroundFriendOffers(picker, bays[0]).then(nativeOffers =>
+      request.snapshot(readSave() ?? save, { ...options, nativeOffers }));
+  }
+
+  async function readUndergroundFriendOffers(picker, bay) {
+    if (picker && !picker.querySelector("#evt-pick-head .ug-leg")) {
+      throw new Error("请先关闭当前的游戏选队器，再读取地下通道好友名单");
+    }
+    const owner = picker ? ownZonePicker(picker) : await openTeamPicker("under:" + bay);
+    const dialog = owner.dialog;
+    const tab = dialog.querySelector('#evt-seg [data-tab="lend"]');
+    const wasLend = tab?.classList.contains("on");
+    const input = dialog.querySelector("#evt-search");
+    const previousSearch = input?.value;
+    const search = value => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    try {
+      if (!tab) return [];
+      if (!wasLend) tab.click();
+      owner.check();
+      if (input?.value) search("");
+      owner.check();
+      const grid = dialog.querySelector("#evt-lend:not([hidden])");
+      if (!grid) throw new Error("游戏好友选队页尚未打开，请重试");
+      const ranks = ["", "I", "II", "III", "IV", "V"];
+      return [...grid.querySelectorAll(".pc-cell[data-uid]")].flatMap(cell => {
+        const uid = cell.dataset.uid;
+        const id = Number(cell.querySelector("img[data-id]")?.dataset.id);
+        const level = cell.querySelector(".lvl:not(.evt-cd)");
+        if (!uid.startsWith("f:") || pickerCellLocked(cell) || !self.PokecatchBattleData.pokemon[id] ||
+            !/\b100\b/.test(level?.textContent ?? "")) return [];
+        const rank = Math.max(0, ranks.indexOf(cell.querySelector(".rk-n")?.textContent.trim() ?? ""));
+        const shiny = Boolean(level.querySelector(".shiny-mk"));
+        return [{ uid, id, level: 100, xp: 0, rank, shiny, lent: true, approximate: true }];
+      });
+    } finally {
+      try {
+        if (owner.current()) {
+          if (!picker) await closeTeamPicker(owner);
+          else {
+            if (input && input.value !== previousSearch) search(previousSearch);
+            if (tab && !wasLend) dialog.querySelector('#evt-seg [data-tab="pc"]')?.click();
+          }
+        }
+      } finally { owner.release(); }
+    }
+  }
+
   async function predictUnderground(preview = false) {
-    if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
+    if (teamJobCenter.forTab("under")?.status === "running" || undergroundRunning || undergroundPlanStatus !== "idle") return;
     const client = simulationClientOf();
     if (!client) return;
     const save = readSave();
@@ -4065,19 +4126,25 @@
       renderRecommend(save);
       return;
     }
-    const snapshot = requestModel.snapshot(save);
-    const previewKey = requestModel.previewKey?.(snapshot, build, [selection.key, selection.currentTeam]);
-    const previous = undergroundReports.get(bay);
-    if (preview && previewKey && previous?.previewKey === previewKey && previous.result) {
-      return runTeamJob("under", { label: "地下单槽", scope: "槽位 " + (selection.bay + 1),
-        focus: { kind: "under", bay: selection.bay } }, () => ({ cached: true }));
-    }
-    undergroundReports.delete(bay);
     undergroundRunning = true;
     undergroundProgress = null;
     const abort = new AbortController();
-    renderRecommend(save);
     try {
+      const prepared = prepareUndergroundSnapshot(save, selection.occupied ? [] : [bay]);
+      if (prepared instanceof Promise) {
+        undergroundProgress = { stage: "friends" };
+        renderRecommend(save);
+      }
+      const snapshot = prepared instanceof Promise ? await prepared : prepared;
+      const previewKey = requestModel.previewKey?.(snapshot, build, [selection.key, selection.currentTeam]);
+      const previous = undergroundReports.get(bay);
+      if (preview && previewKey && previous?.previewKey === previewKey && previous.result) {
+        return await runTeamJob("under", { label: "地下单槽", scope: "槽位 " + (bay + 1),
+          focus: { kind: "under", bay } }, () => ({ cached: true }));
+      }
+      undergroundReports.delete(bay);
+      undergroundProgress = null;
+      renderRecommend(save);
       const response = await runTeamJob("under", {
         label: "地下单槽",
         scope: `槽位 ${selection.bay + 1}${preview ? " · 快速预览" : ""}`,
@@ -4089,7 +4156,7 @@
       }, () => client.request({
         request: {
           ...(preview && { preview }), save: snapshot, bay: selection.bay, theme: selection.theme, start: selection.start,
-          currentTeam: selection.currentTeam, build, asOf: Date.now(),
+          currentTeam: selection.currentTeam, includeFriends: true, build, asOf: Date.now(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         signal: abort.signal,
@@ -4101,7 +4168,7 @@
       abort.signal.throwIfAborted();
       applyUndergroundResponse(response);
       const result = response.ok ? response.result : null;
-      undergroundReports.set(bay, { key: selection.key, previewKey, source: { save, build, selection }, result: result && {
+      undergroundReports.set(bay, { key: selection.key, previewKey, source: { save: { ...save, fl: snapshot.fl }, build, selection }, result: result && {
         ...result, theme: requestModel.themes[result.theme] || result.theme, cache: response.cache,
       }, code: response.code, error: result ? "" : response.error || "无法连接本地模拟器，请检查扩展和安装设置" });
     } catch (error) {
@@ -4120,67 +4187,87 @@
     if (control) return Number(control.value);
     try {
       const remembered = Number(JSON.parse(localStorage.getItem("pc-ug-from"))?.[bay]);
-      if ([25, 50, 75, 100, 150].includes(remembered) && remembered <= save?.under?.best) return remembered;
+      if ([25, 50, 75, 100, 150].includes(remembered) && remembered <= self.PokecatchUndergroundRequest.deepest(save)) return remembered;
     } catch (error) {}
     return 1;
   }
 
-  async function predictRemainingUnderground(preview = false) {
-    if (teamJobCenter.forTab("under")?.status === "running" || undergroundPlanStatus === "filling") return;
+  async function predictRemainingUnderground(preview = false, { autoFill = false } = {}) {
+    if (teamJobCenter.forTab("under")?.status === "running" || undergroundRunning || undergroundPlanStatus !== "idle") return;
     const client = simulationClientOf();
-    if (!client) return;
     const save = readSave();
     const requestModel = self.PokecatchUndergroundRequest;
     const build = gameBuild();
-    if (!save || !build) {
-      undergroundPlanMessage = "未读到当前存档或游戏脚本，请刷新游戏页后重试";
+    if (!save || !build || !client) {
+      undergroundPlanMessage = "未读到存档、游戏脚本或模拟器，请刷新游戏页后重试";
+      if (autoFill) nativeUndergroundMessage = undergroundPlanMessage;
       renderRecommend(save);
       return;
     }
     const starts = Object.fromEntries(undergroundPredictionModel(save, []).bays.filter(row => !row.occupied)
       .map(({ bay }) => [bay, undergroundSlotStart(save, bay)]));
-    if (!Object.keys(starts).length) return;
-    const snapshot = requestModel.snapshot(save);
-    const previewKey = requestModel.previewKey(snapshot, build, starts);
-    if (preview && undergroundPlans?.previewKey === previewKey) {
-      return runTeamJob("under", { label: "地下剩余", scope: Object.keys(starts).length + " 个槽位",
-        focus: { kind: "under", bay: null } }, () => ({ cached: true }));
+    const bays = Object.keys(starts).map(Number);
+    if (!bays.length) {
+      if (autoFill) nativeUndergroundMessage = "暂无空闲槽位";
+      return;
     }
-    undergroundPlans = null;
-    undergroundPlanMessage = "";
     undergroundPlanStatus = "computing";
-    undergroundProgress = null;
     const abort = new AbortController();
-    renderRecommend(save);
+    const { signal } = abort;
+    if (autoFill) nativeUndergroundRun = { abort, filled: 0 };
+    undergroundPlanMessage = "";
+    const updateProgress = progress => {
+      undergroundProgress = progress;
+      renderTeamIfOpen("under");
+      if (autoFill) scheduleNativeTeamEstimates();
+    };
     try {
-      const response = await runTeamJob("under", {
+      updateProgress({ stage: "friends" });
+      return await runTeamJob("under", {
         label: "地下剩余",
-        scope: `${Object.keys(starts).length} 个槽位${preview ? " · 快速预览" : ""}`,
+        scope: `${bays.length} 个槽位${preview ? " · 快速预览" : ""}`,
         focus: { kind: "under", bay: null },
         progress: () => undergroundProgress,
         cancel: () => abort.abort(),
-        resultStatus: response => response?.ok && response?.result?.mode === "remaining" ? null
-          : response?.error || "地下通道结果不可用",
-      }, () => client.request({
-        request: {
-          mode: "remaining", ...(preview && { preview }), save: snapshot, starts, build, asOf: Date.now(),
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-        signal: abort.signal,
-        onProgress: progress => {
-          undergroundProgress = progress;
-          renderTeamIfOpen("under");
-        },
-      }));
-      abort.signal.throwIfAborted();
-      applyUndergroundResponse(response);
-      if (response.ok && response.result?.mode === "remaining") {
-        undergroundPlans = { ...response.result, previewKey, cache: response.cache, source: { save, build } };
-      }
-      else undergroundPlanMessage = response.error || "无法连接或需要更新本地模拟器";
+      }, async () => {
+        const prepared = prepareUndergroundSnapshot(save, bays);
+        const snapshot = prepared instanceof Promise ? await prepared : prepared;
+        signal.throwIfAborted();
+        const previewKey = requestModel.previewKey(snapshot, build, starts);
+        if (preview && undergroundPlans?.previewKey === previewKey) return { cached: true };
+        undergroundPlans = null;
+        updateProgress({ stage: "loading" });
+        const response = await client.request({
+          request: {
+            mode: "remaining", includeFriends: true, respectDrafts: true, ...(preview && { preview }),
+            save: snapshot, starts, build, asOf: Date.now(),
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          signal,
+          onProgress: progress => { if (!signal.aborted) updateProgress(progress); },
+        });
+        signal.throwIfAborted();
+        applyUndergroundResponse(response);
+        if (!response.ok || response.result?.mode !== "remaining") {
+          if (autoFill && response.code === "setup-required") throw new Error("请到助手的「地下通道」安装本地模拟器");
+          throw new Error(response.error || "无法连接或需要更新本地模拟器");
+        }
+        undergroundPlans = { ...response.result, previewKey, cache: response.cache, source: { save: { ...save, fl: snapshot.fl }, build } };
+        if (autoFill) await applyNativeUndergroundPlan(undergroundPlans, snapshot.eventTeams, updateProgress, signal);
+        return response;
+      });
     } catch (error) {
       if (error?.name !== "AbortError") undergroundPlanMessage = error?.message || "地下通道计算失败";
+      if (autoFill) {
+        const filled = nativeUndergroundRun.filled;
+        const summary = filled ? `已填入 ${filled} 个槽位 · ` : "";
+        nativeUndergroundMessage = summary + (signal.aborted ? "已取消" : undergroundPlanMessage);
+      }
     } finally {
+      if (autoFill) {
+        nativeUndergroundRun = null;
+        scheduleNativeTeamEstimates();
+      }
       undergroundPlanStatus = "idle";
       undergroundProgress = null;
       renderTeamIfOpen("under");
@@ -4733,7 +4820,8 @@
       const bay = Number(kind.split(":")[1]);
       const stage = document.querySelector(`#screen-underground [data-bay="${bay}"]:has([data-ug-slot]) [data-p="team"]`)
         || document.querySelector(`#screen-underground .ug-bay.idle[data-bay="${bay}"] .ug-team`);
-      if (stage) return Array.from(stage.querySelectorAll("[data-uid]"), node => node.dataset.uid);
+      const visible = stage && Array.from(stage.querySelectorAll("[data-uid]"), node => node.dataset.uid);
+      if (visible?.length) return visible;
     }
     const order = save?.eventTeams?.[kind];
     return Array.isArray(order) ? order : [];
@@ -4746,13 +4834,18 @@
 
   async function findPickerCell(owner, uid, mon) {
     owner.check();
+    const borrowed = uid.startsWith("f:");
+    const gridSelector = borrowed ? "#evt-lend" : "#evt-pc";
+    const tab = owner.dialog.querySelector(borrowed ? '#evt-seg [data-tab="lend"]' : '#evt-seg [data-tab="pc"]');
+    if (tab && !tab.classList.contains("on")) tab.click();
+    owner.check();
     const input = owner.dialog.querySelector("#evt-search");
     const number = self.PokecatchBattleData.pokemon[mon?.id]?.num ?? mon?.id;
     // Search narrows the virtual list. Only the exact UID identifies a member.
-    const queries = input && number != null ? [String(number), ""] : [""];
+    const queries = !borrowed && input && number != null ? [String(number), ""] : [""];
     const findCell = () => {
       owner.check();
-      const grid = owner.dialog.querySelector("#evt-pc");
+      const grid = owner.dialog.querySelector(gridSelector);
       if (!grid || grid.hidden) return null;
       return [...grid.querySelectorAll("[data-uid]")].find(cell => cell.dataset.uid === uid);
     };
@@ -4763,7 +4856,7 @@
         input.dispatchEvent(new Event("input", { bubbles: true }));
         owner.check();
       }
-      const grid = owner.dialog.querySelector("#evt-pc");
+      const grid = owner.dialog.querySelector(gridSelector);
       if (!grid || grid.hidden) return null;
       grid.scrollTop = 0;
       await delay(100);
@@ -4884,21 +4977,29 @@
     }
   }
 
-  async function fillUndergroundSlot(bay, slot) {
-    if (openingRegisteredMap || undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
-    if (!slot) return;
-    const validate = () => {
-      const save = readSave();
+  async function applyUndergroundSlot(slot, check) {
+    const validate = (save = readSave()) => {
+      check?.(save);
       const reason = self.PokecatchUndergroundRequest.fillBlock(save, slot);
       if (reason) throw new Error(reason);
     };
+    const save = readSave();
+    validate(save);
+    const team = slot.team.map(mon => ({ ...mon, name: self.PokecatchBattleData.pokemon[mon.id]?.name || engine.nameOf(mon.id) }));
+    const order = team.map(mon => mon.uid);
+    const available = new Set([...(save.mons || []).map(mon => mon.uid),
+      ...team.filter(mon => mon.lent).map(mon => mon.uid)]);
+    return runTeamFill(`under:${slot.bay}`, { team, order }, validate, { available });
+  }
+
+  async function fillUndergroundSlot(bay, slot) {
+    if (openingRegisteredMap || undergroundRunning || undergroundPlanStatus !== "idle" || fillStatus?.status === "filling") return;
+    if (!slot) return;
     undergroundPlanStatus = "filling";
     undergroundPlanMessage = `正在填入槽位 ${bay + 1}…`;
     renderRecommend(readSave());
     try {
-      validate();
-      const team = slot.team.map(mon => ({ ...mon, name: self.PokecatchBattleData.pokemon[mon.id]?.name || engine.nameOf(mon.id) }));
-      const outcome = await runTeamFill(`under:${bay}`, { team, order: team.map(mon => mon.uid) }, validate);
+      const outcome = await applyUndergroundSlot(slot);
       undergroundPlanMessage = outcome.warning || `已填入槽位 ${bay + 1}，未出发`;
     } catch (error) {
       undergroundPlanMessage = error.message || "填入失败";
@@ -6267,7 +6368,7 @@
     const signature = saveSignatureOf();
     const members = order.map(uid => {
       const loan = self.PokecatchUndergroundRequest.borrowedMember(save, uid);
-      return loan ? { ...loan, lent: true } : save.mons?.find(mon => mon?.uid === uid);
+      return loan ? self.PokecatchUndergroundRequest.loanDetails(loan) : save.mons?.find(mon => mon?.uid === uid);
     });
     if (members.some(mon => !mon)) return null;
     return JSON.stringify([save.trainer?.id, save.trainer?.since, signature.shinyIds(save.dex),
@@ -6315,6 +6416,104 @@
     return nativeDailyEstimates.get(kind).result;
   }
 
+  function nativeUndergroundTabs() {
+    return document.querySelector('#screen-underground.active .ug[data-tab="exp"] .ug-tabs');
+  }
+
+  async function toggleNativeUndergroundRecommendation() {
+    if (nativeUndergroundRun) {
+      const job = teamJobCenter.forTab("under");
+      if (job?.status === "running") teamJobCenter.cancel(job.id);
+      else nativeUndergroundRun.abort.abort();
+      scheduleNativeTeamEstimates();
+    } else if (nativeUndergroundTabs()) {
+      nativeUndergroundMessage = "";
+      await predictRemainingUnderground(false, { autoFill: true });
+      scheduleNativeTeamEstimates();
+    }
+  }
+
+  async function applyNativeUndergroundPlan({ plan, available, unavailable }, drafts, updateProgress, signal) {
+    const { slots } = plan;
+    const failures = [];
+    const unavailableLabels = { theme: "未读到洞窟主题", start: "起始层不可用", team: "没有可用的 100 级三人队",
+      friend: "暂无可借用的 100 级好友宝可梦", "friend-team": "无法组成含 1 只好友宝可梦的 100 级三人队" };
+    for (const { bay, reason } of unavailable || []) failures.push(`槽位 ${bay + 1}：${unavailableLabels[reason] || "暂无推荐"}`);
+    for (const bay of available || []) {
+      if (!slots.some(slot => slot.bay === bay) && !unavailable?.some(slot => slot.bay === bay)) {
+        failures.push(`槽位 ${bay + 1}：可用队伍不足`);
+      }
+    }
+    for (const [index, slot] of slots.entries()) {
+      signal.throwIfAborted();
+      const { bay, start, theme } = slot;
+      const key = `under:${bay}`;
+      const validate = save => {
+        signal.throwIfAborted();
+        if (!nativeUndergroundTabs()) throw new Error("请在地下通道的探险页重试");
+        if (save?.under?.next?.[bay] !== theme || undergroundSlotStart(save, bay) !== start
+            || !sameTeamOrder(save?.eventTeams?.[key] ?? [], drafts?.[key] ?? [])) {
+          throw new Error("槽位设置或队伍已变化，请重新推荐");
+        }
+      };
+      undergroundPlanStatus = "filling";
+      updateProgress({ stage: "fill", completed: index, total: slots.length });
+      try {
+        const outcome = await applyUndergroundSlot(slot, validate);
+        nativeUndergroundRun.filled++;
+        if (outcome.warning) failures.push(`槽位 ${bay + 1}：${outcome.warning}`);
+      } catch (error) {
+        signal.throwIfAborted();
+        failures.push(`槽位 ${bay + 1}：${error.message || "填入失败"}`);
+      }
+    }
+    signal.throwIfAborted();
+    if (failures.length || !slots.length) throw new Error(failures.join(" · ") || "暂无可填入的队伍");
+    nativeUndergroundMessage = `已填入 ${nativeUndergroundRun.filled} 个槽位 · 等待开始`;
+  }
+
+  function nativeUndergroundButtonText() {
+    if (!nativeUndergroundRun) return nativeUndergroundMessage ? nativeUndergroundMessage + " · 再次推荐" : "一键推荐";
+    if (nativeUndergroundRun.abort.signal.aborted) return "正在取消…";
+    const { stage, completed, total } = undergroundProgress || {};
+    const stages = { friends: "读取好友名单", prepare: "准备模拟器", scout: "初筛队伍", sample: "模拟候选队伍",
+      refine: "复算入围队伍", combine: "整理结果", fill: "填入队伍" };
+    return (stages[stage] || "启动模拟器") + (total > 0 ? ` ${completed}/${total}` : "…") + " · 点击取消";
+  }
+
+  let nativeUndergroundButton;
+  function refreshNativeUndergroundRecommendation() {
+    const tabs = nativeUndergroundTabs();
+    if (!tabs) {
+      nativeUndergroundButton?.remove();
+      return;
+    }
+    if (!nativeUndergroundButton) {
+      nativeUndergroundButton = document.createElement("button");
+      nativeUndergroundButton.type = "button";
+      nativeUndergroundButton.className = "btn small pel-under-recommend";
+      nativeUndergroundButton.setAttribute("aria-live", "polite");
+      nativeUndergroundButton.addEventListener("click", () => void toggleNativeUndergroundRecommendation());
+    }
+    const button = nativeUndergroundButton;
+    const picker = nativeUndergroundRun && activeTeamPicker()?.querySelector(".evt-head:has(.ug-leg)");
+    if (picker) {
+      if (button.parentElement !== picker) picker.append(button);
+    } else if (tabs.nextElementSibling !== button) {
+      tabs.after(button);
+    }
+    const idleSlot = tabs.closest(".ug").querySelector("[data-ug-slot]:not(:disabled)");
+    const busy = undergroundRunning || undergroundPlanStatus !== "idle" || teamJobCenter.forTab("under")?.status === "running";
+    button.disabled = nativeUndergroundRun ? nativeUndergroundRun.abort.signal.aborted
+      : !idleSlot || busy || openingRegisteredMap || fillStatus?.status === "filling";
+    const label = !idleSlot && !nativeUndergroundRun ? "暂无空闲槽位" : nativeUndergroundButtonText();
+    if (button.textContent !== label) button.textContent = label;
+    button.title = nativeUndergroundRun ? label : "一键推荐 · 按当前洞窟与起始层模拟并填入";
+    const { completed, total } = undergroundProgress || {};
+    const progress = nativeUndergroundRun && total > 0 ? `${100 * completed / total}%` : "0%";
+    button.style.setProperty("--pel-under-progress", progress);
+  }
+
   const nativeTeams = self.PokecatchNativeTeamEstimates;
   const paintNativeTeams = nativeTeams.create(document);
   const autoNativeTeams = nativeTeams.createEstimator({
@@ -6357,6 +6556,7 @@
   }
 
   function refreshNativeTeamEstimates() {
+    refreshNativeUndergroundRecommendation();
     let save, legend, league, expeditions;
     const asOf = Date.now();
     const automaticSlots = [];

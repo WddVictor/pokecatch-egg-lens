@@ -21,6 +21,19 @@
 .ug-ctl > .pel-team-estimate { flex: 0 1 auto; }
 .pel-expedition-result { display: flex; width: max-content; margin: 0 8px 8px; }
 
+.pel-under-recommend {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-block: 8px;
+  text-align: start;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+  background-image: linear-gradient(var(--pel-under-fill, #70cdb740), var(--pel-under-fill, #70cdb740));
+  background-repeat: no-repeat;
+  background-size: var(--pel-under-progress, 0%) 100%;
+}
+
 body:has(> .pel-taste) {
   --pel-taste-width: 264px;
   --pel-taste-gap: 12px;

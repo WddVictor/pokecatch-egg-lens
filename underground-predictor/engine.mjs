@@ -1,5 +1,5 @@
 import { towerSource } from "./tower-fast.mjs";
-import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
+import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, REVIEWED_CLIENT_313, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
 import { clientBounds } from "./battle-shape.mjs";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -51,16 +51,17 @@ const ENVIRONMENT = `
   });
 `;
 
-const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, CURRENT_REVIEWED_CLIENT];
+const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, REVIEWED_CLIENT_313, CURRENT_REVIEWED_CLIENT];
 let lastBounds;
 function entries(source, hash, endProperty) {
   if (lastBounds?.hash === hash && lastBounds.endProperty === endProperty) return lastBounds.bounds;
   let bounds;
   if (reviewedClients.includes(hash)) {
-    const clock = source.indexOf("a.TabLock=function");
-    const dex = source.indexOf("a.POKEDEX=", clock);
-    const end = source.indexOf("a." + endProperty + "=function", dex);
-    if (clock >= 0 && dex > clock && end > dex) bounds = { namespace: "a", clock, dex, end };
+    const namespace = hash === CURRENT_REVIEWED_CLIENT ? "t" : "a";
+    const clock = source.indexOf(namespace + ".TabLock=function");
+    const dex = source.indexOf(namespace + ".POKEDEX=", clock);
+    const end = source.indexOf(namespace + "." + endProperty + "=function", dex);
+    if (clock >= 0 && dex > clock && end > dex) bounds = { namespace, clock, dex, end };
   } else {
     try {
       bounds = clientBounds(source, endProperty);
@@ -132,12 +133,19 @@ export function loadEngine(source, request, { accelerate = true } = {}) {
     if (!game.FriendLend && (state.fl?.copies || state.under?.slots?.some(slot => slot.mons?.some(mon => mon?.lent)))) {
       const { Game, FORMS, Underground } = game;
       const regionOf = mon => Game.regionOfDex(FORMS?.isMega?.(mon.id) ? FORMS.baseOf(mon.id) : mon.id);
+      const ownerOf = uid => uid.split(":", 2).join(":") + ":";
+      const usedToday = mon => {
+        const { fl } = Game.S;
+        if (fl?.day !== Underground.dayKey(Game.time())) return false;
+        const used = fl.used || {};
+        return used[mon.uid] || Object.keys(used).filter(uid => used[uid] && uid.startsWith(ownerOf(mon.uid))).length >= 3;
+      };
       game.FriendLend = {
         isCopy: uid => typeof uid === "string" && uid.startsWith("f:"),
         // The client's expedition sandbox clones every participant into its own roster.
         mon: uid => Game.S.mons.find(mon => mon.uid === uid) ?? Game.S.fl?.copies?.[uid],
-        lock: mon => !Game.regionDone(regionOf(mon)) ? "借用队员的地区尚未通关"
-          : Game.S.fl?.day === Underground.dayKey(Game.time()) && Game.S.fl.used?.[mon.uid] ? "队员今天已被借用" : null,
+        lock: mon => Game.isLegend?.(mon.id) || !Game.regionDone(regionOf(mon)) ? "借用队员的地区尚未通关"
+          : usedToday(mon) ? "队员今天已被借用" : null,
         hereLock: region => Game.regionDone(region) ? null : "当前地区尚未通关，无法借用队员",
         step: () => false,
       };

@@ -15,16 +15,16 @@
 - `dev/extract-wild-data.cjs` / `dev/extract-habitat-data.cjs`：生成 `dex-wild-data.js` / `dex-habitat-data.js`。
 - `dev/extract-battle-data.cjs`：生成 `battle-data.js`（活动队伍推荐使用的战斗数据）。
 
-当前生成数据的输入是官方 `v0.6.313` 客户端和同一加载器指定的简体中文包。
+当前生成数据的输入是官方 `v0.6.35` 客户端和同一加载器指定的简体中文包。
 
 ```text
-pokecatch-app.js       ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35
-pokecatch-lang-zh.js   736867ca0456c737be3b2ec2266d319d753880f3235b46d5911d363aac4287e4
+pokecatch-app.js       443c0fff1a1908f1772dc05aaa6326f829a222e74a880a937e21078b7fc48682
+pokecatch-lang-zh.js   426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d85c2dc51
 ```
 
 ## 更新游戏数据
 
-1. 请用户把新版的 `pokecatch-app.js` 和 `pokecatch-lang-zh.js` 放进 `dev/local/`。不要自动从 Downloads 复制，也不要读存档快照。
+1. 运行 `node .agents/skills/update-pokecatch-client/scripts/check-client.mjs --write`，核对官网下载文件的指纹并更新 `dev/local/`。
 2. 运行提取器。先写临时文件，成功后再替换，避免提取失败时截断已提交的数据：
 
    ```bash

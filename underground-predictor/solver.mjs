@@ -11,10 +11,12 @@ const PREVIEW_SCOUT_LIMIT = 8;
 const PREVIEW_SCOUT_TRIALS = 2;
 const PREVIEW_FINALISTS = 2;
 const PREVIEW_TRIALS = 5;
+const DAILY_LOANS_PER_FRIEND = 3;
 
 export function normalizeRequest(input, wire, { snapshot, expeditionAt }) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("输入必须是 JSON 对象");
-  const save = snapshot(wire.unpack(input.save));
+  const includeFriends = input.includeFriends === true;
+  const save = snapshot(wire.unpack(input.save), { includeFriends });
   const { theme, bay, build, currentTeam, mode, starts } = input;
   if (mode !== undefined && mode !== "remaining" && mode !== "current") throw new Error("无效的模拟模式");
   if (mode === "remaining" && [theme, bay, input.start, currentTeam].some(value => value !== undefined)) {
@@ -56,11 +58,12 @@ export function normalizeRequest(input, wire, { snapshot, expeditionAt }) {
     throw new Error("自动预估需要未出发的三人队伍和槽位");
   }
   const hasBorrowed = currentTeam?.some(uid => save.fl?.copies?.[uid]);
-  if (!mode && !expedition && save.mons.length + Number(Boolean(hasBorrowed)) < 3) {
+  if (!mode && !expedition && !includeFriends && save.mons.length + Number(Boolean(hasBorrowed)) < 3) {
     throw new Error("输入需要至少 3 只宝可梦的存档");
   }
   return { save, theme, bay, build, start, seeds: preview ? PREVIEW_TRIALS : seeds, asOf, timeZone,
-    currentTeam, expedition, mode, starts, expeditionAt, ...(preview ? { preview } : {}) };
+    currentTeam, expedition, mode, starts, expeditionAt, includeFriends, respectDrafts: input.respectDrafts === true,
+    ...(preview ? { preview } : {}) };
 }
 
 export function orderedTeam(team) {
@@ -85,7 +88,8 @@ function compare(left, right) {
 }
 
 function describe(mon) {
-  return { uid: mon.uid, id: mon.id, level: mon.level, shiny: Boolean(mon.shiny), rank: mon.rank ?? 0 };
+  return { uid: mon.uid, id: mon.id, level: mon.level, shiny: Boolean(mon.shiny), rank: mon.rank ?? 0,
+    ...(mon.lent && { lent: true }), ...(mon.approximate && { approximate: true }) };
 }
 
 export function rate(mon, theme, game) {
@@ -103,23 +107,28 @@ export function rate(mon, theme, game) {
   });
 }
 
-function* legalTriples(rows, Game, firstRequired = false) {
-  const firstLimit = firstRequired ? Math.min(1, rows.length - 2) : rows.length - 2;
-  for (let firstIndex = 0; firstIndex < firstLimit; firstIndex++) {
+function canJoin(Game, team, mon) {
+  return !(mon.lent && team.some(member => member.lent)) &&
+    !Game.holdsOne?.(team.map(member => member.uid), mon);
+}
+
+function* legalTriples(rows, Game, firstLimit = rows.length - 2) {
+  for (let firstIndex = 0; firstIndex < Math.min(firstLimit, rows.length - 2); firstIndex++) {
     const first = rows[firstIndex];
-    if (Game.holdsOne([], first.mon)) continue;
+    if (!canJoin(Game, [], first.mon)) continue;
     for (let secondIndex = firstIndex + 1; secondIndex < rows.length - 1; secondIndex++) {
       const second = rows[secondIndex];
-      if (Game.holdsOne([first.mon.uid], second.mon)) continue;
+      if (!canJoin(Game, [first.mon], second.mon)) continue;
       for (let thirdIndex = secondIndex + 1; thirdIndex < rows.length; thirdIndex++) {
         const third = rows[thirdIndex];
-        if (!Game.holdsOne([first.mon.uid, second.mon.uid], third.mon)) yield [first, second, third];
+        if (canJoin(Game, [first.mon, second.mon], third.mon)) yield [first, second, third];
       }
     }
   }
 }
 
-export function selectTeams(eligible, theme, game, ratings, scoutLimit, required) {
+export function selectTeams(eligible, theme, game, ratings, scoutLimit, required, requireFriend = false) {
+  if (requireFriend && (!eligible.some(mon => mon.lent) || eligible.filter(mon => !mon.lent).length < 2)) return [];
   const ranked = eligible.map(mon => {
     if (!ratings.has(mon)) {
       const scores = rate(mon, theme, game);
@@ -136,10 +145,22 @@ export function selectTeams(eligible, theme, game, ratings, scoutLimit, required
     if (pool.size >= CANDIDATE_LIMIT) break;
     pool.add(row);
   }
+  if (requireFriend) {
+    for (const row of ranked.filter(row => row.mon.lent).slice(0, 8)) pool.add(row);
+    for (const row of ranked.filter(row => !row.mon.lent).slice(0, 8)) pool.add(row);
+  }
   const requiredRow = required && ratings.get(required);
-  const putRequiredFirst = rows => requiredRow ? [requiredRow, ...rows.filter(row => row !== requiredRow)] : rows;
+  function triples(rows) {
+    if (requireFriend) {
+      const friends = rows.filter(row => row.mon.lent);
+      const owned = rows.filter(row => !row.mon.lent);
+      return legalTriples([...friends, ...owned], game.Game, friends.length);
+    }
+    return requiredRow ? legalTriples([requiredRow, ...rows.filter(row => row !== requiredRow)], game.Game, 1)
+      : legalTriples(rows, game.Game);
+  }
   const teams = [];
-  for (const rows of legalTriples(putRequiredFirst([...pool]), game.Game, !!requiredRow)) {
+  for (const rows of triples([...pool])) {
     const [first, second, third] = rows;
     const score = first.scores.reduce((sum, value, index) => {
       const secondScore = second.scores[index];
@@ -151,7 +172,7 @@ export function selectTeams(eligible, theme, game, ratings, scoutLimit, required
   teams.sort((left, right) => right.score - left.score);
   const ordered = rows => orderedTeam(rows.map(row => row.mon));
   if (teams.length) return teams.slice(0, scoutLimit).map(({ rows }) => ordered(rows));
-  const fallback = legalTriples(putRequiredFirst(ranked), game.Game, !!requiredRow).next().value;
+  const fallback = triples(ranked).next().value;
   return fallback ? [ordered(fallback)] : [];
 }
 
@@ -175,7 +196,7 @@ export function clientTeam(roster, theme, game) {
   for (let attempt = 0; attempt < 4 && pool.length >= 3; attempt++) {
     const team = Adventure.counterTeam(pool, 3).map(uid => byUid.get(uid)).filter(Boolean);
     const valid = team.length === 3 && team.every((mon, index) =>
-      !Game.holdsOne?.(team.slice(0, index).map(member => member.uid), mon) &&
+      canJoin(Game, team.slice(0, index), mon) &&
       !team.slice(0, index).some(other => Game.teamApart?.(mon, other)));
     if (valid) return team;
     const drop = team.find(Boolean) ?? pool.at(-1);
@@ -185,8 +206,12 @@ export function clientTeam(roster, theme, game) {
   return null;
 }
 
+function undergroundDay(Underground, asOf) {
+  return Underground.dayKey?.(asOf) ?? new Date(asOf).toISOString().slice(0, 10);
+}
+
 export function availableMons(request, { Game, Underground }) {
-  const day = Underground.dayKey?.(request.asOf) ?? new Date(request.asOf).toISOString().slice(0, 10);
+  const day = undergroundDay(Underground, request.asOf);
   const under = Game.S.under || {};
   const occupied = new Set([
     ...request.save.under.slots.flatMap(slot => [...(slot.team || []), ...slot.mons.map(mon => mon?.uid)]),
@@ -194,30 +219,35 @@ export function availableMons(request, { Game, Underground }) {
     ...Object.entries(request.save.eventTeams).flatMap(([key, team]) =>
       request.bay !== undefined && key !== `under:${request.bay}` ? team : []),
   ]);
-  const selectedLoans = (request.currentTeam || []).map(uid => Game.S.fl?.copies?.[uid]).filter(Boolean);
-  return new Map([...Game.S.mons, ...selectedLoans].filter(mon => mon && typeof mon.uid === "string" && mon.uid &&
+  const copies = Game.S.fl?.copies || {};
+  const loans = request.includeFriends ? Object.values(copies)
+    : (request.currentTeam || []).map(uid => copies[uid]);
+  return new Map([...Game.S.mons, ...loans].filter(mon => mon && typeof mon.uid === "string" && mon.uid &&
     Game.DEX[mon.id] && Number.isInteger(mon.level) && mon.level > 0 && mon.level <= 100 &&
     !occupied.has(mon.uid) && !(under.day === day && under.used?.[mon.uid]) && !Underground.why(mon))
     .map(mon => [mon.uid, mon]));
 }
 
-function candidateRoster(available) {
-  return orderedTeam([...available.values()].filter(mon => mon.level === 100 && !mon.lent));
+function candidateRoster(available, includeFriends) {
+  return orderedTeam([...available.values()].filter(mon => mon.level === 100 && (includeFriends || !mon.lent)));
 }
 
-function teamSelectors({ game, teamCache, hash }, mode) {
+function teamSelectors({ game, teamCache, hash }, mode, requireFriend) {
   const ratingsByTypes = new Map();
   function select(kind, roster, theme, limit, compute) {
     if (!teamCache || !hash) return compute();
-    const orders = teamCache.select([hash, "under", mode, kind, theme.key, limit, candidateRosterKey(game, roster)],
+    const orders = teamCache.select([hash, "under", mode, kind, theme.key, limit, candidateRosterKey(game, roster),
+      ...(requireFriend ? ["require-friend"] : [])],
       () => compute().map(team => team.map(mon => mon.uid)));
     const byUid = new Map(roster.map(mon => [mon.uid, mon]));
     return orders.map(order => order.map(uid => byUid.get(uid)));
   }
   return {
     client(roster, theme) {
-      return select("client", roster, theme, 1, () => {
-        const team = clientTeam(roster, theme, game);
+      if (requireFriend) return undefined;
+      const owned = roster.filter(mon => !mon.lent);
+      return select("client", owned, theme, 1, () => {
+        const team = clientTeam(owned, theme, game);
         return team ? [team] : [];
       })[0];
     },
@@ -225,7 +255,7 @@ function teamSelectors({ game, teamCache, hash }, mode) {
       return select("scout", roster, theme, limit, () => {
         const key = JSON.stringify(theme.types);
         if (!ratingsByTypes.has(key)) ratingsByTypes.set(key, new WeakMap());
-        return selectTeams(roster, theme, game, ratingsByTypes.get(key), limit);
+        return selectTeams(roster, theme, game, ratingsByTypes.get(key), limit, undefined, requireFriend);
       });
     },
   };
@@ -237,6 +267,11 @@ export function teamKey(team) {
 
 export function singleSeeds(theme, start, kind, count) {
   return Array.from({ length: count }, (_, index) => `egg-lens-${theme}-${start}-${kind}-${index + 1}`);
+}
+
+function unavailableTeam(roster, requireFriend) {
+  if (!requireFriend) return "team";
+  return roster.some(mon => mon.lent) ? "friend-team" : "friend";
 }
 
 function summarizeRuns(runs) {
@@ -256,9 +291,27 @@ function peakMedian(slots, limit) {
   return low;
 }
 
-function bestPlan(groups, limit) {
+function loanOwner(uid) {
+  return uid.split(":", 2).join(":");
+}
+
+function usedFriendLoans(request, Underground) {
+  const counts = new Map();
+  const { fl } = request.save;
+  if (request.includeFriends && fl?.day === undergroundDay(Underground, request.asOf)) {
+    for (const [uid, used] of Object.entries(fl.used || {})) {
+      if (!used) continue;
+      const owner = loanOwner(uid);
+      counts.set(owner, (counts.get(owner) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function bestPlan(groups, limit, friendUses) {
   const assigned = [];
   const used = new Set();
+  const uses = new Map(friendUses);
   let best = null;
   function score() {
     const peak = peakMedian(assigned, limit);
@@ -282,11 +335,17 @@ function bestPlan(groups, limit) {
     }
     for (const slot of groups[index]) {
       if (slot.team.some(mon => used.has(mon.uid))) continue;
+      const loan = slot.team.find(mon => mon.lent);
+      const owner = loan && loanOwner(loan.uid);
+      const count = uses.get(owner) ?? 0;
+      if (owner && count >= DAILY_LOANS_PER_FRIEND) continue;
+      if (owner) uses.set(owner, count + 1);
       for (const mon of slot.team) used.add(mon.uid);
       assigned.push(slot);
       visit(index + 1);
       assigned.pop();
       for (const mon of slot.team) used.delete(mon.uid);
+      if (owner) uses.set(owner, count);
     }
     visit(index + 1);
   }
@@ -321,6 +380,7 @@ async function solveRemaining(request, engine, report) {
   const scoutTrials = preview ? PREVIEW_SCOUT_TRIALS : 3;
   const finalistLimit = preview ? PREVIEW_FINALISTS : BATCH_FINALISTS;
   const floorLimit = CONFIG.UNDERGROUND.FLOORS;
+  const friendUses = usedFriendLoans(request, Underground);
   const record = Math.min(floorLimit, Math.max(0, Math.trunc(request.save.under.best || 0)));
   const available = [];
   const unavailable = [];
@@ -343,24 +403,41 @@ async function solveRemaining(request, engine, report) {
       return run;
     }));
     const byUid = availableMons(request, game);
-    const roster = candidateRoster(byUid);
-    const selectors = teamSelectors(engine, "remaining");
+    const roster = candidateRoster(byUid, request.includeFriends);
+    const drafts = Object.entries(request.save.eventTeams)
+      .map(([key, team]) => [Number(key.slice(6)), team])
+      .filter(([bay]) => !request.expeditionAt(request.save, bay));
+    const rosters = new Map(available.map(({ bay }) => {
+      const reservedMembers = new Set(drafts.flatMap(([other, team]) =>
+        other !== bay ? team.filter(uid => request.respectDrafts || uid.startsWith("f:")) : []));
+      return [bay, roster.filter(mon => !reservedMembers.has(mon.uid))];
+    }));
+    const selectors = teamSelectors(engine, "remaining", request.includeFriends);
     const limit = available.length;
     const fallback = new Map();
     const clientByBay = new Map();
     const reserved = new Set();
+    const reservedFriendUses = new Map(friendUses);
     for (const { bay, theme } of available) {
-      const availableRoster = roster.filter(mon => !reserved.has(mon.uid));
+      const availableRoster = rosters.get(bay).filter(mon => !reserved.has(mon.uid) &&
+        (!mon.lent || (reservedFriendUses.get(loanOwner(mon.uid)) ?? 0) < DAILY_LOANS_PER_FRIEND));
       const recommended = selectors.client(availableRoster, theme);
       const [team] = recommended ? [recommended] : selectors.scout(availableRoster, theme, 1);
       clientByBay.set(bay, recommended);
       if (!team) continue;
       fallback.set(bay, team);
-      for (const mon of team) reserved.add(mon.uid);
+      for (const mon of team) {
+        reserved.add(mon.uid);
+        if (mon.lent) {
+          const owner = loanOwner(mon.uid);
+          reservedFriendUses.set(owner, (reservedFriendUses.get(owner) ?? 0) + 1);
+        }
+      }
     }
     const shortlists = [];
     for (const { bay, theme, start } of available) {
-      const recommended = clientByBay.has(bay) ? clientByBay.get(bay) : selectors.client(roster, theme);
+      const roster = rosters.get(bay);
+      const recommended = clientByBay.get(bay);
       const options = new Map();
       if (recommended) options.set(teamKey(recommended), recommended);
       for (const team of selectors.scout(roster, theme, scoutLimit)) {
@@ -411,7 +488,7 @@ async function solveRemaining(request, engine, report) {
         if (!best) continue;
         const avoid = new Set(best.team.map(mon => mon.uid));
         const alternative = byRanked.find(row => row.team.every(mon => !avoid.has(mon.uid)))?.team ??
-          selectors.scout(roster.filter(mon => !avoid.has(mon.uid)), theme, 1)[0];
+          selectors.scout(rosters.get(bay).filter(mon => !avoid.has(mon.uid)), theme, 1)[0];
         if (alternative) finalists.set(teamKey(alternative), alternative);
       }
     }
@@ -425,10 +502,13 @@ async function solveRemaining(request, engine, report) {
     });
     for (const [index, candidates] of sampledGroups.entries()) {
       if (candidates.length) groups.push(candidates);
-      else unavailable.push({ bay: shortlists[index].bay, reason: "team" });
+      else {
+        const { bay } = shortlists[index];
+        unavailable.push({ bay, reason: unavailableTeam(rosters.get(bay), request.includeFriends) });
+      }
     }
     if (trials < samples && groups.length) {
-      const provisional = bestPlan(groups, floorLimit);
+      const provisional = bestPlan(groups, floorLimit, friendUses);
       const selected = new Map();
       for (const slot of provisional.slots) {
         if (!selected.has(slot.bay)) selected.set(slot.bay, new Set());
@@ -449,7 +529,7 @@ async function solveRemaining(request, engine, report) {
     }
   }
   report({ stage: "combine" });
-  const plan = bestPlan(groups, floorLimit);
+  const plan = bestPlan(groups, floorLimit, friendUses);
   return { mode: "remaining", plan, available: available.map(row => row.bay), unavailable, record,
     samples, bundle: { hash, version }, timeZone: request.timeZone, ...(preview ? { preview } : {}) };
 }
@@ -469,7 +549,7 @@ export async function solve(request, engine, report = () => {}) {
   if (expedition ? request.start > CONFIG.UNDERGROUND.FLOORS : !Underground.starts().includes(request.start)) {
     throw new Error("该起始层不可用");
   }
-  const legal = team => team.every((mon, index) => !Game.holdsOne(team.slice(0, index).map(member => member.uid), mon));
+  const legal = team => team.every((mon, index) => canJoin(Game, team.slice(0, index), mon));
   const selected = expedition ? expedition.mons : request.currentTeam?.map(uid => {
     const loan = request.save.fl?.copies?.[uid];
     return Game.S.mons.find(mon => mon.uid === uid) ?? loan;
@@ -477,13 +557,14 @@ export async function solve(request, engine, report = () => {}) {
   const validRoster = selected?.length >= 3 && selected.every(mon => mon && typeof mon.uid === "string"
     && Game.DEX[mon.id] && Number.isInteger(mon.level) && mon.level > 0)
     && new Set(selected.map(mon => mon.uid)).size === selected.length;
-  const compareCurrent = validRoster && (Boolean(expedition) || (selected.filter(mon => mon.lent).length <= 1 && legal(selected)));
+  const compareCurrent = validRoster && (Boolean(expedition) || legal(selected));
   let eligible = 0;
   let teamOptions = [];
+  let recommendationUnavailable;
   if (!currentOnly) {
-    const rosterMons = candidateRoster(availableMons(request, game));
+    const rosterMons = candidateRoster(availableMons(request, game), request.includeFriends);
     eligible = rosterMons.length;
-    const selectors = teamSelectors(engine, "single");
+    const selectors = teamSelectors(engine, "single", request.includeFriends);
     const recommended = selectors.client(rosterMons, theme);
     const optionMap = new Map();
     for (const team of [recommended, ...selectors.scout(rosterMons, theme, scoutLimit)]) {
@@ -492,7 +573,10 @@ export async function solve(request, engine, report = () => {}) {
       if (!optionMap.has(key)) optionMap.set(key, team);
     }
     teamOptions = [...optionMap.values()].slice(0, scoutLimit);
-    if (!teamOptions.length && !expedition && !compareCurrent) throw new Error("盒子里没有可派遣的 100 级三人队");
+    if (!teamOptions.length) {
+      if (request.includeFriends) recommendationUnavailable = unavailableTeam(rosterMons, true);
+      else if (!expedition && !compareCurrent) throw new Error("盒子里没有可派遣的 100 级三人队");
+    }
   }
   if (expedition) setTime(expedition.start);
 
@@ -530,6 +614,7 @@ export async function solve(request, engine, report = () => {}) {
     eligible,
     teamsScreened: screened.length,
     recommended: finalists[0] ?? null,
+    ...(recommendationUnavailable ? { recommendationUnavailable } : {}),
     current,
     currentUnavailable: Boolean(selected && !compareCurrent),
     ...(preview ? { preview } : {}),

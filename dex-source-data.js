@@ -1,5 +1,5 @@
 // Generated from the local PokeCatch client by dev/extract-dex-sources.cjs.
-// Client SHA-256 ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35; zh-Hans SHA-256 736867ca0456c737be3b2ec2266d319d753880f3235b46d5911d363aac4287e4.
+// Client SHA-256 443c0fff1a1908f1772dc05aaa6326f829a222e74a880a937e21078b7fc48682; zh-Hans SHA-256 426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d85c2dc51.
 (function (root) {
   const data = {
     chapters: [
@@ -303,7 +303,6 @@
     {"chapter":70,"place":"4号道路（北）","members":{"551":{"base":1,"sand":1},"554":{"base":1,"sun":1},"559":{"base":1,"summer":1},"592":{"base":1}}},
     {"chapter":70,"place":"16号道路","members":{"510":{"base":1},"568":{"base":1},"572":{"base":1,"winter":1},"574":{"base":1,"day":0},"577":{"base":1,"night":0}}},
     {"chapter":70,"place":"5号道路","members":{"510":{"base":1},"568":{"base":1},"572":{"base":1,"winter":1},"574":{"base":1,"day":0},"577":{"base":1,"night":0},"595":{"storm":1}}},
-    {"chapter":71,"place":"帆巴吊桥","members":{"580":{"base":1}}},
     {"chapter":71,"place":"冷冻仓库","members":{"507":{"base":1},"532":{"base":1},"572":{"base":1},"582":{"base":1}}},
     {"chapter":72,"place":"6号道路","members":{"520":{"base":1},"535":{"rain":1},"541":{"base":1,"spring":1},"550":{"base":1,"day":0},"582":{"base":1,"winter":1},"585":{"spring":1},"588":{"base":1,"autumn":1},"590":{"base":1,"autumn":1},"602":{"storm":1},"55001":{"base":1,"night":0}}},
     {"chapter":72,"place":"6号道路（北）","members":{"520":{"base":1},"535":{"rain":1},"541":{"base":1,"spring":1},"550":{"base":1,"day":0},"582":{"base":1,"winter":1},"585":{"spring":1},"588":{"base":1,"autumn":1},"590":{"base":1,"autumn":1},"602":{"storm":1},"55001":{"base":1,"night":0}}},

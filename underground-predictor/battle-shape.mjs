@@ -497,7 +497,7 @@ export function battleShape(prefix, source, namespaceName, ranked) {
   }
   const candidates = { boot: [], roster: [], frame: [] };
   walk(adventureCode, node => {
-    if (node.type === "FunctionDeclaration") {
+    if (node.type === "FunctionDeclaration" && node.params.length === 0) {
       const [first, second] = node.body.body;
       const initCall = first?.declarations?.length === 1 && first.declarations[0].init;
       if (initCall?.type === "CallExpression" && bindingOf(initCall.callee) === init && initCall.arguments.length === 0
@@ -515,20 +515,24 @@ export function battleShape(prefix, source, namespaceName, ranked) {
     const { left, right } = node;
     if (left.type !== "CallExpression" || !member(left.callee, "find") || !member(left.callee.object, "mons")
       || right.type !== "ChainExpression" || !member(right.expression.callee, "allyMon")
-      || !member(right.expression.callee.object, "Raids") || bindingOf(right.expression.callee.object.object) !== namespace) return;
+      || !member(right.expression.callee.object, "Raids")) return;
+    const raidsOwner = bindingOf(right.expression.callee.object.object);
+    if (raidsOwner !== namespace && raidsOwner !== registry) return;
     candidates.roster.push(node);
   });
   const text = node => source.slice(node.start - prefix.length, node.end - prefix.length);
   const span = node => ({ start: node.start - prefix.length, end: node.end - prefix.length });
   const boot = unique(candidates.boot);
   const bootState = boot.body.body[0].declarations[0];
-  const roster = unique(candidates.roster);
+  // Newer clients already index the roster in their Game closure.
+  const roster = candidates.roster.length ? unique(candidates.roster) : null;
   const frame = unique(candidates.frame);
   const hooks = {
     hash, names, registry: registry.name,
+    keepProxy: !roster || bindingOf(roster.right.expression.callee.object.object) === registry,
     boot: { ...span(bootState.init), init: text(bootState.init), after: boot.body.body[0].end - prefix.length,
       state: bootState.id.name, game: adventureGame.name, before: boot.start - prefix.length },
-    roster: { ...span(roster.left), mons: text(roster.left.callee.object), uid: text(roster.right.expression.arguments[0]) },
+    roster: roster && { ...span(roster.left), mons: text(roster.left.callee.object), uid: text(roster.right.expression.arguments[0]) },
     frame: { ...span(frame), base: text(frame.properties[0].argument), log: text(frame.properties[1].argument), fields: frame.properties.slice(2).map(text).join(",") },
   };
   if (!ranked) {

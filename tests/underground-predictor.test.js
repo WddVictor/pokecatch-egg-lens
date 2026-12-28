@@ -41,7 +41,8 @@ a.Underground=function(){return {
       const money=theme.key==="crystal"?1200:1000;
       return {floors,loot:{shards,money,geodes:[1,0,0,0,0],items:{},fossils:[],plates:[]}};
     }
-    return {floors:start+team.reduce((sum,mon)=>sum+mon.id+(mon.rank||0),0)+Number(seed.split("-").at(-1))+new Date(Date.now()).getHours()};
+    return {floors:start+team.reduce((sum,mon)=>sum+mon.id+(mon.rank||0),0)+Number(seed.split("-").at(-1))+new Date(Date.now()).getHours(),
+      loot:{shards:0,money:0,geodes:[0,0,0,0,0],items:{},fossils:[],plates:[]}};
   }
 };}(),a.Events=function(){throw Error("online modules loaded")};
 a.CHANGELOG=[{title:"v0.0.1"}];
@@ -90,6 +91,53 @@ test("地下通道单槽和剩余槽位只推荐 100 级个体，单槽仍可评
 
   input.save.mons = input.save.mons.map(mon => mon.id === 25 || mon.id === 7 ? { ...mon, level: 99 } : mon);
   assert.deepEqual((await run({ mode: "remaining" })).plan.slots, []);
+});
+
+test("地下通道好友模式强制借用一只，即使自有队更强", async (t) => {
+  const { data } = fixture(t);
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { normalizeRequest, solve } = await import("../underground-predictor/solver.mjs");
+  const wire = require("../save-wire.js");
+  const { theme, start, currentTeam, ...input } = data;
+  const { save } = input;
+  save.mons = [151, 152, 153, 154, 155, 156].map(id => ({ id, level: 100, uid: "mon-" + id }));
+  save.under.next = [theme, theme];
+  const loans = ["f:friend:one", "f:friend:two"].map((uid, index) => ({ uid, id: index ? 4 : 1, level: 100, lent: true }));
+  save.fl = { day: save.under.day, copies: Object.fromEntries(loans.map(mon => [mon.uid, mon])) };
+  const order = save.mons.slice(0, 3).map(mon => mon.uid);
+  const run = options => {
+    const request = normalizeRequest({ ...input, includeFriends: true, ...options }, wire, requestShape);
+    return solve(request, loadEngine(bundle, request));
+  };
+  const friends = team => team.filter(mon => mon.lent).map(mon => mon.uid);
+
+  const single = await run({ bay: 0, start, currentTeam: order, preview: true });
+  assert.equal(friends(single.recommended.team).length, 1);
+  assert.ok(single.current.median > single.recommended.median);
+
+  const remaining = await run({ mode: "remaining" });
+  assert.equal(remaining.plan.slots.length, 2);
+  assert.deepEqual(remaining.plan.slots.flatMap(slot => friends(slot.team)).sort(), loans.map(mon => mon.uid));
+
+  save.fl.used = { "f:friend:earlier-one": 1, "f:friend:earlier-two": 1 };
+  const quota = await run({ mode: "remaining" });
+  assert.equal(quota.plan.slots.length, 1);
+  assert.equal(friends(quota.plan.slots[0].team).length, 1);
+  delete save.fl.used;
+
+  delete save.fl.copies[loans[1].uid];
+  const limited = await run({ mode: "remaining", preview: true });
+  assert.equal(limited.plan.slots.length, 1);
+  assert.deepEqual(friends(limited.plan.slots[0].team), [loans[0].uid]);
+
+  save.under.used[loans[0].uid] = 1;
+  const unavailable = await run({ bay: 0, start, currentTeam: order });
+  assert.equal(unavailable.recommended, null);
+  assert.equal(unavailable.recommendationUnavailable, "friend");
+  assert.deepEqual(unavailable.current.team.map(mon => mon.uid), order);
+  const skipped = await run({ mode: "remaining" });
+  assert.deepEqual(skipped.plan.slots, []);
+  assert.deepEqual(skipped.unavailable, [{ bay: 0, reason: "friend" }, { bay: 1, reason: "friend" }]);
 });
 
 test("自动地下预估只模拟当前三只并沿用单槽快览种子", async (t) => {
@@ -215,6 +263,8 @@ test("地下队伍允许填入主题已变的空闲槽，仍检查个体与草�
     eventTeams: { "under:1": ["old"] } };
   const when = Date.parse("2026-12-10T01:00:00+08:00");
   const check = () => requestShape.fillBlock(save, slot);
+  assert.match(check(), /须有 1 只好友宝可梦/);
+  slot.team[2] = { uid: "f:friend:one", lent: true };
   assert.equal(check(), null);
   save.under.next[1] = "dark";
   assert.equal(check(), null);
@@ -707,6 +757,12 @@ test("联合深度推荐跳过已出发槽位，并把同一个体分给最需�
   const none = calculate();
   assert.deepEqual(none.plan, plan);
   assert.deepEqual(none.unavailable, []);
+
+  request.respectDrafts = true;
+  const fillable = calculate().plan.slots;
+  assert.deepEqual(fillable.map(slot => slot.bay), [0, 2]);
+  assert.ok(!fillable[0].team.some(mon => mon.uid === "mon-1"));
+  assert.ok(fillable[1].team.some(mon => mon.uid === "mon-1"));
 });
 
 test("可用个体不足时不重复配队，所有槽位已出发则返回空方案", { skip: process.platform !== "darwin" }, (t) => {

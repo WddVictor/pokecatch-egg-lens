@@ -1,4 +1,6 @@
 const {
+  namespaceOf,
+  moduleBindings,
   literal,
   extractNode,
   evaluateNode,
@@ -11,16 +13,12 @@ const {
 const rotomNames = { heat: "加热", wash: "清洗", frost: "结冰", fan: "旋转", mow: "切割" };
 
 function parse(client, language) {
+  const namespace = namespaceOf(client);
   const zh = extract(language, '["zh-Hans"]=');
   const strings = extract(language, '(window.I18N=window.I18N||{})["zh-Hans"]=');
-  const pokemonList = extract(client, "a.POKEDEX=");
+  const pokemonList = extract(client, namespace + ".POKEDEX=");
 
-  const evolutions = extract(client, "a.EVOLUTIONS=");
-  for (const [marker, id] of client.matchAll(/a\.EVOLUTIONS\[(\d+)\]=\[\.\.\.a\.EVOLUTIONS\[\1\]\|\|\[\],/g)) {
-    (evolutions[id] ??= []).push(extract(client, marker));
-  }
-
-  const formsFunction = extractNode(client, "a.FORMS=").callee;
+  const formsFunction = extractNode(client, namespace + ".FORMS=").callee;
   const formList = formsFunction.body.body
     .flatMap((statement) => statement.declarations || [])
     .map((declaration) => declaration.init)
@@ -28,7 +26,7 @@ function parse(client, language) {
       node.elements.some((entry) => entry.type === "ObjectExpression" && property(entry, "base")));
   if (!formList) throw new Error("Missing form definitions");
 
-  const kalos = extractNode(client, "a.KALOS=");
+  const kalos = extractNode(client, namespace + ".KALOS=");
   const kalosForms = property(kalos, "forms");
   const dexForms = [];
   for (const entry of [...formList.elements, ...kalosForms.elements]) {
@@ -45,23 +43,29 @@ function parse(client, language) {
     });
   }
 
-  const formInitializers = initializers(client, "a.FORMS=");
+  const formInitializers = initializers(client, namespace + ".FORMS=");
   const formsNode = formInitializers.at(-1);
-  const battleForms = evaluateNode(formsNode, client, {
-    a: {
-      POKEDEX: pokemonList,
-      KALOS: {
-        forms: literal(property(kalos, "forms"), client),
-        megas: literal(property(kalos, "megas"), client),
-      },
+  const formData = {
+    POKEDEX: pokemonList,
+    KALOS: {
+      forms: literal(property(kalos, "forms"), client),
+      megas: literal(property(kalos, "megas"), client),
     },
-  });
+  };
+  const formBindings = moduleBindings(client.slice(formsNode.start, formsNode.end), formData);
+  const battleForms = evaluateNode(formsNode, client, formBindings);
 
-  const [specialsNode] = initializers(client, "a.SPECIALS=");
+  const evolutions = extract(client, namespace + ".EVOLUTIONS=");
+  for (const [marker, owner, id] of client.matchAll(/([\w$]+)\.EVOLUTIONS\[(\d+)\]=\[\.\.\.\1\.EVOLUTIONS\[\2\]\|\|\[\],/g)) {
+    if (owner !== namespace && !Object.hasOwn(formBindings, owner)) continue;
+    (evolutions[id] ??= []).push(extract(client, marker));
+  }
+
+  const [specialsNode] = initializers(client, namespace + ".SPECIALS=");
   const specials = literal(specialsNode, client);
 
   const questEggs = {};
-  const habitats = extractNode(client, "a.HABITATS=");
+  const habitats = extractNode(client, namespace + ".HABITATS=");
   for (const habitat of habitats.properties) {
     for (const entry of habitat.value.properties || []) {
       const key = keyOf(entry);

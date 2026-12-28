@@ -1,5 +1,5 @@
 // Generated from the local PokeCatch client by dev/extract-quests.cjs.
-// Client SHA-256 ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35; zh-Hans SHA-256 736867ca0456c737be3b2ec2266d319d753880f3235b46d5911d363aac4287e4.
+// Client SHA-256 443c0fff1a1908f1772dc05aaa6326f829a222e74a880a937e21078b7fc48682; zh-Hans SHA-256 426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d85c2dc51.
 (function (root) {
   const data = {
     version: 1,

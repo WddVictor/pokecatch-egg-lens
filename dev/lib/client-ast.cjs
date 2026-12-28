@@ -1,6 +1,19 @@
 const { runInNewContext } = require("node:vm");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
+function namespaceOf(source) {
+  const namespace = /([\w$]+)\.POKEDEX\s*=\s*\[/.exec(source)?.[1];
+  if (!namespace) throw new Error("Missing client data namespace");
+  return namespace;
+}
+
+// A bundle can assign modules through a proxy and read them through its registry.
+function moduleBindings(source, modules) {
+  const names = Object.keys(modules).join("|");
+  const references = source.matchAll(new RegExp("([A-Za-z_$][\\w$]*)\\.(?:" + names + ")\\b", "g"));
+  return Object.fromEntries(Array.from(references, match => [match[1], modules]));
+}
+
 function literal(node, source) {
   if (node.type === "Literal") return node.value;
   if (node.type === "ArrayExpression") return node.elements.flatMap((entry) =>
@@ -51,6 +64,8 @@ function number(source, marker) {
 }
 
 module.exports = {
+  namespaceOf,
+  moduleBindings,
   literal,
   extractNode,
   evaluateNode,

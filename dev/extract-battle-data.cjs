@@ -3,6 +3,8 @@
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const {
+  namespaceOf,
+  moduleBindings,
   literal,
   extractNode,
   evaluateNode,
@@ -20,17 +22,18 @@ if (!clientPath || !languagePath) {
 const client = readFileSync(clientPath, "utf8");
 const language = readFileSync(languagePath, "utf8");
 
+const namespace = namespaceOf(client);
 const parsed = parse(client, language);
 const names = buildNames(parsed);
 const { zh, strings, pokemonList, battleForms: forms, specials, evolutions } = parsed;
 
-const moves = extract(client, "a.MOVES=");
-const typeChart = extract(client, "a.TYPE_CHART=");
-const formInitializers = initializers(client, "a.FORMS=");
+const moves = extract(client, namespace + ".MOVES=");
+const typeChart = extract(client, namespace + ".TYPE_CHART=");
+const formInitializers = initializers(client, namespace + ".FORMS=");
 const megaLearn = literal(formInitializers[0], client);
 const formLearn = formInitializers.length >= 3 ? literal(formInitializers[1], client) : {};
 
-const story = extractNode(client, "a.STORY=");
+const story = extractNode(client, namespace + ".STORY=");
 const regions = literal(property(story, "REGIONS"), client).filter((region) => region.dex);
 const chapters = property(story, "CHAPTERS").elements.map((chapter, index) => {
   const read = (node, key) => {
@@ -77,12 +80,12 @@ const shinyDex = extract(client, "SHINY_DEX:");
 const shinyDexExcluded = literal(property(extractNode(client, "ONLINE_TRADE:"), "QUEST"), client);
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
-const clientConfig = extractNode(client, "a.CONFIG=");
+const clientConfig = extractNode(client, namespace + ".CONFIG=");
 const eliteConfig = property(clientConfig, "ELITE");
 const legendZoneConfig = property(clientConfig, "LEGEND_ZONE");
 const cellsConfig = property(clientConfig, "CELLS");
-const legendExport = client.indexOf("a.LegendZones={");
-const legendStart = [...client.slice(0, legendExport).matchAll(/function\(\)\{const [\w$]+=\(\)=>a\.Game,/g)].at(-1)?.index ?? -1;
+const legendExport = client.indexOf(namespace + ".LegendZones={");
+const legendStart = [...client.slice(0, legendExport).matchAll(/function\(\)\{const [\w$]+=\(\)=>[\w$]+\.Game,/g)].at(-1)?.index ?? -1;
 if (legendExport < 0 || legendStart < 0) throw new Error("Missing LegendZones data module");
 const legendSource = client.slice(legendStart, legendExport);
 const legendExportSource = client.slice(legendExport, legendExport + 2400);
@@ -95,19 +98,19 @@ const chromaName = legendName("ELITE_CHROMA");
 if (!zonesName || !roamName || !megaZonesName || !adjName || !chromaName) {
   throw new Error("Missing LegendZones export members");
 }
-const doorHelperMatch = /(?:[,;]|const )([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)=>(?=\(?\{\s*cond:\{\s*kind:"door"\s*,\s*key:\2\s*\})/
-  .exec(legendSource);
+const doorHelperAnchor = /(?:[,;]|const )([A-Za-z_$][\w$]*)=(?=([A-Za-z_$][\w$]*)=>\(?\{\s*cond:\{\s*kind:"door"\s*,\s*key:\2\s*\})/;
+const doorHelperMatch = doorHelperAnchor.exec(legendSource);
 if (!doorHelperMatch) throw new Error("Missing door condition helper");
 const doorHelperName = doorHelperMatch[1];
 const doorHelper = evaluateNode(
-  extractNode(legendSource, new RegExp(`(?:[,;]|const )${doorHelperName}=(?=[A-Za-z_$][\\w$]*=>)`)),
+  extractNode(legendSource, doorHelperAnchor),
   legendSource);
 const conditionBindings = Object.fromEntries(
   [...legendSource.matchAll(/(?:[,;]|const |let |var )([A-Za-z_$][\w$]*)=(?=\{kind:"(?:owns|eggs)")/g)]
-    .map((match) => [match[1], extract(legendSource,
-      new RegExp(`(?:[,;]|const |let |var )${match[1]}=(?=\\{kind:"(?:owns|eggs)")`))]));
+    .map(([, name]) => [name, extract(legendSource,
+      new RegExp('(?:[,;]|const |let |var )' + name.replaceAll('$', '\\$') + '=(?=\\{kind:"(?:owns|eggs)")'))]));
 const legendBindings = {
-  a: { CONFIG: { CELLS: literal(cellsConfig, client) } },
+  ...moduleBindings(legendSource, { CONFIG: { CELLS: literal(cellsConfig, client) } }),
   ...conditionBindings,
   [doorHelperName]: doorHelper,
 };
@@ -119,8 +122,8 @@ const megaZones = evaluateNode(
 );
 const megaRaidConfig = literal(property(clientConfig, "MEGA_RAID"), client);
 const eliteChromaConfig = literal(property(eliteConfig, "CHROMA"), client);
-const megaRaidStart = client.indexOf("a.MegaRaid=function");
-const megaRaidEnd = client.indexOf("a.Noel=function", megaRaidStart);
+const megaRaidStart = client.indexOf(namespace + ".MegaRaid=function");
+const megaRaidEnd = client.indexOf(namespace + ".Noel=function", megaRaidStart);
 if (megaRaidStart < 0 || megaRaidEnd < 0) throw new Error("Missing MegaRaid data module");
 const megaRaidSource = client.slice(megaRaidStart, megaRaidEnd);
 const megaBossesName = /BOSSES:([A-Za-z_$][\w$]*)/.exec(megaRaidSource)?.[1];

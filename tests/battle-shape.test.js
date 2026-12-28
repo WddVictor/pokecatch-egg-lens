@@ -10,6 +10,12 @@ function acceleration(engine) {
   return !Object.hasOwn(engine.game.Game.moveAcc, "prototype");
 }
 
+function editBeforeUnderground(source, code) {
+  const namespace = /([\w$]+)\.POKEDEX=/.exec(source)[1];
+  const anchor = namespace + ".Underground=function";
+  return replaceOnce(source, anchor, code.replace(/\ba\b/g, namespace) + anchor);
+}
+
 function replaceOnce(source, anchor, replacement) {
   const matches = typeof anchor === "string" ? source.split(anchor).length - 1 : [...source.matchAll(anchor)].length;
   assert.equal(matches, 1, String(anchor));
@@ -35,8 +41,7 @@ test("外部写入 Game 方法会保留客户端的逐次调用语义", { skip: 
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
   const counter = "(()=>{let n=0;return ()=>++n})()";
-  const changed = replaceOnce(source, "a.Underground=function",
-    'a["Game"].movePower=' + counter + ",a.Underground=function");
+  const changed = editBeforeUnderground(source, 'a["Game"].movePower=' + counter + ",");
   for (const mode of ["legend", "league", "under"]) {
     const request = { mode, save, asOf };
     const run = engine => [engine.game.Game.movePower("tackle"), engine.game.Game.movePower("tackle")];
@@ -64,7 +69,7 @@ test("计算属性、模块别名和外部模块写入会触发回退", { skip: 
     '(()=>{const {game=a.Game}={};game.movePower=()=>12})(),',
     '(()=>{const assign=Object.assign;assign(a.CONFIG.WEATHER,{SLOT_MS:3600000})})(),',
   ]) {
-    const changed = replaceOnce(source, "a.Underground=function", edit + "a.Underground=function");
+    const changed = editBeforeUnderground(source, edit);
     assert.equal(acceleration(loadEngine(changed, request)), false, edit);
   }
 });
@@ -89,8 +94,8 @@ test("客户端入口仅匹配外层实际赋值", async () => {
 test("外部天气模块写入只回退地下加速", { skip: !existsSync(bundle) }, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
-  const changed = replaceOnce(source, "a.Underground=function",
-    '(()=>{const weather=a["WEATHER"];Reflect.set(weather,"damageMult",()=>2)})(),a.Underground=function');
+  const changed = editBeforeUnderground(source,
+    '(()=>{const weather=a["WEATHER"];Reflect.set(weather,"damageMult",()=>2)})(),');
   for (const mode of ["legend", "league", "under"]) {
     const loaded = loadEngine(changed, { mode, save, asOf });
     assert.equal(acceleration(loaded), mode !== "under", mode);
@@ -101,10 +106,12 @@ test("外部天气模块写入只回退地下加速", { skip: !existsSync(bundle
 test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { skip: !existsSync(bundle) }, async () => {
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
-  const renamed = source.replaceAll(/(?<![$\p{ID_Continue}])(?:Si|kl)(?![$\p{ID_Continue}])/gu, name => "__shape_" + name)
-    .replace("a.POKEDEX=", "a . POKEDEX /* packaged */ = ")
-    .replace("a.TabLock=function", "a . TabLock = function ")
-    .replace("a.MegaChapters=function", "a . MegaChapters = function ");
+  const clock = source.search(/[\w$]+\.TabLock=function/);
+  const renamed = (source.slice(0, clock).replaceAll(/(?<![$\p{ID_Continue}])(?:kl|xl|rl)(?![$\p{ID_Continue}])/gu,
+    name => "__shape_" + name) + source.slice(clock))
+    .replace(/([\w$]+)\.POKEDEX=/, "$1 . POKEDEX /* packaged */ = ")
+    .replace(/([\w$]+)\.TabLock=function/, "$1 . TabLock = function ")
+    .replace(/([\w$]+)\.MegaChapters=function/, "$1 . MegaChapters = function ");
   for (const mode of ["legend", "under"]) {
     const request = { mode, save, asOf };
     const original = loadEngine(source, request);
@@ -142,7 +149,7 @@ test("顶层别名指向变化或重复加速锚点时回退", { skip: !existsSy
   const [, alias] = source.matchAll(globalAlias).next().value;
   const differentBinding = replaceOnce(source.replaceAll(new RegExp("\\b" + alias + "\\b", "g"), "alternateGlobal"),
     "alternateGlobal=globalThis", alias + "=globalThis,alternateGlobal=globalThis");
-  const duplicate = replaceOnce(source, "a.Underground=function", "a.Game=a.Game,a.Underground=function");
+  const duplicate = editBeforeUnderground(source, "a.Game=a.Game,");
   assert.equal(acceleration(loadEngine(newAlias, request)), false);
   assert.equal(acceleration(loadEngine(differentBinding, request)), false);
   assert.equal(acceleration(loadEngine(duplicate, request)), false);

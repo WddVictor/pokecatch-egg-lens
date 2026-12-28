@@ -3,6 +3,7 @@
 const { readFileSync } = require("node:fs");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
+const { namespaceOf } = require("./lib/client-ast.cjs");
 const { createHash } = require("node:crypto");
 const { parse } = require("internal/deps/acorn/acorn/dist/acorn");
 const acornOptions = { ecmaVersion: "latest" };
@@ -54,7 +55,7 @@ function readLiteral(source, bindings = new Map(), ignoredKeys = []) {
     if (node.type === "Identifier" && bindings.has(node.name)) return literal(bindings.get(node.name));
     const key = source.slice(node.start, node.end);
     // Only the base ID belongs in the chapter species table. Letters use form IDs.
-    if (key === "a.UNOWN.ids") return [201];
+    if (/^[\w$]+\.UNOWN\.ids$/.test(key)) return [201];
     throw new Error(`Unrecognized data expression ${key.slice(0, 100)}`);
   }
   return literal;
@@ -62,6 +63,7 @@ function readLiteral(source, bindings = new Map(), ignoredKeys = []) {
 
 function readInputs(clientPath, languagePath) {
   const client = readFileSync(clientPath, "utf8");
+  const namespace = namespaceOf(client);
   const language = readFileSync(languagePath, "utf8");
   const chapterNode = extractNode(client, "CHAPTERS:");
   const bindings = bindingsAt(parse(client, acornOptions), chapterNode.start);
@@ -70,32 +72,33 @@ function readInputs(clientPath, languagePath) {
   const literal = readLiteral(client);
   const zh = readLiteral(language)(extractNode(language, '["zh-Hans"]='));
   const strings = readLiteral(language)(extractNode(language, '(window.I18N=window.I18N||{})["zh-Hans"]='));
-  const pokemon = new Map(literal(extractNode(client, "a.POKEDEX=")).map((entry) => [entry.id, entry]));
+  const pokemon = new Map(literal(extractNode(client, namespace + ".POKEDEX=")).map((entry) => [entry.id, entry]));
   const provenance = `// Client SHA-256 ${sha256(client)}; zh-Hans SHA-256 ${sha256(language)}.`;
-  return { client, chapters, literal, pokemon, zh, translate: (text) => strings[text] || text, provenance };
+  return { client, namespace, chapters, literal, pokemon, zh, translate: (text) => strings[text] || text, provenance };
 }
 
 function sha256(source) {
   return createHash("sha256").update(source).digest("hex");
 }
 
-function extractEncounters(client, literal) {
-  const encounters = literal(extractNode(client, "a.ENCOUNTERS="));
-  for (const match of client.matchAll(/Object\.assign\(\s*a\.ENCOUNTERS\s*,\s*/g)) {
+function extractEncounters(client, namespace, literal) {
+  const encounters = literal(extractNode(client, namespace + ".ENCOUNTERS="));
+  for (const match of client.matchAll(/Object\.assign\(\s*([\w$]+)\.ENCOUNTERS\s*,\s*/g)) {
+    if (match[1] !== namespace) continue;
     Object.assign(encounters, literal(expression(client, match.index + match[0].length)));
   }
   return encounters;
 }
 
 function generate(clientPath, languagePath) {
-  const { client, chapters, literal, pokemon, zh, translate, provenance } = readInputs(clientPath, languagePath);
-  const habitats = literal(extractNode(client, "a.HABITATS="));
-  const encounters = extractEncounters(client, literal);
+  const { client, namespace, chapters, literal, pokemon, zh, translate, provenance } = readInputs(clientPath, languagePath);
+  const habitats = literal(extractNode(client, namespace + ".HABITATS="));
+  const encounters = extractEncounters(client, namespace, literal);
   const safariNode = extractNode(client, "SAFARI_DAYS:", true);
   const safariConfig = safariNode ? literal(safariNode) : null;
-  const itemNames = literal(extractNode(client, "a.ITEM_NAMES="));
+  const itemNames = literal(extractNode(client, namespace + ".ITEM_NAMES="));
   const itemName = (key) => zh.items?.[key] || translate(itemNames[key]) || key;
-  const formList = propertyOf(extractNode(client, "a.KALOS=", true), "forms");
+  const formList = propertyOf(extractNode(client, namespace + ".KALOS=", true), "forms");
   const forms = new Map((formList ? literal(formList) : []).map((form) => [form.id, form]));
   const allowedId = (id) => Number.isInteger(id) && id >= 1 && id <= 721;
   const baseId = (id) => forms.get(id)?.base ?? id;

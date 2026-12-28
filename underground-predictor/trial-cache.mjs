@@ -2,7 +2,7 @@ import { hash } from "node:crypto";
 
 const VERSION = "trials-floor-v2";
 const digest = value => hash("sha256", JSON.stringify(value));
-const TEAM_FIELDS = ["uid", "id", "level", "xp", "shiny", "rank", "taste", "statMult", "hpMult", "mega", "form"].sort();
+const TEAM_FIELDS = ["uid", "id", "level", "xp", "shiny", "sb", "lent", "rank", "taste", "statMult", "hpMult", "mega", "form"].sort();
 const stable = value => Array.isArray(value)
   ? value.map(stable)
   : value && typeof value === "object"

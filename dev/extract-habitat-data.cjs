@@ -4,7 +4,9 @@ const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { parseExpressionAt } = require("internal/deps/acorn/acorn/dist/acorn");
 
+const { namespaceOf } = require("./lib/client-ast.cjs");
 const client = readFileSync(process.argv[2], "utf8");
+const namespace = namespaceOf(client);
 
 function literal(node, source) {
   if (node.type === "Literal") return node.value;
@@ -27,8 +29,8 @@ function extract(source, anchor) {
   return literal(object, source);
 }
 
-const habitats = extract(client, "a.HABITATS=");
-const encounters = extract(client, "a.ENCOUNTERS=");
+const habitats = extract(client, namespace + ".HABITATS=");
+const encounters = extract(client, namespace + ".ENCOUNTERS=");
 
 // The client keys habitats by "step|areas"; most consumers only need the areas part.
 const areasKeyOf = (key) => (key.includes("|") ? key.split("|").slice(1).join("|") : key);
