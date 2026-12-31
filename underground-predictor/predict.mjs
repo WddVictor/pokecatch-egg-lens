@@ -18,7 +18,7 @@ const READABLE = [
   "tower-fast.mjs", "tower-sim.mjs", "tower-pool.mjs", "legend-sim.mjs",
   "league-sim.mjs", "legend-pool.mjs", "worker-group.mjs", "solver.mjs",
   "simulation-pool.mjs", "trial-cache.mjs", "team-cache.mjs", "../battle-data.js",
-  "../save-wire.js", "../save-signature.js", "../underground-request.js", "../underground-progress.js",
+  "../save-wire.js", "../save-signature.js", "../team-rules.js", "../underground-request.js", "../underground-progress.js",
 ].map(file => fileURLToPath(new URL(file, import.meta.url)));
 
 async function predict(input, bundle, onProgress, trialDirectory, cancelOnDisconnect = false) {

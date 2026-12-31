@@ -1,5 +1,5 @@
 import { fingerprintJavaScript } from "./battle-shape.mjs";
-import { cacheBattleMoves, commonBattleSource, memoStats } from "./battle-fast.mjs";
+import { cacheBattleMoves, commonBattleSource, memoStats, REVIEWED_CLIENT_40, REVIEWED_CLIENT_401 } from "./battle-fast.mjs";
 
 // The following helpers run INSIDE the isolated client VM. Never pass host
 // functions to a client. Unknown logic keeps the unmodified client path.
@@ -136,7 +136,7 @@ function memoWeek(weekAt, game) {
   };
 }
 
-function memoFloors(makeFloor, weekOf) {
+function memoFloors(makeFloor, weekOf, copyArrays) {
   const floors = new Map();
   return (floor, week = weekOf()) => {
     let entry = floors.get(floor);
@@ -144,7 +144,10 @@ function memoFloors(makeFloor, weekOf) {
       entry = { week, value: makeFloor(floor, week) };
       floors.set(floor, entry);
     }
-    return entry.value;
+    const value = entry.value;
+    // The current client publishes the descriptor and uses these arrays
+    // in battle nodes. Preserve fresh arrays, including shiny stat bonuses.
+    return copyArrays ? { ...value, theme: [...value.theme], team: value.team.map(row => [...row]) } : value;
   };
 }
 
@@ -186,7 +189,20 @@ function prependToFunction(source, anchor, statement) {
   return source.replace(anchor, () => anchor.slice(0, pos) + statement + anchor.slice(pos));
 }
 
+const nativeFloorBindings = new Map([
+  [REVIEWED_CLIENT_40, { anchor: "function E(bt,pa=qt()){const ha=Qe(O(", week: "qt" }],
+  [REVIEWED_CLIENT_401, { anchor: "function E(yt,pa=Ht()){const ha=nt(P(", week: "Ht" }],
+]);
+
 export function towerSource(source, hash) {
+  const nativeFloor = nativeFloorBindings.get(hash);
+  if (nativeFloor) {
+    const { anchor, week } = nativeFloor;
+    if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) return source;
+    // Keep battle decisions, reserve selection and the complete replay native.
+    return source.replace(anchor, match =>
+      week + "=(" + memoWeek + ")(" + week + ",x);E=(" + memoFloors + ")(E," + week + ",true);" + match);
+  }
   const bindings = reviewedBindings.get(hash);
   const names = hooks(source, !!bindings);
   if (!names) return source;

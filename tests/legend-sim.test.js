@@ -138,7 +138,7 @@ test("区域 250 团灭计为失败，两局终局队伍 HP 均为零", options,
   assert.equal(row.wins, 0);
   assert.equal(row.runs.length, 2);
   assert.equal(row.runs[0].win, false);
-  assert.equal(row.runs[0].turns, 7);
+  assert.equal(row.runs[0].turns, 8);
   assert.deepEqual(row.runs.map(run => run.hp), [0, 0]);
 });
 
@@ -171,7 +171,7 @@ test("区域 250 在第 21 章读取存档雷公的暴风雨并应用天气伤�
     };
     const { results: [row] } = await simulateLegend(engine, request);
     assert.deepEqual(weather, [active ? "storm" : null]);
-    assert.equal(row.runs[0].hp, (active ? 1573 : 1393) / 5504);
+    assert.equal(row.runs[0].hp, (active ? 1543 : 1197) / 5504);
     if (active) {
       await simulateLegend(engine, request);
       assert.deepEqual(positions[1], positions[0]);

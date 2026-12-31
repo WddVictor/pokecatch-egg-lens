@@ -20,7 +20,7 @@
     return { ready: 0, conditional: 0, blocked: 0, done: 0 };
   }
 
-  function create({ data, chapters, regions, questData } = {}) {
+  function create({ data, chapters, regions, questData, eggCapacity } = {}) {
     const pokemon = data?.pokemon || {};
     const chapterList = Array.isArray(chapters) ? chapters : [];
     const regionRanges = regions || {};
@@ -43,6 +43,7 @@
         now,
         weather,
         adv,
+        eggCapacity: eggCapacity?.(save, now) ?? save.pension?.open?.eggs,
         dex: save.dex || {},
         items: save.items || {},
         stats: save.stats || {},
@@ -450,7 +451,7 @@
       if (entry.kind === "egg") {
         const pension = ctx.save?.pension;
         const eggs = Array.isArray(pension?.eggs) ? pension.eggs : [];
-        const openSlots = pension?.open?.eggs;
+        const openSlots = ctx.eggCapacity;
         if (typeof openSlots === "number" && eggs.length >= openSlots) {
           const label = entry.id === MANAPHY_FOLLOW_UP ? "孵化槽满，领取后自动排队" : "孵化槽满，等空位";
           chips.push({ kind: "pension", label, state: "waiting" });

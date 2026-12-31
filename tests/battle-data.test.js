@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { runInNewContext } = require("node:vm");
@@ -59,6 +59,7 @@ test("battle extractor applies runtime learnset rules to a synthetic client", (t
   const module = { exports: {} };
   runInNewContext(script, { module });
   const { pokemon } = JSON.parse(JSON.stringify(module.exports));
+  assert.equal(module.exports.config.arceus, undefined);
   assert.deepEqual(pokemon[901].learnAll, [
     [1, "tap", 901], [2, "display-only", 901], [5, "guard", 901], [12, "coverage", 901],
     [22, "retime", 901], [25, "locked", 901],
@@ -66,6 +67,40 @@ test("battle extractor applies runtime learnset rules to a synthetic client", (t
   assert.ok(pokemon[901].learn.some(([, key]) => key === "skip"));
   assert.deepEqual(pokemon[90101].learnAll.filter(([, key]) => ["coverage", "retime"].includes(key)),
     [[9, "retime", 90101], [12, "coverage", 90101]]);
+
+  const oldClient = readFileSync(client, "utf8");
+  writeFileSync(client, oldClient.replace(
+    'CELLS:{},MEGA_RAID:',
+    'BASE_STATS:{901:{atk:80},90101:{spa:70},999:{atk:500}},' +
+      'MOVE_DATA:{tap:{power:90,cat:"spec"},missing:{power:200}},' +
+      'ARCEUS_FORM_STAT:.01,ARCEUS_ALL_STAT:.2,CELLS:{},MEGA_RAID:',
+  ));
+  const updated = execFileSync(process.execPath, ["--expose-internals",
+    require.resolve("../dev/extract-battle-data.cjs"), client, language], { encoding: "utf8" });
+  const updatedModule = { exports: {} };
+  runInNewContext(updated, { module: updatedModule });
+  const result = JSON.parse(JSON.stringify(updatedModule.exports));
+  assert.deepEqual(result.pokemon[901].stats, { atk: 80, spa: 10 });
+  assert.deepEqual(result.pokemon[90101].stats, { atk: 10, spa: 70 });
+  assert.equal(result.moves.tap.power, 90);
+  assert.equal(result.moves.tap.cat, "spec");
+  assert.equal(result.moves.missing, undefined);
+  assert.deepEqual(result.config.arceus, { formStat: 0.01, allStat: 0.2 });
+});
+
+test("battle-data matches runtime stat and move overrides", { skip: !existsSync("dev/local/pokecatch-app.js") }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync("dev/local/pokecatch-app.js", "utf8");
+  const save = { v: 2, trainer: { id: "battle-fixture", tag: "1234", since: 1700000000000 }, mons: [] };
+  const client = loadEngine(source, { mode: "legend", save, asOf: Date.parse("2026-12-16T12:00:00+08:00") },
+    { accelerate: false }).game;
+  for (const id of [184, 289, 308, 660]) {
+    assert.deepEqual(data.pokemon[id].stats, JSON.parse(JSON.stringify(client.Game.DEX[id].stats)), `stats for ${id}`);
+    assert.deepEqual(data.pokemon[id].learnAll, JSON.parse(JSON.stringify(client.Game.DEX[id].learnAll)), `learnset for ${id}`);
+  }
+  assert.deepEqual(data.moves.geomancy, JSON.parse(JSON.stringify(client.MOVES.geomancy)));
+  assert.equal(require("../battle-model.js").create(data).movePower("geomancy"), client.Game.movePower("geomancy"));
+  assert.deepEqual(data.config.arceus, { formStat: client.CONFIG.ARCEUS_FORM_STAT, allStat: client.CONFIG.ARCEUS_ALL_STAT });
 });
 
 test("battle-data uses the pinned client's learnset exceptions and levels", () => {
@@ -129,9 +164,9 @@ test("battle-data：基础、形态、招式与配置完整", () => {
   assert.ok(data.blocBoss.STEPS.length >= 5);
 });
 
-test("battle-data: the pinned v0.6.35 inputs provide Kalos forms and Mega learnsets", () => {
-  assert.equal(data.generated.sha256.client, "443c0fff1a1908f1772dc05aaa6326f829a222e74a880a937e21078b7fc48682");
-  assert.equal(data.generated.sha256.language, "426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d85c2dc51");
+test("battle-data: the pinned v0.6.401 inputs provide Kalos forms and Mega learnsets", () => {
+  assert.equal(data.generated.sha256.client, "95b6422fe049dd5f13948a18e9efe90ca6c09f76d7edf0008c0235b67ff78336");
+  assert.equal(data.generated.sha256.language, "53326db6c1c8692ebfd75052842c6582ad740bf907d260881d916790d0dc24bb");
   assert.equal(data.pokemon[658].name, "甲贺忍蛙");
   assert.equal(data.pokemon[721].id, 721);
   assert.deepEqual(data.pokemon[68101].types, ["steel", "ghost"]);
@@ -211,7 +246,7 @@ test("battle-data：Mega 周本、轮换与异色配置完整", () => {
   assert.equal(data.legendZones.MEGA_RAID.WEEKDAY, 2);
   assert.equal(data.legendZones.MEGA_RAID.TIME_ZONE, "Europe/Paris");
   assert.equal(data.legendZones.MEGA_RAID.ANCHOR, "2026-12-01");
-  assert.deepEqual(data.legendZones.ELITE.CHROMA_CONFIG, { ON: true, CATCH: 0.01 });
+  assert.deepEqual(data.legendZones.ELITE.CHROMA_CONFIG, { ON: true, CATCH: 0.01, STAT: 0.15 });
 });
 
 test("battle-data：区域传说与精英阶常量完整", () => {
@@ -223,11 +258,11 @@ test("battle-data：区域传说与精英阶常量完整", () => {
   assert.deepEqual(data.legendZones.ELITE.TIERS, [1, 2, 3, 4, 5]);
   assert.deepEqual(data.legendZones.ELITE.HURT, { 1: 44, 2: 48, 3: 52, 4: 56, 5: 60 });
   assert.deepEqual(data.legendZones.ELITE.ADJ[250], [
-    [1.02, 1.43],
-    [1.02, 1.43],
-    [1.02, 1.43],
-    [1.02, 1.43],
-    [1.02, 1.43],
+    [3.004, 0.898],
+    [2.481, 1.205],
+    [2.269, 1.536],
+    [2.03, 1.742],
+    [1.804, 2.035],
   ]);
   assert.equal(data.legendZone.RAGE, 8);
   assert.ok(zones.some((zone) => zone.id === 382 && zone.region === "hoenn"));

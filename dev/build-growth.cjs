@@ -19,7 +19,10 @@ const battle = require("../battle-data.js");
 const catalog = JSON.parse(fs.readFileSync(path.join(root, "docs/scores.js"), "utf8")
   .replace(/^window\.SCORES\s*=\s*/, "").trim().replace(/;$/, ""));
 assert.equal(game.meta.clientSha, battle.generated.sha256.client);
+assert.equal(game.meta.packs["zh-Hans"], battle.generated.sha256.language);
 assert.equal(catalog.meta.clientSha, game.meta.clientSha);
+assert.equal(catalog.meta.clientVersion, game.meta.clientVersion);
+assert.deepEqual(catalog.meta.packs, game.meta.packs);
 assert.equal(catalog.meta.version, require(path.join(root, "package.json")).version);
 
 const rules = createRules(game);

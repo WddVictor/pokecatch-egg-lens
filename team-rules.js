@@ -2,6 +2,14 @@
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PokecatchTeamRules = factory();
 })(typeof self !== "undefined" ? self : this, function () {
+  function isArceus(id) {
+    return id === 493 || (Number.isInteger(id) && id >= 49301 && id <= 49317);
+  }
+
+  function expeditionKey(mon) {
+    return isArceus(mon.id) ? `arceus:${Boolean(mon.shiny)}` : mon.uid;
+  }
+
   function list(value) {
     return Array.isArray(value) ? value : [];
   }
@@ -70,5 +78,5 @@
     return { keyOf, apart };
   }
 
-  return { create, registeredTeam };
+  return { create, registeredTeam, isArceus, expeditionKey };
 });

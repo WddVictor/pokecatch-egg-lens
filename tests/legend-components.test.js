@@ -343,6 +343,22 @@ test("legend panel：只有 Raid 已公布的 Mega 显示当期或下期", () =>
   assert.match(render({ zone: 73801, upcoming: true }), /下期预告/);
 });
 
+test("legend panel：同组所有 Mega 各自显示当期和预告状态", () => {
+  const targets = [73821, 73831, 73841, 71501].map(zone => ({
+    zone, boss: zone, region: "mega", name: String(zone), ownsBase: true, nextTier: 7,
+  }));
+  for (const [upcoming, label] of [[false, "今日开放"], [true, "下期预告"]]) {
+    const html = components.legendPanel({ settings: { region: "mega" }, targets,
+      megaAnnouncement: { zones: [73821, 73831, 73841], upcoming } });
+    for (const zone of [73821, 73831, 73841]) {
+      const row = html.split(`data-legend-zone="${zone}"`)[1].split("</section>")[0];
+      assert.match(row, new RegExp(label));
+      assert.match(row, new RegExp(`data-target-open="${upcoming ? 0 : 1}"`));
+    }
+    assert.doesNotMatch(html.split('data-legend-zone="71501"')[1].split("</section>")[0], new RegExp(label));
+  }
+});
+
 test("旧版阵容可确认填入，但不展示旧评分或参与胜率筛选", () => {
   const team = [{ uid: "one", id: 6, level: 100 }];
   for (const [tab, zone] of [["legend", 250], ["league", "kanto"]]) {

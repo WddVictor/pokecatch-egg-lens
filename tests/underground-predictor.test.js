@@ -278,6 +278,19 @@ test("地下队伍允许填入主题已变的空闲槽，仍检查个体与草�
   assert.match(check(), /槽位 2 已出发/);
 });
 
+test("地下填入拒绝已出发的阿尔宙斯形态，普通与异色分开检查", () => {
+  const arceus = { id: 493, uid: "arceus", rank: 5 };
+  const friend = { id: 25, uid: "f:friend:one", lent: true };
+  const ally = { id: 6, uid: "ally" };
+  const away = { id: 49301, uid: "away" };
+  const save = { mons: [arceus, ally], under: { extra: 1, slots: [{ bay: 0, start: 100, mons: [away] }] } };
+  const slot = { bay: 1, team: [arceus, ally, friend] };
+  assert.match(requestShape.fillBlock(save, slot), /阿尔宙斯已出发/);
+  away.shiny = true;
+  assert.equal(requestShape.fillBlock(save, slot), null);
+  assert.equal(requestShape.snapshot({ pension: { mons: [{ mon: arceus }] } }).pension.mons[0].mon.rank, 5);
+});
+
 test("地下模拟 CLI 只用可派遣个体，重复运行产生同一份逐局结果", { skip: process.platform !== "darwin" }, (t) => {
   const { input, output, data, invoke } = fixture(t);
   const first = invoke(["--input", input, "--output", output]);
@@ -637,7 +650,7 @@ test("单槽缓存按队伍命中，并忽略无关存档变化", { skip: proces
   assert.deepEqual(warm.steps.at(-1).cache, warm.cache);
 });
 
-test("地下缓存只按脚本区分，不依赖存档或模拟时间", async () => {
+test("地下缓存忽略普通存档变化，阿尔宙斯的可用形态参与结果匹配", async () => {
   const { trialContext } = await import("../underground-predictor/trial-cache.mjs");
   const base = { asOf: 1000, timeZone: "Asia/Shanghai", save: { mons: [], under: { slots: [] } } };
   const engine = { hash: "a".repeat(64), game: {} };
@@ -648,6 +661,13 @@ test("地下缓存只按脚本区分，不依赖存档或模拟时间", async ()
   assert.equal(trialContext(changed, engine), trialContext(base, engine));
   assert.equal(trialContext({ ...changed, mode: "remaining" }, engine), trialContext(base, engine));
   assert.notEqual(trialContext(base, { ...engine, hash: "b".repeat(64) }), trialContext(base, engine));
+  const newer = { ...engine, game: { Game: { isArceus: id => id === 493 || id === 49301 } } };
+  const withArceus = { ...base, save: { mons: [{ uid: "first", id: 493, rank: 5 }] } };
+  const withForm = structuredClone(withArceus);
+  withForm.save.mons.push({ uid: "water", id: 49301, rank: 4 });
+  assert.notEqual(trialContext(withArceus, newer), trialContext(withForm, newer));
+  withForm.save.mons[1].hp = 1;
+  assert.equal(trialContext(withForm, newer), trialContext({ ...withForm, asOf: 2000 }, newer));
 });
 
 test("模拟器提示存档或游戏版本错误", { skip: process.platform !== "darwin" }, (t) => {

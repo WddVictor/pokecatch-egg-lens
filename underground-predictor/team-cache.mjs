@@ -64,7 +64,8 @@ export function createTeamCache({ candidates = [], battles = [] } = {}, persist 
 export function candidateRosterKey(game, roster) {
   const { Game } = game;
   return [...signatures.rankedCaps(Game.S.adv),
-    roster.map(member => [mon(member), Game.shinyStat?.(member)])];
+    roster.map(member => [mon(member), Game.shinyStat?.(member)]),
+    ...(roster.some(member => Game.isArceus?.(member.id)) ? [signatures.arceusRoster(Game.S)] : [])];
 }
 
 export function rankedCandidates(engine, opponent, count, eligible, select, defer) {
@@ -97,7 +98,8 @@ export function rankedBattleKeys(engine, opponent, context, order) {
   const allies = order.map(uid => Game.getMon?.(uid));
   if (allies.some(member => !member || Number(member.level) !== 100)) return null;
   const team = allies.map(member => [mon(member), Game.shinyStat?.(member)]);
-  const batch = fingerprint(["battle-v2", [hash, opponent, context, team]]);
+  const arceus = allies.some(member => Game.isArceus?.(member.id)) ? [signatures.arceusRoster(Game.S)] : [];
+  const batch = fingerprint(["battle-v2", [hash, opponent, context, team, ...arceus]]);
   return seed => fingerprint([batch, seed]);
 }
 

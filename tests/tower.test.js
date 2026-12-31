@@ -338,11 +338,8 @@ test("当前客户端按原生塔规则保留超等级后备，并完成逐局�
 }, async () => {
   const { createHash } = require("node:crypto");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
-  const { towerSource } = await import("../underground-predictor/tower-fast.mjs");
   const { runTower } = await sim();
   const source = require("node:fs").readFileSync("dev/local/pokecatch-app.js", "utf8");
-  const body = source.slice(source.indexOf("a.POKEDEX="), source.indexOf("a.MegaChapters=function"));
-  assert.equal(towerSource(body, createHash("sha256").update(source).digest("hex")), body);
 
   const task = { key: "base", seed: 1 };
   function trace(engine) {
@@ -364,6 +361,8 @@ test("当前客户端按原生塔规则保留超等级后备，并完成逐局�
       .map((id, index) => ({ id, uid: "ally" + index, level: levels[index], rank: 2 })) } };
     const engine = loadEngine(source, request);
     const stock = loadEngine(source, request, { accelerate: false });
+    assert.equal(engine.game.Tower.team.toString(), stock.game.Tower.team.toString());
+    assert.equal(engine.game.Tower.left.toString(), stock.game.Tower.left.toString());
     const actual = trace(engine);
     assert.deepEqual(actual, trace(stock));
     assert.ok(actual.result.floor > 0);
@@ -375,6 +374,114 @@ test("当前客户端按原生塔规则保留超等级后备，并完成逐局�
       assert.deepEqual(actual.firstTeam, ["t:ally7", "t:ally6", "t:ally5", "t:ally4", "t:ally3", "t:ally2"]);
     }
   }
+});
+
+test("高层塔加速保留异色对手、阿尔宙斯换属性和动态威力", {
+  skip: !require("node:fs").existsSync("dev/local/pokecatch-app.js"),
+}, async () => {
+  const { createHash } = require("node:crypto");
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { runTower } = await sim();
+  const source = require("node:fs").readFileSync("dev/local/pokecatch-app.js", "utf8");
+  const towerRequest = {
+    mode: "tower",
+    asOf: Date.parse("2026-12-16T12:00:00+08:00"),
+    save: {
+      mons: [493, 49301, 49302, 49316, 157, 321, 143, 149, 445, 376, 94, 248].map((id, i) => ({
+        id, uid: "party" + i, level: 100, rank: 5, shiny: i % 2 === 0,
+      })),
+      pension: { mons: [
+        { mon: { id: 49305, uid: "held-r5", level: 75, rank: 5 } },
+        { mon: { id: 49310, uid: "held-r4", level: 75, rank: 4 } },
+      ], eggs: [] },
+      under: { slots: [{ mons: [{ id: 49303, uid: "under-r5", level: 80, rank: 5 }] }] },
+    },
+  };
+
+  function trace(engine, floor, seed) {
+    const { CONFIG, Game, Tower } = engine.game;
+    const digest = createHash("sha256");
+    const dynamic = new Set();
+    let firstBattle, godBonus, plates = 0, finalState;
+    const resume = Tower.resume;
+    Tower.resume = () => {
+      const run = resume();
+      run.floor = floor;
+      return run;
+    };
+    try {
+      const result = runTower(engine, { key: "base", seed }, events => {
+        digest.update(JSON.stringify(events));
+        for (const event of events) {
+          if (!firstBattle && event.type === "battleStart") {
+            firstBattle = Array.from(event.enemies, mon => ({
+              id: mon.id, shiny: mon.shiny, sb: mon.sb, hp: mon.hp, stats: { ...Game.statsOf(mon) },
+              shinyBonus: Game.shinyStat?.(mon),
+            }));
+            const arceus = Tower.run().mons.find(mon => Game.isArceus?.(mon.id));
+            godBonus = Game.godStat?.(arceus);
+          }
+          if (event.type === "plate") plates++;
+          const move = event.move?.key;
+          if (CONFIG.POWER_HP?.[move] || CONFIG.POWER_IF?.[move]) dynamic.add(move);
+          if (event.type === "towerEnd") finalState = JSON.stringify(Game.S.tower);
+        }
+      });
+      return { result, firstBattle, godBonus, plates, dynamic: [...dynamic], finalState, events: digest.digest("hex") };
+    } finally {
+      Tower.resume = resume;
+    }
+  }
+
+  const fast = loadEngine(source, towerRequest);
+  const stock = loadEngine(source, towerRequest, { accelerate: false });
+  const original = JSON.stringify(fast.game.Game.S);
+  const shinyFloors = stock.game.CONFIG.TOWER.SHINY;
+  const current = ["0.6.40", "0.6.401"].includes(stock.version);
+  if (current) {
+    assert.deepEqual(Array.from(shinyFloors.FLOORS), [201, 211, 221]);
+    assert.notEqual(fast.game.Tower.floorOf.toString(), stock.game.Tower.floorOf.toString());
+    assert.equal(stock.game.Game.godForms(), 6);
+  }
+  let plates = 0;
+  const dynamic = new Set();
+  for (const [floor, count] of [[200, 0], [201, 1], [211, 2], [221, 3], [201, 1]]) {
+    const specs = fast.game.Tower.floorOf(floor);
+    assert.equal(JSON.stringify(specs), JSON.stringify(stock.game.Tower.floorOf(floor)));
+    const shiny = shinyFloors ? count : 0;
+    assert.deepEqual(Array.from(specs.team, row => row[3]), [0, 1, 2].map(i => i < shiny ? 15 : undefined));
+    // The cached descriptor must have the same fresh arrays as the native one.
+    specs.theme[0] = "changed";
+    specs.team[0][0] = -1;
+    assert.equal(JSON.stringify(fast.game.Tower.floorOf(floor)), JSON.stringify(stock.game.Tower.floorOf(floor)));
+
+    const actual = trace(fast, floor, 1);
+    assert.deepEqual(actual, trace(stock, floor, 1), String(floor));
+    assert.deepEqual(actual.firstBattle.map(mon => mon.sb), [0, 1, 2].map(i => i < shiny ? 15 : undefined));
+    assert.deepEqual(actual.firstBattle.map(mon => mon.shiny), [0, 1, 2].map(i => i < shiny));
+    if (current) {
+      assert.equal(actual.godBonus, 6 * stock.game.CONFIG.ARCEUS_FORM_STAT);
+      assert.deepEqual(actual.firstBattle.map(mon => mon.shinyBonus), [0, 1, 2].map(i => i < shiny ? 0.15 : 0));
+    }
+    plates += actual.plates;
+    actual.dynamic.forEach(move => dynamic.add(move));
+  }
+  if (current) {
+    assert.ok(plates > 0);
+    assert.ok(dynamic.has("eruption") || dynamic.has("water-spout"));
+    const floor = JSON.stringify(fast.game.Tower.floorOf(201));
+    fast.setTime(towerRequest.asOf + 7 * 86400000);
+    stock.setTime(towerRequest.asOf + 7 * 86400000);
+    assert.notEqual(JSON.stringify(fast.game.Tower.floorOf(201)), floor);
+    assert.equal(JSON.stringify(fast.game.Tower.floorOf(201)), JSON.stringify(stock.game.Tower.floorOf(201)));
+
+    const changed = source.replace("FLOORS:[201,211,221]", "FLOORS:[201,211,222]");
+    assert.notEqual(changed, source);
+    const fallback = loadEngine(changed, towerRequest);
+    assert.equal(fallback.game.Tower.floorOf.toString(), stock.game.Tower.floorOf.toString());
+    assert.equal(fallback.game.Tower.floorOf(221).team.filter(row => row[3] === 15).length, 2);
+  }
+  assert.equal(JSON.stringify(fast.game.Game.S), original);
 });
 
 test("塔模拟在缺少已验证的战斗结构时保留原始脚本", async () => {

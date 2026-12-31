@@ -98,6 +98,20 @@
       return (Array.isArray(uids) ? uids : []).map((uid) => byUid.get(uid)).filter(Boolean).slice(0, size);
     }
 
+    function candyShinyBonus(save) {
+      const bonusOf = battle.ownedShinyBonus?.(save?.dex);
+      if (!bonusOf) return undefined;
+      const list = value => Array.isArray(value) ? value : [];
+      const owned = [
+        ...list(save?.mons),
+        ...list(save?.pension?.mons).map(slot => slot?.mon),
+        ...list(save?.under?.slots).flatMap(slot => list(slot?.mons).filter(mon => !mon?.lent)),
+      ];
+      const ownedUids = new Set(owned.map(member => member?.uid).filter(Boolean));
+      return member => member?.uid && (ownedUids.has(member.uid) || ownedUids.has(member.src))
+        ? bonusOf(member) : member?.sb >= 0 ? member.sb / 100 : cfg.shinyStatBonus;
+    }
+
     function candyFloors(context, cap) {
       const floors = [];
       const enemies = new Map();
@@ -118,34 +132,35 @@
       return floors;
     }
 
-    function candyFighter(member) {
+    function candyFighter(member, shinyBonus, arceusBonus) {
       const types = dex[member.id]?.types || [];
-      const stats = battle.statsOf(member);
-      const hp = Math.max(1, battle.maxHp(member));
-      const typeKey = JSON.stringify(types);
+      const statsContext = { arceusBonus };
+      const stats = battle.statsOf(member, shinyBonus, statsContext);
+      const hp = Math.max(1, battle.maxHp(member, shinyBonus, statsContext));
+      const targetKey = JSON.stringify([types, stats.def, stats.spd]);
       const attacks = new Map();
       function damageAgainst(foe) {
-        if (!attacks.has(foe.typeKey)) {
-          const attack = battle.bestMoveAgainst(member, foe.types);
+        if (!attacks.has(foe.targetKey)) {
+          const attack = battle.bestMoveAgainst(member, foe.types, { candy: true, stats, targetStats: foe.stats });
           const physical = attack.cat === "phys";
           const stab = types.includes(attack.type) ? 1.5 : 1;
           const effect = battle.typeMultiplier(attack.type, foe.types);
           const power = attack.power * (attack.acc / 100) * Math.max(0, effect) * stab *
             (physical ? stats.atk : stats.spa);
-          attacks.set(foe.typeKey, { power, physical });
+          attacks.set(foe.targetKey, { power, physical });
         }
-        const { power, physical } = attacks.get(foe.typeKey);
+        const { power, physical } = attacks.get(foe.targetKey);
         return power / Math.max(1, physical ? foe.stats.def : foe.stats.spd) / foe.hp;
       }
-      return { types, typeKey, stats, hp, damageAgainst };
+      return { types, targetKey, stats, hp, damageAgainst };
     }
 
     function candyWindow(context, cap) {
       const floors = candyFloors(context, cap);
       const foes = new Map();
-      return member => {
+      return (member, shinyBonus, arceusBonus) => {
         if (!floors.length) return { score: 0 };
-        const own = candyFighter(member);
+        const own = candyFighter(member, shinyBonus, arceusBonus);
         const matchups = new Map();
         let score = 0;
         for (const { mon: enemy, weight } of floors) {
@@ -162,23 +177,28 @@
       };
     }
 
-    function candyScorer(build, context, cap, memberKey) {
+    function candyScorer(build, context, cap, memberKey, shinyBonusOf, arceusBonusOf) {
       const inputs = [context.day, context.type, Number(context.floor) || 1, cap];
       const evaluate = memo(candyWindowCache, 8, build, inputs, () => candyWindow(context, cap));
-      return member => build
-        ? memo(candyScoreCache, 4096, build, [...inputs, memberKey(member)], () => evaluate(member))
-        : evaluate(member);
+      return member => {
+        const shinyBonus = shinyBonusOf?.(member);
+        const arceusBonus = arceusBonusOf?.(member);
+        return build
+          ? memo(candyScoreCache, 4096, build, [...inputs, memberKey(member), shinyBonus, arceusBonus],
+            () => evaluate(member, shinyBonus, arceusBonus))
+          : evaluate(member, shinyBonus, arceusBonus);
+      };
     }
 
-    function blocPlanner(build, context, shinyBonusOf, seed) {
+    function blocPlanner(build, context, shinyBonusOf, seed, arceusBonusOf) {
       const keys = new WeakMap();
       const memberKey = member => {
-        if (!keys.has(member)) keys.set(member, keyOfInputs([mon(member), shinyBonusOf?.(member)]));
+        if (!keys.has(member)) keys.set(member, keyOfInputs([mon(member), shinyBonusOf?.(member), arceusBonusOf?.(member)]));
         return keys.get(member);
       };
       const { boss, taste, day } = context;
       const evaluate = (team) => {
-        const { step, pct, dmg, allKo, items } = battle.blocBossPlan(team, boss, taste, day, shinyBonusOf, seed);
+        const { step, pct, dmg, allKo, items } = battle.blocBossPlan(team, boss, taste, day, shinyBonusOf, seed, arceusBonusOf);
         return { step, pct, dmg, allKo, items };
       };
       const planOf = build && seed === undefined
@@ -210,11 +230,11 @@
       return "综合评分";
     }
 
-    function bossCounter(mon, bossId, shinyBonusOf) {
+    function bossCounter(mon, bossId, shinyBonusOf, arceusBonusOf) {
       const entry = dex[bossId];
       if (!entry) return 0;
       const attack = battle.bestMoveAgainst(mon, entry.types);
-      const stats = battle.statsOf(mon, shinyBonusOf?.(mon));
+      const stats = battle.statsOf(mon, shinyBonusOf?.(mon), { arceusBonus: arceusBonusOf?.(mon) });
       return attack.power * (attack.acc / 100) *
         Math.max(0.25, battle.typeMultiplier(attack.type, entry.types)) *
         (attack.cat === "phys" ? stats.atk : stats.spa);
@@ -404,9 +424,10 @@
 
       const build = gameBuild();
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const { memberKey, planOf: evaluate } = blocPlanner(build, context, shinyBonusOf);
+      const arceusBonusOf = battle.ownedArceusBonus?.(save);
+      const { memberKey, planOf: evaluate } = blocPlanner(build, context, shinyBonusOf, undefined, arceusBonusOf);
       const planOf = reuseOrderedPlans(pool, evaluate);
-      const scoreOf = member => bossCounter(member, context.boss, shinyBonusOf);
+      const scoreOf = member => bossCounter(member, context.boss, shinyBonusOf, arceusBonusOf);
       const shortlist = memo(candidateCache, 32, build,
         [preview ? "bloc-preview" : "bloc", context.boss, context.taste, build && candidateKey(pool, memberKey)],
         () => {
@@ -460,11 +481,14 @@
       const build = gameBuild();
       const floor = Number(context.floor) || 1;
       const cap = maxDex(save);
+      const shinyBonusOf = candyShinyBonus(save);
+      const arceusBonusOf = battle.ownedArceusBonus?.(save);
       const keys = build ? new Map(pool.map(member => [member, keyOfInputs(mon(member))])) : null;
       const memberKey = member => keys.get(member);
       const result = memo(candidateCache, 32, build,
-        ["candy", context.day, context.type, floor, cap, build && candidateKey(pool, memberKey)],
-        () => selectCandy(pool, context, candyScorer(build, context, cap, memberKey)));
+        ["candy", context.day, context.type, floor, cap, build && candidateKey(pool, member =>
+          keyOfInputs([memberKey(member), shinyBonusOf?.(member), arceusBonusOf?.(member)]))],
+        () => selectCandy(pool, context, candyScorer(build, context, cap, memberKey, shinyBonusOf, arceusBonusOf)));
       return { ...result, context: { ...context, floor } };
     }
 
@@ -543,24 +567,33 @@
     }
 
     function candyTraining(save, context) {
-      const scoreOf = localScores(candyWindow(context, maxDex(save)));
+      const evaluate = candyWindow(context, maxDex(save));
+      const shinyBonusOf = candyShinyBonus(save);
+      const scoreWith = (member, bonusOf) => evaluate(member, shinyBonusOf?.(member), bonusOf?.(member));
+      const scoreOf = localScores(member => scoreWith(member, teamRules.isArceus(member.id)
+        ? battle.ownedArceusBonus?.(save, [member]) : undefined));
       return {
         score: member => scoreOf(member).score,
-        evaluate: roster => roster.length ? selectCandy(roster, context, scoreOf).score : null,
+        evaluate(roster) {
+          const bonusOf = battle.ownedArceusBonus?.(save, roster);
+          return roster.length ? selectCandy(roster, context, member => scoreWith(member, bonusOf)).score : null;
+        },
       };
     }
 
     function blocTraining(save, context) {
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const score = localScores(member => bossCounter(member, context.boss, shinyBonusOf));
+      const score = localScores(member => bossCounter(member, context.boss, shinyBonusOf,
+        teamRules.isArceus(member.id) ? battle.ownedArceusBonus?.(save, [member]) : undefined));
       // Pair the random draws across the baseline and every hypothetical lineup.
       const seed = `bloc-training|${context.day}|${context.boss}|${context.taste}`;
-      const { planOf } = blocPlanner(null, context, shinyBonusOf, seed);
       return {
         score,
         evaluate(roster) {
+          const bonusOf = battle.ownedArceusBonus?.(save, roster);
+          const { planOf } = blocPlanner(null, context, shinyBonusOf, seed, bonusOf);
           const currentMons = currentTeam(save, "bloc", roster);
-          const ranked = blocCandidates(roster, score);
+          const ranked = blocCandidates(roster, member => bossCounter(member, context.boss, shinyBonusOf, bonusOf));
           const best = quickBloc(ranked, currentMons, reuseOrderedPlans(roster, planOf));
           if (!best) return null;
           const { plan } = best;
@@ -603,7 +636,8 @@
       if (!context?.day || !context.type) return { ok: false, reason: "no-day" };
       const team = currentTeam(save, "candy");
       if (!team.length) return { ok: false, reason: "no-team", team: [], score: 0 };
-      const scoreOf = candyScorer(gameBuild(), context, maxDex(save), member => keyOfInputs(mon(member)));
+      const scoreOf = candyScorer(gameBuild(), context, maxDex(save), member => keyOfInputs(mon(member)),
+        candyShinyBonus(save), battle.ownedArceusBonus?.(save));
       const rows = team.map((member) => ({
         ...candidateInfo(member),
         score: scoreOf(member).score,
@@ -637,7 +671,8 @@
       const team = currentTeam(save, "bloc");
       if (!team.length) return { ok: false, reason: "no-team", team: [] };
       const shinyBonusOf = battle.ownedShinyBonus?.(save?.dex);
-      const { planOf } = blocPlanner(gameBuild(), context, shinyBonusOf);
+      const arceusBonusOf = battle.ownedArceusBonus?.(save);
+      const { planOf } = blocPlanner(gameBuild(), context, shinyBonusOf, undefined, arceusBonusOf);
       const plan = planOf(team);
       return {
         ok: true,

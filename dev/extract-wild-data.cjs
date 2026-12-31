@@ -15,8 +15,9 @@ function after(anchor) {
   if (start < 0) throw new Error(`Missing ${anchor}`);
   return first(expressionAt(start + anchor.length));
 }
-function member(node, key) {
+function member(node, key, optional = false) {
   const prop = node.properties?.find((entry) => (entry.key?.name ?? entry.key?.value) === key);
+  if (!prop && optional) return undefined;
   if (!prop) throw new Error(`Missing declarative property ${key}`);
   return prop.value;
 }
@@ -169,7 +170,11 @@ for (const { base = {}, lv, ...subsets } of Object.values(habitats)) {
     }
   }
 }
-const statTotal = (id) => Object.values(dexById.get(id)?.stats || {}).reduce((sum, stat) => sum + stat, 0);
+const statsOverride = member(config, "BASE_STATS", true);
+const baseStats = statsOverride ? literal(statsOverride) : {};
+const hasSupremeArceus = Boolean(member(config, "ARCEUS_FORM_STAT", true));
+const statTotal = (id) => Object.values({ ...dexById.get(id)?.stats, ...baseStats[id] })
+  .reduce((sum, stat) => sum + stat, 0);
 function familyMax(id) {
   return Math.max(statTotal(id), ...(children.get(id) || []).map(familyMax));
 }
@@ -180,6 +185,7 @@ function tierIndex(id) {
   const entry = dexById.get(id);
   let tier;
   if (entry.unique) tier = 4;
+  else if (id === 493 && hasSupremeArceus) tier = 5;
   else if (entry.legendary || entry.mythical) tier = 3;
   else if (entry.baby) tier = entry.captureRate <= 45 ? 2 : entry.captureRate <= 120 ? 1 : 0;
   else {

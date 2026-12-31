@@ -15,11 +15,11 @@
 - `dev/extract-wild-data.cjs` / `dev/extract-habitat-data.cjs`：生成 `dex-wild-data.js` / `dex-habitat-data.js`。
 - `dev/extract-battle-data.cjs`：生成 `battle-data.js`（活动队伍推荐使用的战斗数据）。
 
-当前生成数据的输入是官方 `v0.6.35` 客户端和同一加载器指定的简体中文包。
+当前生成数据的输入是官方 `v0.6.401` 客户端和同一加载器指定的简体中文包。
 
 ```text
-pokecatch-app.js       443c0fff1a1908f1772dc05aaa6326f829a222e74a880a937e21078b7fc48682
-pokecatch-lang-zh.js   426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d85c2dc51
+pokecatch-app.js       95b6422fe049dd5f13948a18e9efe90ca6c09f76d7edf0008c0235b67ff78336
+pokecatch-lang-zh.js   53326db6c1c8692ebfd75052842c6582ad740bf907d260881d916790d0dc24bb
 ```
 
 ## 更新游戏数据
@@ -57,7 +57,7 @@ pokecatch-lang-zh.js   426d17091174ee3bd36b9b0b4f74b7e58eebc2a41541200ef579004d8
 
 ## 养成计划评分表
 
-更新游戏客户端后，用同一客户端构建的本地 PokeCatch Scorer（支持 maxBuildCandidate，当前使用 1.2.0 版）重新生成。评分站路径可替换，其 dev/local 输入和 docs/scores.js 需要已就绪。
+更新游戏客户端后，用支持同一构建的本地 PokeCatch Scorer 重新生成。当前评分表使用适配 `v0.6.401` 的 Scorer `1.4.1`，需要该版本的 `dev/local` 输入和重新生成的 `docs/scores.js`。口味来自评分站发布数据，盒子分按 R5 中性基准计算。
 
 ```sh
 node --expose-internals dev/build-growth.cjs ../pokecatch-scorer

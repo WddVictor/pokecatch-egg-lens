@@ -1,3 +1,50 @@
+.pel-berry-controls {
+  margin-block: 4px 8px;
+  color: var(--muted, #b9c5d8);
+  font-size: 11px;
+}
+
+.bag-box.folded > .pel-berry-controls { display: none; }
+
+.pel-berry-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.pel-berry-unavailable:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-start: 4px;
+}
+
+#bag-panel :is(.bag-cell[role="checkbox"], .bag-cell.pel-berry-selected)::after {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid var(--muted, #b9c5d8);
+  border-radius: 4px;
+  background: var(--panel, #202631);
+  font: bold 10px/1 system-ui, sans-serif;
+  pointer-events: none;
+  content: "";
+}
+
+#bag-panel .bag-cell.pel-berry-selected::after {
+  border-color: #98dcca;
+  background: #98dcca;
+  color: #192d25;
+  content: "✓";
+}
+
 .pel-team-estimate {
   display: inline-flex;
   flex-wrap: wrap;

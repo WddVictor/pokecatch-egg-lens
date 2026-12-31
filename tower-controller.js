@@ -1,7 +1,7 @@
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.PokecatchTower = factory();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./save-signature.js"));
+  else root.PokecatchTower = factory(root.PokecatchSaveSignature);
+})(typeof self !== "undefined" ? self : this, function ({ arceusRoster }) {
   const CACHE = "towerAssessmentV5";
   const TIERS = ["common", "uncommon", "rare", "legendary", "unique", "mega"];
 
@@ -17,6 +17,7 @@
     const shinyMons = [...mons, ...(save.pension?.mons || []).map(slot => slot?.mon)].filter(mon => mon?.shiny);
     const legacy = shinyMons.some(mon => !mon.ot && mon.caughtAt < Date.UTC(2026, 9, 27));
     const shiny = shinyMons.length ? Object.keys(save.dex || {}).filter(id => save.dex[id]?.shiny) : [];
+    const arceus = arceusRoster(save);
     return JSON.stringify([
       build,
       weekOf(at),
@@ -28,6 +29,7 @@
       legacy ? Object.keys(save.dex || {}) : null,
       save.mons.length,
       mons.map(m => [m.uid, m.id, m.reg, m.level, !!m.shiny, m.rank || 0, m.taste, m.ban]),
+      ...(arceus.some(group => group.length) ? [arceus] : []),
     ]);
   }
 

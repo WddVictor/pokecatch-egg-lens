@@ -198,6 +198,24 @@ test("legend：两色 + 两种果标", () => {
   assert.match(html, /class="chk"/);
 });
 
+test("legend：闪光百变怪倍率更新所有概率", () => {
+  const html = comp.legend({ dittoMultiplier: 1.25 });
+  assert.match(html, /0\.24%/);
+  assert.match(html, /0\.49%/);
+  assert.match(html, /7\.81%/);
+  assert.match(html, /15\.63%/);
+});
+
+test("双蛋提示实际需要的待用果数量，孵化槽显示双蛋", () => {
+  assert.match(comp.tooltip({ ...ratedRow, berryNeeded: 2 }), /喂 2 个靛莓果/);
+  assert.match(comp.laidStrip([{ speciesId: 133, speciesName: "伊布", two: { k: 2 }, hatchAt: BASE }], BASE), /双蛋/);
+});
+
+test("自动喂果显示预计状态", () => {
+  const html = comp.tooltip({ ...ratedRow, appliedByPending: true, appliedByAuto: true });
+  assert.match(html, /预计由自动喂果覆盖/);
+});
+
 // ---------- 全局约束 ----------
 
 test("所有构建器都不输出内联事件或内联样式", () => {

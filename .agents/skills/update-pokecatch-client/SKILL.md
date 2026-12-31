@@ -31,17 +31,18 @@ Read the report:
   so uncommitted client updates do not advance the anchor. Until the update is
   committed, re-running the check continues to show the same changelog range.
   Pass `--since vX.Y.Z` to override the anchor for an ad-hoc range.
-- `changelog`: entries newer than the anchor, newest first, taken from the live
-  app bundle's `CHANGELOG` array by array order (not numeric version sorting,
+- `changelog`: entries newer than the anchor, newest first, taken from the official
+  release notes advertised in `boot.js` or the app bundle's `CHANGELOG` array. Use the source order (not numeric version sorting,
   because some release titles are malformed or lack versions). `entries`
   contains `date`, `version`, `titleEn`, `bodyEn`, and `titleZhHans` /
   `bodyZhHans` when the client provides Simplified Chinese. If `matched` is
   `false` or `warning` is present, report it explicitly; do not guess a range
   or silently skip the review.
 
-The check only reads `boot.js`, the live app bundle, the live Simplified
-Chinese language pack, and the repo README files. It does not read saves, login
-state, or Downloads.
+The check reads `boot.js`, the live app bundle, the live Simplified Chinese
+language pack, the official English and Simplified Chinese release notes when
+available, and the repo README files. It does not read saves, login state, or
+Downloads.
 
 ## Update workflow
 

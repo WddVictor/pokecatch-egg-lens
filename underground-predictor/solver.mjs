@@ -1,4 +1,5 @@
 import progress from "../underground-progress.js";
+import teamRules from "../team-rules.js";
 import { candidateRosterKey } from "./team-cache.mjs";
 
 const SCOUT_LIMIT = 48;
@@ -94,17 +95,18 @@ function describe(mon) {
 
 export function rate(mon, theme, game) {
   const { Game, TYPE_CHART } = game;
-  const stats = Game.statsOf(mon);
-  const types = Game.DEX[mon.id].types;
-  return theme.types.map(type => {
-    const move = Game.bestMoveAgainst(mon, [type]);
+  const alternates = Game.isArceus?.(mon.id) ? Game.godFaces?.(mon) ?? [] : [];
+  const faces = [mon, ...alternates.filter(face => face.uid !== mon.uid)];
+  const scored = faces.map(face => ({ face, stats: Game.statsOf(face), types: Game.DEX[face.id].types }));
+  return theme.types.map(type => Math.max(...scored.map(({ face, stats, types }) => {
+    const move = Game.bestMoveAgainst(face, [type]);
     if (!move?.type) return 0;
     const attack = move.cat === "phys" ? stats.atk : stats.spa;
     const effectiveness = TYPE_CHART?.[move.type]?.[type] ?? 1;
     const damageTaken = types.reduce((value, own) => value * (TYPE_CHART?.[type]?.[own] ?? 1), 1);
     return (move.power || 1) * (move.acc ?? 100) * attack * effectiveness * (types.includes(move.type) ? 1.5 : 1)
       * Math.pow(stats.hp * (stats.def + stats.spd) / Math.max(0.25, damageTaken), 0.35);
-  });
+  })));
 }
 
 function canJoin(Game, team, mon) {
@@ -308,7 +310,7 @@ function usedFriendLoans(request, Underground) {
   return counts;
 }
 
-function bestPlan(groups, limit, friendUses) {
+function bestPlan(groups, limit, friendUses, keyOf) {
   const assigned = [];
   const used = new Set();
   const uses = new Map(friendUses);
@@ -334,17 +336,17 @@ function bestPlan(groups, limit, friendUses) {
       return;
     }
     for (const slot of groups[index]) {
-      if (slot.team.some(mon => used.has(mon.uid))) continue;
+      if (slot.team.some(mon => used.has(keyOf(mon)))) continue;
       const loan = slot.team.find(mon => mon.lent);
       const owner = loan && loanOwner(loan.uid);
       const count = uses.get(owner) ?? 0;
       if (owner && count >= DAILY_LOANS_PER_FRIEND) continue;
       if (owner) uses.set(owner, count + 1);
-      for (const mon of slot.team) used.add(mon.uid);
+      for (const mon of slot.team) used.add(keyOf(mon));
       assigned.push(slot);
       visit(index + 1);
       assigned.pop();
-      for (const mon of slot.team) used.delete(mon.uid);
+      for (const mon of slot.team) used.delete(keyOf(mon));
       if (owner) uses.set(owner, count);
     }
     visit(index + 1);
@@ -374,6 +376,7 @@ async function mapSequential(items, transform) {
 async function solveRemaining(request, engine, report) {
   const { game, simulate, simulateBatch, hash, version } = engine;
   const { Underground, CONFIG } = game;
+  const keyOf = typeof Underground.godRest === "function" ? teamRules.expeditionKey : mon => mon.uid;
   const { preview } = request;
   const samples = preview ? PREVIEW_TRIALS : request.seeds;
   const scoutLimit = preview ? PREVIEW_SCOUT_LIMIT : BATCH_SCOUT_LIMIT;
@@ -419,7 +422,7 @@ async function solveRemaining(request, engine, report) {
     const reserved = new Set();
     const reservedFriendUses = new Map(friendUses);
     for (const { bay, theme } of available) {
-      const availableRoster = rosters.get(bay).filter(mon => !reserved.has(mon.uid) &&
+      const availableRoster = rosters.get(bay).filter(mon => !reserved.has(keyOf(mon)) &&
         (!mon.lent || (reservedFriendUses.get(loanOwner(mon.uid)) ?? 0) < DAILY_LOANS_PER_FRIEND));
       const recommended = selectors.client(availableRoster, theme);
       const [team] = recommended ? [recommended] : selectors.scout(availableRoster, theme, 1);
@@ -427,7 +430,7 @@ async function solveRemaining(request, engine, report) {
       if (!team) continue;
       fallback.set(bay, team);
       for (const mon of team) {
-        reserved.add(mon.uid);
+        reserved.add(keyOf(mon));
         if (mon.lent) {
           const owner = loanOwner(mon.uid);
           reservedFriendUses.set(owner, (reservedFriendUses.get(owner) ?? 0) + 1);
@@ -447,9 +450,9 @@ async function solveRemaining(request, engine, report) {
       }
       const alternatives = new Map();
       for (let depth = 0, excluded = new Set(); depth < limit; depth++) {
-        const [team] = depth ? selectors.scout(roster.filter(mon => !excluded.has(mon.uid)), theme, 1) : options.values();
+        const [team] = depth ? selectors.scout(roster.filter(mon => !excluded.has(keyOf(mon))), theme, 1) : options.values();
         if (!team) break;
-        for (const mon of team) excluded.add(mon.uid);
+        for (const mon of team) excluded.add(keyOf(mon));
         if (depth) alternatives.set(teamKey(team), team);
       }
       if (fallback.has(bay)) alternatives.set(teamKey(fallback.get(bay)), fallback.get(bay));
@@ -486,9 +489,9 @@ async function solveRemaining(request, engine, report) {
         if (other.bay === bay || limit < 2) continue;
         const best = other.byRanked[0];
         if (!best) continue;
-        const avoid = new Set(best.team.map(mon => mon.uid));
-        const alternative = byRanked.find(row => row.team.every(mon => !avoid.has(mon.uid)))?.team ??
-          selectors.scout(rosters.get(bay).filter(mon => !avoid.has(mon.uid)), theme, 1)[0];
+        const avoid = new Set(best.team.map(keyOf));
+        const alternative = byRanked.find(row => row.team.every(mon => !avoid.has(keyOf(mon))))?.team ??
+          selectors.scout(rosters.get(bay).filter(mon => !avoid.has(keyOf(mon))), theme, 1)[0];
         if (alternative) finalists.set(teamKey(alternative), alternative);
       }
     }
@@ -508,7 +511,7 @@ async function solveRemaining(request, engine, report) {
       }
     }
     if (trials < samples && groups.length) {
-      const provisional = bestPlan(groups, floorLimit, friendUses);
+      const provisional = bestPlan(groups, floorLimit, friendUses, keyOf);
       const selected = new Map();
       for (const slot of provisional.slots) {
         if (!selected.has(slot.bay)) selected.set(slot.bay, new Set());
@@ -529,7 +532,7 @@ async function solveRemaining(request, engine, report) {
     }
   }
   report({ stage: "combine" });
-  const plan = bestPlan(groups, floorLimit, friendUses);
+  const plan = bestPlan(groups, floorLimit, friendUses, keyOf);
   return { mode: "remaining", plan, available: available.map(row => row.bay), unavailable, record,
     samples, bundle: { hash, version }, timeZone: request.timeZone, ...(preview ? { preview } : {}) };
 }

@@ -7,8 +7,8 @@ const { forecast, match, monForCard } = require("../taste-forecast.js");
 const { createEstimator, metrics, expeditionMetrics, spots } = require("../native-team-estimates.js");
 
 test("原生队伍旁显示样本胜率和联盟全通率", () => {
-  assert.deepEqual(metrics("zone:250", { wins: 7, seeds: 10 }), ["助手模拟", "胜率 70%", "7/10 局"]);
-  assert.deepEqual(metrics("zone:71501", { wins: 0, seeds: 10 }), ["助手模拟", "胜率 0%", "0/10 局"]);
+  assert.deepEqual(metrics("zone:250", { wins: 7, seeds: 10 }), ["助手模拟", "样本胜率 70%", "7/10 局"]);
+  assert.deepEqual(metrics("zone:71501", { wins: 0, seeds: 10 }), ["助手模拟", "样本胜率 0%", "0/10 局"]);
   assert.deepEqual(metrics("league:kanto", { clears: 3, seeds: 10 }), ["助手模拟", "全通率 30%", "3/10 局"]);
 });
 

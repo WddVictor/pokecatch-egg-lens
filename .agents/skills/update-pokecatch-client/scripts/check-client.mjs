@@ -9,8 +9,10 @@ import changelogUtils from "./changelog.cjs";
 
 const {
   chooseAnchor,
+  entryVersion,
   normalizeVersion,
   parseChangelog,
+  localizedNotes,
   changelogEntriesSince,
 } = changelogUtils;
 
@@ -53,7 +55,7 @@ function gitHeadCommit(root) {
   }
 }
 
-function diffChangelog(liveSource, anchor) {
+function bundleChangelog(liveSource, anchor) {
   if (!anchor.version) {
     return {
       anchor: null,
@@ -81,6 +83,44 @@ function diffChangelog(liveSource, anchor) {
       entries: [],
       warning: `无法解析客户端 CHANGELOG：${error.message}`,
     };
+  }
+}
+
+async function diffChangelog(liveSource, anchor, boot, origin) {
+  const embedded = bundleChangelog(liveSource, anchor);
+  const notesPath = /\bNOTES_AT\s*=\s*["']([^"']+)["']/.exec(boot)?.[1];
+  if (!notesPath || !anchor.version) return embedded;
+  try {
+    const notes = new URL(notesPath, origin);
+    if (notes.origin !== new URL(origin).origin || !notes.pathname.endsWith("/")) {
+      throw new Error("无效的官方公告地址");
+    }
+    async function releasePage(older = false) {
+      const read = async (lang) => {
+        const route = new URL(lang + (older ? "-old" : "") + ".json", notes);
+        const entries = JSON.parse(Buffer.from(await fetchBytes(route)).toString("utf8"));
+        if (!Array.isArray(entries) || !entries.every(entry =>
+          typeof entry?.date === "string" && typeof entry.title === "string" && typeof entry.md === "string")) {
+          throw new Error(`无效的 ${lang} 官方公告`);
+        }
+        return entries;
+      };
+      const [english, chinese] = await Promise.all([read("en"), read("zh-Hans").catch(() => [])]);
+      return localizedNotes(english, chinese);
+    }
+    const recent = await releasePage();
+    const liveVersion = versionOf(liveSource);
+    if (liveVersion && !recent.some(entry => entryVersion(entry) === liveVersion)) {
+      throw new Error(`官方公告尚未包含客户端 v${liveVersion}`);
+    }
+    const recentRange = changelogEntriesSince(recent, anchor.version);
+    const { matched, entries } = recentRange.matched ? recentRange
+      : changelogEntriesSince(recent.concat(await releasePage(true)), anchor.version);
+    return { anchor: anchor.version, matched, count: entries.length, entries, source: notes.href,
+      warning: matched ? null : `锚点 v${anchor.version} 不在官方公告中，无法确定对比范围` };
+  } catch (error) {
+    if (embedded.matched) return embedded;
+    return { ...embedded, warning: `${embedded.warning}；读取官方公告失败：${error.message}` };
   }
 }
 
@@ -175,7 +215,7 @@ async function main() {
       commit,
     });
   }
-  const changelog = diffChangelog(liveSource, anchor);
+  const changelog = await diffChangelog(liveSource, anchor, boot, origin);
 
   const report = {
     status,

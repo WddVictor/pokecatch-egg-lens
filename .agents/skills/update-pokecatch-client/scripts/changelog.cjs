@@ -273,6 +273,18 @@ function entryVersion(entry) {
   return entryVersions(entry).values().next().value ?? null;
 }
 
+function localizedNotes(english, chinese = []) {
+  const keyOf = (entry) => `${entry.date}|${entryVersion(entry)}`;
+  const byVersion = new Map(chinese.filter(entryVersion).map(entry => [keyOf(entry), entry]));
+  const aligned = chinese.length === english.length
+    && english.every((entry, index) => entry.date === chinese[index]?.date);
+  return english.map((entry, index) => ({
+    ...entry,
+    "zh-Hans": (entryVersion(entry) && byVersion.get(keyOf(entry)))
+      || (aligned && !entryVersion(chinese[index]) ? chinese[index] : undefined),
+  }));
+}
+
 function changelogEntriesSince(changelog, anchorVersion) {
   if (!Array.isArray(changelog)) throw new Error("CHANGELOG must be an array");
   const anchor = normalizeVersion(anchorVersion);
@@ -300,5 +312,6 @@ module.exports = {
   normalizeVersion,
   parseChangelog,
   entryVersion,
+  localizedNotes,
   changelogEntriesSince,
 };

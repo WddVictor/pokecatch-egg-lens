@@ -185,7 +185,7 @@
         : (row.berry && row.berry.rate);
       const dex = row.speciesId == null ? "" : String(row.speciesId).padStart(3, "0");
       const dexLine = dex ? `#${esc(dex)}${shiny ? " · 闪光" : ""}` : (shiny ? "闪光" : "");
-      const pillText = cls.appliedByPending ? "已生效" : (cls.needsFeed ? "喂果闪" : "");
+      const pillText = cls.appliedByPending ? (row.appliedByAuto ? "自动喂果" : "已生效") : (cls.needsFeed ? "喂果闪" : "");
       const parentMini = parent.id == null
         ? ""
         : `<img class="mini" src="${esc(assetUrl(parent.shiny ? "shiny" : "mon", parent.id))}" alt="">`;
@@ -195,17 +195,14 @@
       let windowEnd = row.windowEnd;
       if (windowEnd == null) windowEnd = row.layAt;
       if (windowStart == null && row.layAt != null) {
-        const span = row.hatchAt != null && row.hatchAt > row.layAt
-          ? row.hatchAt - row.layAt
-          : EGG_GOAL;
         // 窗口已经过去的蛋不再提示，起点不早于现在。
-        windowStart = Math.max(Date.now(), row.layAt - span);
+        windowStart = Math.max(Date.now(), row.layAt - EGG_GOAL);
       }
       const feedWindow = feedNeeded && windowStart != null && windowEnd != null
         ? `<div class="tip-feed"><img class="feed-berry" src="${esc(assetUrl("berry"))}" alt="">`
-          + `${esc(clockOf(windowStart))}–${esc(clockOf(windowEnd))} 喂 1 个靛莓果</div>`
+          + `${esc(clockOf(windowStart))}–${esc(clockOf(windowEnd))} 喂 ${esc(row.berryNeeded || 1)} 个靛莓果</div>`
         : (cls.appliedByPending
-          ? `<div class="tip-feed">已由待用果覆盖，无需再喂</div>`
+          ? `<div class="tip-feed">${row.appliedByAuto ? "预计由自动喂果覆盖" : "已由待用果覆盖，无需再喂"}</div>`
           : "");
 
       const k = row.k == null ? "—" : row.k;
@@ -233,6 +230,7 @@
         return `<button class="laid-chip" type="button" data-laid="${esc(index)}">`
           + `<img class="laid-egg" src="${esc(assetUrl("egg"))}" alt="">`
           + (egg.speciesId != null ? `<img class="laid-mon" src="${esc(assetUrl(egg.shiny ? "shiny" : "mon", egg.speciesId))}" alt="${esc(egg.speciesName)}">` : `<span class="laid-name">${esc(egg.speciesName)}</span>`)
+          + (egg.two ? `<span>双蛋</span>` : "")
           + `<span class="laid-remain">${esc(view.formatRemain(remain))}</span>`
           + `</button>`;
       }).join("");
@@ -241,11 +239,14 @@
         + `<div class="laid-list">${chips}${empty}</div></div>`;
     }
 
-    function legend() {
+    function legend(analysis) {
       const berry = esc(assetUrl("berry"));
+      const multiplier = analysis?.dittoMultiplier || 1;
+      const rate = value => `${(value * multiplier * 100).toFixed(2)}%`;
+      const shinyBerryRate = rate(1 / 8).replace(/\.?0+%$/, "%");
       return `<div class="legend">`
-        + `<span><i class="red"></i>普通亲本出闪 <b>0.20%</b> · 喂果 <b>0.39%</b></span>`
-        + `<span><i class="gold"></i>闪光亲本出闪 <b>6.25%</b> · 喂果 <b>12.5%</b></span>`
+        + `<span><i class="red"></i>普通亲本出闪 <b>${rate(1 / 512)}</b> · 喂果 <b>${rate(1 / 256)}</b></span>`
+        + `<span><i class="gold"></i>闪光亲本出闪 <b>${rate(1 / 16)}</b> · 喂果 <b>${shinyBerryRate}</b></span>`
         + `<span><img class="bleg" src="${berry}" alt="">需喂 1 个靛莓果</span>`
         + `<span><span class="bleg-wrap"><img class="bleg" src="${berry}" alt=""><i class="chk">✓</i></span>已生效</span>`
         + `</div>`;
@@ -1449,7 +1450,7 @@
           : tier !== nextTier ? `下一阶 ${legendRankLabel(nextTier)}`
           : nextTier === 6 ? (target.chromaStage === 2 ? "✦ 待捕获" : "✦ 异色") : "";
         const rewardLabel = mega ? { capture: "捕获", frame: "边框" }[target.reward] : "";
-        const announced = mega && megaAnnouncement?.zone === zone;
+        const announced = mega && (megaAnnouncement?.zones?.includes(zone) || megaAnnouncement?.zone === zone);
         const rotationLabel = announced && !complete ? (megaAnnouncement.upcoming ? "下期预告" : "今日开放") : "";
         const challengeOpen = mega ? announced && !megaAnnouncement.upcoming && target.ownsBase : open;
         const previous = !result?.teams && result?.previousTeams?.length;

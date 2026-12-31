@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { existsSync, readFileSync } = require("node:fs");
 const battle = require("../battle-model.js").create(require("../battle-data.js"));
 
 test("statsOf：等级、闪光、等阶和口味参与属性", () => {
@@ -60,6 +61,22 @@ test("bestMoveAgainst：ban 掉最强招式后选择下一招", () => {
   assert.notEqual(banned.key, normal.key);
 });
 
+test("Candy full-health move estimates use the client HP power table while Bloc keeps base power", () => {
+  const data = require("../battle-data.js");
+  const entry = { id: 1, types: ["normal"], stats: { atk: 100, spa: 100 },
+    learnAll: [[1, "flail"], [1, "tackle"]] };
+  const fixture = { ...data, pokemon: { 1: entry },
+    config: { ...data.config, powerHp: { flail: { low: [[1, 200], [48, 20]] } } },
+    moves: { ...data.moves, tackle: { type: "normal", cat: "phys", power: 30 } } };
+  const model = require("../battle-model.js").create(fixture);
+  const mon = { id: 1, level: 100 };
+  const stats = { atk: 100, spa: 100, def: 100, spd: 100 };
+  assert.equal(model.bestMoveAgainst(mon, ["normal"]).key, "flail");
+  assert.equal(model.bestMoveAgainst(mon, ["normal"], { candy: true, stats, targetStats: stats }).key, "tackle");
+  const old = require("../battle-model.js").create({ ...fixture, config: { ...fixture.config, powerHp: undefined } });
+  assert.equal(old.bestMoveAgainst(mon, ["normal"], { candy: true, stats, targetStats: stats }).key, "flail");
+});
+
 test("blocBossPlan：结果确定且顺序会影响得分", () => {
   const team = [
     { uid: "a", id: 25, level: 100 },
@@ -102,3 +119,63 @@ test("Bloc preserves the timing and seed of a lineup with an empty slot", () => 
     step: 0, pct: 0.9998222222222222, dmg: 8, got: 0, rb: 0, allKo: true, dur: 5, items: {},
   });
 });
+
+test("Arceus stat bonuses apply to owned candy copies and Bloc plans",
+  { skip: !existsSync("dev/local/pokecatch-app.js") }, async () => {
+    const { loadEngine } = await import("../underground-predictor/engine.mjs");
+    const team = [
+      { uid: "fixture-a", id: 493, level: 100, rank: 5, shiny: true },
+      { uid: "fixture-b", id: 49301, level: 100, rank: 5 },
+      { uid: "fixture-c", id: 49302, level: 100, rank: 4 },
+    ];
+    const save = { v: 2, trainer: { id: "battle-fixture", tag: "1234", since: 1700000000000 }, mons: team };
+    const client = loadEngine(readFileSync("dev/local/pokecatch-app.js", "utf8"),
+      { mode: "legend", save, asOf: Date.parse("2026-12-16T12:00:00+08:00") },
+      { accelerate: false }).game;
+    const bonusOf = mon => client.Game.godStat(mon);
+    const copy = { ...team[0], uid: "c:fixture-a", src: "fixture-a" };
+    for (const mon of [team[0], copy, { ...team[0], foe: true }]) {
+      const stats = battle.statsOf(mon, 0, { arceusBonus: bonusOf(mon) });
+      const native = client.Game.statsOf(mon, true);
+      assert.deepEqual(stats, JSON.parse(JSON.stringify(native)));
+      assert.equal(battle.maxHp(mon, 0, { arceusBonus: bonusOf(mon) }), client.Game.cardStats(mon).hp);
+    }
+    const seed = "arceus-test";
+    let nativeSeed = 2166136261;
+    for (const char of seed) nativeSeed = Math.imul(nativeSeed ^ char.charCodeAt(0), 16777619);
+    const native = client.BlocBoss.plan(team, { day: "2026-12-07", boss: 143, taste: "all" }, nativeSeed >>> 0);
+    const result = battle.blocBossPlan(team, 143, "all", "2026-12-07", () => 0, seed, bonusOf);
+    const { step, pct, dmg, got, rb, allKo, dur, items } = native;
+    assert.deepEqual(result, JSON.parse(JSON.stringify({ step, pct, dmg, got, rb, allKo, dur, items })));
+  });
+
+test("owned Arceus bonus counts distinct rank-five forms across the full roster",
+  { skip: !existsSync("dev/local/pokecatch-app.js") }, async () => {
+    const { loadEngine } = await import("../underground-predictor/engine.mjs");
+    const mons = [
+      { uid: "base", id: 493, level: 100, rank: 5 },
+      { uid: "duplicate", id: 493, level: 100, rank: 5 },
+      { uid: "fire", id: 49301, level: 100, rank: 4 },
+    ];
+    const save = { v: 2, trainer: { id: "battle-fixture", tag: "1234", since: 1700000000000 },
+      mons, pension: { mons: [{ mon: { uid: "water", id: 49302, level: 100, rank: 5 } }], eggs: [] },
+      under: { slots: [{ mons: [{ uid: "grass", id: 49303, level: 100, rank: 5 },
+        { uid: "lent", id: 49304, level: 100, rank: 5, lent: true }] }] } };
+    const client = loadEngine(readFileSync("dev/local/pokecatch-app.js", "utf8"),
+      { mode: "legend", save, asOf: Date.parse("2026-12-16T12:00:00+08:00") },
+      { accelerate: false }).game;
+    const bonusOf = battle.ownedArceusBonus(save);
+    for (const member of [mons[0], { ...mons[0], uid: "c:base", src: "base" },
+      { ...mons[0], uid: undefined, src: "base" },
+      { ...mons[0], uid: "foreign" }, { ...mons[0], foe: true }, mons[2]]) {
+      assert.equal(bonusOf(member), client.Game.godStat(member));
+    }
+    assert.equal(bonusOf(mons[0]), 0.03);
+    assert.equal(battle.ownedArceusBonus(save, [{ ...mons[2], rank: 5 }])(mons[0]), 0.04);
+    const allForms = [493, ...Array.from({ length: 17 }, (_, index) => 49301 + index)].map((id, index) =>
+      ({ uid: `form-${index}`, id, level: 100, rank: 5 }));
+    assert.equal(battle.ownedArceusBonus({ mons: allForms })(allForms[0]), 0.2);
+    const oldData = require("../battle-data.js");
+    const old = require("../battle-model.js").create({ ...oldData, config: { ...oldData.config, arceus: undefined } });
+    assert.equal(old.ownedArceusBonus({ mons: allForms })(allForms[0]), 0);
+  });

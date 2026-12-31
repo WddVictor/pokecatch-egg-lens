@@ -85,13 +85,17 @@ function fight(game, zone, tier, order, seed) {
       const maxHp = party.reduce((sum, mon) => sum + Game.maxHp(mon), 0);
       for (let step = 0; step < STEP_LIMIT; step++) {
         const battle = Game.S.adv.battle;
+        const beforeFace = Game.S.adv.face;
         const events = Adventure.step();
         const outcome = events.find(event => event.type === "victory" || event.type === "defeat"
           || (event.type === "fled" && event.lost === true));
         if (outcome) {
-          const remaining = party.reduce((sum, mon) => sum
+          const face = Game.S.adv.face ?? beforeFace;
+          const active = face ? party.map(mon => mon.uid === face.of ? Game.getMon(face.uid) ?? mon : mon) : party;
+          const remaining = outcome.type === "fled" ? 0 : active.reduce((sum, mon) => sum
             + (outcome.type === "defeat" ? outcome.before[mon.uid] : Game.curHp(mon)), 0);
-          return { win: outcome.type === "victory", hp: remaining / maxHp, turns: battle.turn + 1 };
+          const total = face ? active.reduce((sum, mon) => sum + Game.maxHp(mon), 0) : maxHp;
+          return { win: outcome.type === "victory", hp: remaining / total, turns: battle.turn + 1 };
         }
         if (!Game.S.adv.zone || (battle && !Game.S.adv.battle)) {
           const { type, lost } = events.at(-1) ?? {};

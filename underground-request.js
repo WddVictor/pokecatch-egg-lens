@@ -1,7 +1,7 @@
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.PokecatchUndergroundRequest = factory();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./team-rules.js"));
+  else root.PokecatchUndergroundRequest = factory(root.PokecatchTeamRules);
+})(typeof self !== "undefined" ? self : this, function ({ isArceus, expeditionKey }) {
   const themes = {
     flooded: "淹没洞窟", volcanic: "熔岩洞窟", crystal: "结晶洞窟",
     dark: "幽暗洞窟", ancient: "远古洞窟", galleries: "普通坑道",
@@ -89,6 +89,16 @@
     if (unavailableLoan || uids.some(uid => (!owned.has(uid) && uid !== loan.uid) || candy.has(uid) || used?.[uid])) {
       return "推荐队员当前不可选，请重新计算";
     }
+    const arceus = team.filter(mon => isArceus(mon.id));
+    if (arceus.length > 1) return "每支地下队伍只能派一只阿尔宙斯";
+    if (arceus.length) {
+      const key = expeditionKey(arceus[0]);
+      const alreadyOut = (save.under?.slots || []).flatMap(slot => slot?.mons || []);
+      if (alreadyOut.some(mon => !mon?.lent && mon && expeditionKey(mon) === key) ||
+          save.mons?.some(mon => mon && used?.[mon.uid] && expeditionKey(mon) === key)) {
+        return "同类阿尔宙斯已出发，请重新计算";
+      }
+    }
     for (const [key, draft] of Object.entries(save.eventTeams || {})) {
       const other = /^under:([0-3])$/.exec(key);
       if (other && Number(other[1]) !== bay && Array.isArray(draft) && !expeditionAt(save, Number(other[1])) &&
@@ -100,7 +110,7 @@
   }
 
   function snapshot(save, { includeFriends = false, storage, nativeOffers } = {}) {
-    const dexMon = mon => pick(mon, ["id", "uid", "shiny", "reg", "ot"]);
+    const dexMon = mon => pick(mon, ["id", "uid", "shiny", "reg", "ot", "rank"]);
     const under = pick(save?.under, ["best", "top", "rec", "day", "extra", "next", "plates", "sent", "used"]);
     under.slots = Array.isArray(save?.under?.slots) ? save.under.slots.flatMap((slot, index) => slot ? [{
       ...pick(slot, ["id", "team", "theme", "from", "start", "recalled"]),

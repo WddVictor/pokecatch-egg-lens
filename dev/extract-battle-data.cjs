@@ -27,7 +27,17 @@ const parsed = parse(client, language);
 const names = buildNames(parsed);
 const { zh, strings, pokemonList, battleForms: forms, specials, evolutions } = parsed;
 
+const clientConfig = extractNode(client, namespace + ".CONFIG=");
+const optionalConfig = (key) => {
+  const node = property(clientConfig, key);
+  return node ? literal(node, client) : undefined;
+};
+const baseStats = optionalConfig("BASE_STATS") || {};
+const moveData = optionalConfig("MOVE_DATA") || {};
 const moves = extract(client, namespace + ".MOVES=");
+for (const [key, overrides] of Object.entries(moveData)) {
+  if (moves[key]) Object.assign(moves[key], overrides);
+}
 const typeChart = extract(client, namespace + ".TYPE_CHART=");
 const formInitializers = initializers(client, namespace + ".FORMS=");
 const megaLearn = literal(formInitializers[0], client);
@@ -114,7 +124,6 @@ const shinyDex = extract(client, "SHINY_DEX:");
 const shinyDexExcluded = literal(property(extractNode(client, "ONLINE_TRADE:"), "QUEST"), client);
 const candyRun = extract(client, "CANDY_RUN:", { eval: true });
 const blocBoss = extract(client, "BLOC_BOSS:", { eval: true });
-const clientConfig = extractNode(client, namespace + ".CONFIG=");
 const eliteConfig = property(clientConfig, "ELITE");
 const legendZoneConfig = property(clientConfig, "LEGEND_ZONE");
 const cellsConfig = property(clientConfig, "CELLS");
@@ -205,12 +214,15 @@ const multiHitOdds = extract(client, "MULTI_HIT_ODDS:");
 const moveBlacklist = extract(client, "MOVE_BLACKLIST:");
 const movePowerOverrides = extract(client, "MOVE_POWER_OVERRIDES:");
 const signaturePower = extract(client, "SIGNATURE_POWER:");
+const powerHp = optionalConfig("POWER_HP");
 const moveLevels = extract(client, "MOVE_LEVELS:", { eval: true });
 const moveStep = extract(client, "MOVE_STEP:");
 const moveRecharge = extract(client, "MOVE_RECHARGE:");
 const rankStatMatch = /RANK_STAT:([0-9.]+)/.exec(client);
 const rankMaxMatch = /RANK_MAX:([0-9.]+)/.exec(client);
 if (!rankStatMatch || !rankMaxMatch) throw new Error("Missing RANK_STAT or RANK_MAX");
+const arceusFormStat = optionalConfig("ARCEUS_FORM_STAT");
+const arceusAllStat = optionalConfig("ARCEUS_ALL_STAT");
 
 const config = {
   maxLevel: number(client, "MAX_LEVEL:"),
@@ -225,6 +237,7 @@ const config = {
   moveBlacklist,
   movePowerOverrides,
   signaturePower,
+  ...(powerHp && { powerHp }),
   moveLevels,
   moveFloorFrom: number(client, "MOVE_FLOOR_FROM:"),
   moveStep,
@@ -234,6 +247,9 @@ const config = {
   rankMax: Number(rankMaxMatch[1]),
   teamApart,
   tastes,
+  ...(arceusFormStat !== undefined || arceusAllStat !== undefined ? {
+    arceus: { formStat: arceusFormStat, allStat: arceusAllStat },
+  } : {}),
 };
 
 const byBase = new Map(pokemonList.map((entry) => [entry.id, entry]));
@@ -302,6 +318,12 @@ for (const special of specials) {
     learn: special.learn ? special.learn.filter(([, key]) => moves[key]) : base.learn,
     unique: true,
   });
+}
+
+// Forms and specials are created before Game replaces the patched stat objects.
+for (const [id, overrides] of Object.entries(baseStats)) {
+  const entry = pokemon.get(Number(id));
+  if (entry) entry.stats = { ...entry.stats, ...overrides };
 }
 
 function familyEntries(baseId) {

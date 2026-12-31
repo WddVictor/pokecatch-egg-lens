@@ -206,3 +206,131 @@ test("readSave：压缩存档完整解包 PC 个体", () => {
     caughtAt: 501, shiny: false, rank: 1, tries: 4,
   });
 });
+
+test("新版寄养支持槽、孵化时间与闪光百变怪倍率", () => {
+  const save = makeSave({ mons: [
+    { mon: { id: 133 } },
+    { mon: { id: 132, shiny: true, rank: 5 }, sup: 1 },
+    { mon: { id: 113, rank: 5 }, sup: 1 },
+  ] });
+  save.pension.supIn = 1;
+  const result = eng.analyze(save, NOW, { lookahead: 3 });
+  assert.deepEqual(result.parents.map(parent => parent.mon.id), [133]);
+  assert.equal(result.timeline[0].layAt, NOW + EGG_GOAL);
+  assert.equal(result.timeline[0].hatchAt, NOW + EGG_GOAL + 210 * 60000);
+  assert.equal(result.timeline[0].natural.rate, 1.25 / 512);
+  assert.equal(result.timeline[0].berry.rate, 2.5 / 512);
+  assert.equal(eng.rateFor({ sp: 2, bx: 1, sd: 1.25 }), 2.5 / 16);
+  assert.equal(eng.isShiny({ id: 133, k: 342 }, "s:1"), false);
+  assert.equal(eng.isShiny({ id: 133, k: 342, sd: 1.25 }, "s:1"), true);
+});
+
+test("新版默认孵化 270 分钟，旧版保持 240 分钟", () => {
+  const legacy = makeSave();
+  const modern = makeSave({ mons: [
+    { mon: { id: 133 } }, { mon: { id: 132 }, sup: 1 },
+  ] });
+  assert.equal(eng.analyze(legacy, NOW, { lookahead: 1 }).timeline[0].hatchAt, NOW + 2 * EGG_GOAL);
+  assert.equal(eng.analyze(modern, NOW, { modernPension: true, lookahead: 1 }).timeline[0].hatchAt, NOW + EGG_GOAL + 270 * 60000);
+});
+
+test("旧存档由新版客户端迁移闪光百变怪并根据积分开放蛋槽", () => {
+  const save = makeSave({ openEggs: 1, mons: [
+    { mon: { id: 132 } }, { mon: { id: 133 } }, { mon: { id: 132, shiny: true, rank: 5 } },
+  ] });
+  save.stats = { hatched: 26 };
+  const result = eng.analyze(save, NOW, { modernPension: true, lookahead: 1 });
+  assert.deepEqual(result.parents.map(parent => parent.mon.id), [132, 133]);
+  assert.equal(result.capacity, 3);
+  assert.equal(result.timeline[0].natural.rate, (result.timeline[0].natural.sp ? 1 / 16 : 1 / 512) * 1.25);
+});
+
+test("双蛋共用亲本和时间，第二颗独立消耗计数与待用果", () => {
+  const save = makeSave({ laid: 4, bx: 2, mons: [
+    { mon: { id: 133 } }, { mon: { id: 132, rank: 5 }, sup: 1 },
+    { mon: { id: 113, rank: 5 }, sup: 1 },
+  ] });
+  save.pension.supIn = 1;
+  const result = eng.analyze(save, NOW, { lookahead: 100, scan: 100 });
+  const firstTwin = result.timeline.findIndex(row => row.twin);
+  assert.equal(firstTwin, 1);
+  const a = result.timeline[firstTwin - 1];
+  const b = result.timeline[firstTwin];
+  assert.equal(b.k, a.k + 1);
+  assert.equal(b.layAt, a.layAt);
+  assert.equal(b.natural.speciesId, a.natural.speciesId);
+  assert.equal(b.natural.parentIndex, a.natural.parentIndex);
+  assert.equal(a.appliedByPending, true);
+  assert.equal(b.appliedByPending, true);
+  assert.equal(result.timeline[firstTwin + 1].appliedByPending, false);
+  assert.equal(result.timeline[firstTwin + 1].layAt, a.layAt + EGG_GOAL);
+});
+
+test("新版迁移后，普通槽的百变怪不能代替支持百变怪", () => {
+  const save = makeSave();
+  save.pension.supIn = 1;
+  const result = eng.analyze(save, NOW, { lookahead: 1 });
+  assert.equal(result.ditto, false);
+  assert.equal(result.nextLayAt, null);
+});
+
+test("新版按旧目标比例迁移产蛋进度，保留已有蛋的倍率", () => {
+  const save = makeSave({ mons: [{ mon: { id: 133 } }, { mon: { id: 132 }, sup: 1 }] });
+  Object.assign(save.pension, { supIn: 1, eggGoal: 480 * 60000, egg: 120 * 60000, eggs: [{ id: 133, k: 36, sd: 1.25, bx: 1 }] });
+  const result = eng.analyze(save, NOW, { lookahead: 1 });
+  assert.equal(result.nextLayAt, NOW + 180 * 60000);
+  assert.equal(result.currentEggs[0].rate, 2.5 / 512);
+});
+
+test("离线经验积分在本次寄养 tick 开放蛋槽", () => {
+  const save = makeSave({ openEggs: 1, eggs: [{ id: 133, k: 1 }], mons: [
+    { mon: { id: 133 }, candy: 4 * 60000 }, { mon: { id: 132 }, sup: 1 },
+  ] });
+  Object.assign(save.pension, { supIn: 1, pts: 799, tick: NOW - 2 * 60000 });
+  const result = eng.analyze(save, NOW, { lookahead: 1 });
+  assert.equal(result.capacity, 2);
+  assert.equal(result.paused, false);
+  assert.equal(eng.eggCapacity(save, { modernPension: true, now: NOW }), result.capacity);
+});
+
+test("保存签名包含新版积分、版本和产蛋进度迁移", () => {
+  const save = makeSave({ openEggs: 1 });
+  const changed = { ...save, pension: { ...save.pension, pts: 800 } };
+  assert.notEqual(eng.saveSignature(save, { modernPension: true }), eng.saveSignature(changed, { modernPension: true }));
+  assert.notEqual(eng.saveSignature(save), eng.saveSignature(save, { modernPension: true }));
+});
+
+test("谢米自动喂果加速产蛋并为未来蛋排入闪光果", () => {
+  const save = makeSave({ laid: 0, items: { "belue-berry": 2, "berry-oran": 8 }, mons: [
+    { mon: { id: 133 } }, { mon: { id: 132 }, sup: 1 }, { mon: { id: 492, rank: 5 }, sup: 1 },
+  ] });
+  save.pension.supIn = 1;
+  const result = eng.analyze(save, NOW, { lookahead: 2 });
+  assert.equal(result.timeline[0].layAt, NOW + 200 * 60000);
+  assert.equal(result.timeline[1].layAt, NOW + 440 * 60000);
+  assert.equal(result.timeline[0].appliedByPending, true);
+  assert.equal(result.timeline[1].appliedByPending, true);
+  assert.equal(result.timeline[0].appliedByAuto, true);
+  const changed = { ...save, items: { ...save.items, "berry-oran": 7 } };
+  assert.notEqual(eng.saveSignature(save), eng.saveSignature(changed));
+});
+
+test("卡洛斯通关后，未取得对应 Audinite 的差不多娃娃暂时退出亲本池", () => {
+  require("../data.js");
+  const engine = require("../engine.js").create(self.PokecatchEggData);
+  const save = makeSave({ mons: [
+    { mon: { id: 531 } }, { mon: { id: 133 } }, { mon: { id: 132 }, sup: 1 },
+  ] });
+  save.pension.supIn = 1;
+  save.adv = { unlocked: 100, badges: ["Maître Kalos"] };
+  assert.deepEqual(engine.analyze(save, NOW, { lookahead: 1 }).parents.map(parent => parent.mon.id), [133]);
+  save.mega = { g: { audinite: [0, 1] } };
+  assert.deepEqual(engine.analyze(save, NOW, { lookahead: 1 }).parents.map(parent => parent.mon.id), [531, 133]);
+  save.pension.mons[0].mon.shiny = true;
+  assert.deepEqual(engine.analyze(save, NOW, { lookahead: 1 }).parents.map(parent => parent.mon.id), [133]);
+  save.mega.s = { audinite: [1, 0] };
+  assert.deepEqual(engine.analyze(save, NOW, { lookahead: 1 }).parents.map(parent => parent.mon.id), [531, 133]);
+  delete save.mega;
+  save.pension.mons.splice(1, 1);
+  assert.deepEqual(engine.analyze(save, NOW, { lookahead: 1 }).parents.map(parent => parent.mon.id), [531]);
+});

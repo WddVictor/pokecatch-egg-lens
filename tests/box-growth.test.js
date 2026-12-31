@@ -7,10 +7,14 @@ test("离线表和战斗数据同源，按 R5 中性基准生成", () => {
   const file = fs.readFileSync(require.resolve("../growth.bin"));
   const meta = JSON.parse(file.subarray(4, 4 + file.readUInt32LE()));
   assert.equal(meta.clientSha, data.generated.sha256.client);
+  assert.equal(meta.scorer, "1.4.1");
   assert.equal(meta.reference, "R5-neutral");
   assert.equal(meta.targets.filter(t => t.mode === 1).length, Object.keys(require("../underground-request.js").themes).length);
   assert.equal(meta.forms[382].shiny, true);
   assert.deepEqual(meta.forms[382].taste, ["spa","atk"]);
+  assert.deepEqual(meta.forms[250].taste, ["atk","spa"]);
+  assert.equal(meta.forms[493].shiny, true);
+  assert.equal(meta.forms[49301].shiny, true);
   assert.equal(file.length, 4 + file.readUInt32LE() + meta.rows * meta.targets.length * 4);
 });
 
@@ -102,13 +106,13 @@ test("仅在打开养成页时读取本地表，等待期间的新存档优先",
   assert.equal(loads,1);
 });
 
-test("闪光加成与 Scorer 1.2.0 独立复算的五阶首领样本相符",()=>{
+test("闪光加成与 Scorer 对 v0.6.401 五阶首领中性样本的独立复算相符",()=>{
   const file=fs.readFileSync(require.resolve("../growth.bin"));
   const table=growth.decode(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
   const first=table.targets.findIndex(t=>t.id===145);
   const offset=(table.forms[382].start+5)*table.targets.length+first;
-  assert.ok(Math.abs(table.values[offset]-127.35)<0.01);
-  assert.ok(Math.abs(table.values[offset+6*table.targets.length]-146.06)<0.01);
+  assert.ok(Math.abs(table.values[offset]-126.80)<0.01);
+  assert.ok(Math.abs(table.values[offset+6*table.targets.length]-145.59)<0.01);
 });
 
 test("同种重复个体不应导致每项行动遍历所有候补",()=>{

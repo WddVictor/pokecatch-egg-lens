@@ -97,7 +97,7 @@ function nativeFill({
   closeStuck = false, failAddition = false, replacePicker = false, replaceBeforeEdit = false,
   changeOnNavigation = false, badFinalOrder = false, unreadableAfterEdit = false, hiddenUid = null, virtualUid = null,
   renamedMap = false, lockedUid = null, dedupeOnOpen = false, existingPicker = null,
-  daily = null, megaHistory = false, searchBroken = false,
+  daily = null, megaHistory = false, searchBroken = false, megaChoices = [], lockedMegaChoices = [],
 } = {}) {
   const save = makeSave();
   save.mons.push(
@@ -237,6 +237,11 @@ function nativeFill({
       if (megaOpen && !megaHistory && selector === '#screen-raid [data-mr-moves]') {
         return { dataset: { mrMoves: String(presentedBoss) } };
       }
+      const megaChoice = /data-mr-see="(\d+)"/.exec(selector);
+      if (megaOpen && !megaHistory && megaChoice && megaChoices.includes(Number(megaChoice[1]))
+        && !lockedMegaChoices.includes(Number(megaChoice[1]))) {
+        return button("mega choice", () => { presentedBoss = Number(megaChoice[1]); });
+      }
       const megaEntry = '#screen-raid [data-mr-team="' + presentedBoss + '"]';
       const megaButton = `${megaEntry}:not(:disabled):not([hidden], [hidden] *)`;
       if (megaOpen && selector === megaEntry) return {};
@@ -334,6 +339,25 @@ test("legend fill：Raid 展示另一只 Mega 时不打开选队器", async (con
   assert.deepEqual(fixture.clicks, ["raid", "mega banner"]);
   assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m3"]);
   assert.match(fixture.messages.at(-1), /超级拉帝亚斯/);
+});
+
+test("legend fill：先在团体战面板选中目标 Boss 再修改该 Boss 的队伍", async () => {
+  const fixture = nativeFill({ mega: true, megaZone: 71502, presentedBoss: 71501,
+    megaChoices: [71501, 71502], original: ["m3"] });
+  fixture.save.eventTeams["zone:71501"] = ["m2"];
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "mega choice", "mega team", "close picker"]);
+  assert.deepEqual(fixture.save.eventTeams["zone:71502"], ["m1", "m2", "m3"]);
+  assert.deepEqual(fixture.save.eventTeams["zone:71501"], ["m2"]);
+});
+
+test("legend fill：目标 Boss 选择入口禁用时保留登记队伍", async () => {
+  const fixture = nativeFill({ mega: true, megaZone: 71502, presentedBoss: 71501,
+    megaChoices: [71501, 71502], lockedMegaChoices: [71502], original: ["m3"] });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.save.eventTeams["zone:71502"], ["m3"]);
+  assert.deepEqual(fixture.edits, []);
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner"]);
 });
 
 test("legend fill：Raid 没有选队入口时仍可前往详情，登记队伍不变", async (context) => {
@@ -592,6 +616,14 @@ test("Mega 历史页回到本期团体战后再打开选队器", async () => {
   const fixture = nativeFill({ mega: true, megaHistory: true });
   await fixture.fillMega();
   assert.deepEqual(fixture.clicks, ["raid", "mega banner", "raid view", "mega team", "close picker"]);
+});
+
+test("Mega 历史页切回团体战后选择同组目标 Boss", async () => {
+  const fixture = nativeFill({ mega: true, megaZone: 71502, presentedBoss: 71501,
+    megaChoices: [71501, 71502], megaHistory: true });
+  await fixture.fillMega();
+  assert.deepEqual(fixture.clicks, ["raid", "mega banner", "raid view", "mega choice", "mega team", "close picker"]);
+  assert.deepEqual(fixture.save.eventTeams["zone:71502"], ["m1", "m2", "m3"]);
 });
 
 test("地图换样式后仍通过地区和章节标记进入对应传说区", async () => {

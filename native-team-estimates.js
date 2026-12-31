@@ -83,7 +83,7 @@
     const seeds = entry?.seeds;
     if (!Number.isInteger(seeds) || seeds < 1 || !Number.isInteger(count) || count < 0 || count > seeds) return null;
     const rate = Math.round(count * 1000 / seeds) / 10;
-    return ["助手模拟", `${league ? "全通率" : "胜率"} ${rate}%`, `${count}/${seeds} 局`];
+    return ["助手模拟", `${league ? "全通率" : "样本胜率"} ${rate}%`, `${count}/${seeds} 局`];
   }
 
   function expeditionMetrics(record) {

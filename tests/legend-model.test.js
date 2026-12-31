@@ -522,15 +522,15 @@ test("legend candidates：显式评估时间在系统时间跨周后仍使用同
   let now = asOf.getTime();
   context.mock.method(Date, "now", () => now);
   const save = { mons: [
-    { uid: "charizard", id: 6, level: 100, rank: 5 },
     { uid: "blastoise", id: 9, level: 100, rank: 5 },
+    { uid: "aggron", id: 306, level: 100, rank: 5 },
   ] };
   const first = model.candidates(save, 386, 2, 1, asOf);
-  assert.deepEqual(first[0].order, ["blastoise", "charizard"]);
+  assert.deepEqual(first[0].order, ["blastoise", "aggron"]);
 
   now = Date.parse("2026-12-14T12:00:00Z");
   assert.deepEqual(model.candidates(save, 386, 2, 1, asOf), first);
-  assert.deepEqual(model.candidates(save, 386, 2, 1)[0].order, ["charizard", "blastoise"]);
+  assert.deepEqual(model.candidates(save, 386, 2, 1)[0].order, ["aggron", "blastoise"]);
 });
 
 test("mixed ranks at elite II favor Dragonite over over-ranked Espeon", () => {
@@ -543,7 +543,7 @@ test("legend candidates：圣火的实际威力和命中率共同影响承伤排
     const mons = ids.map((id) => ({ uid: String(id), id, level: 100, rank: 5 }));
     return model.candidates({ mons }, 250, 2, 1)[0].order;
   };
-  assert.deepEqual(ranked([6, 169]), ["6", "169"]);
+  assert.deepEqual(ranked([3, 65]), ["65", "3"]);
   assert.deepEqual(ranked([142, 464]), ["142", "464"]);
 });
 
@@ -608,6 +608,22 @@ test("legend targets：Mega 轮换由游戏活动页提供，日期不改变离�
   assert.equal(tuesday.length, 8);
   assert.ok(tuesday.every(row => row.rotation == null && row.open == null));
   assert.deepEqual(tuesday, targetsAt("2026-12-23T10:00:00+08:00"));
+});
+
+test("legend targets：同组 Mega 的捕获、阶数和登记队伍按 Boss 分开", () => {
+  const save = megaSave({
+    mons: [{ uid: "first", id: 6, level: 100 }, { uid: "second", id: 9, level: 100 }],
+    elite: {
+      71501: { r: { t: 0 }, mc: { tries: 249 } },
+      71502: { r: { t: 2 }, mc: { caught: 1, tries: 250 } },
+    },
+    eventTeams: { "zone:71501": ["first"], "zone:71502": ["second"] },
+  });
+  const targets = model.targets(save).filter(row => [71501, 71502].includes(row.zone));
+  assert.equal(targets.find(row => row.zone === 71501).nextTier, 7);
+  assert.equal(targets.find(row => row.zone === 71502).nextTier, 3);
+  assert.deepEqual(model.currentTeam(save, 71501, 7).team.map(mon => mon.uid), ["first"]);
+  assert.deepEqual(model.currentTeam(save, 71502, 3).team.map(mon => mon.uid), ["second"]);
 });
 
 test("legend targets：Mega 宝石奖励与普通区 ✦ 奖励", () => {

@@ -266,6 +266,33 @@ test("league sim：合众全通六名成员，重复种子复现且沙箱不修�
   assert.equal(JSON.stringify([request, engine.game.Game.S]), snapshot);
 });
 
+test("精英联盟按阿尔宙斯的实战形态计算终局血量", options, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const { simulateLeagueBatch } = await import("../underground-predictor/league-sim.mjs");
+  const source = fs.readFileSync(bundle, "utf8");
+  const ally = id => ({ id, uid: "arc-test-" + id, level: 100, rank: 5 });
+  const team = [493, 445, 376].map(ally);
+  const order = team.map(mon => mon.uid);
+  const request = { mode: "league", asOf: Date.parse("2026-12-31T14:00:00+08:00"), seeds: 2,
+    regions: [{ region: "kanto", tier: 1, teams: [{ team, order }] }],
+    save: { v: 2, trainer: { id: "test", since: 1700000000000 }, team: order,
+      mons: [...team, ...Array.from({ length: 17 }, (_, i) => ally(49301 + i))],
+      adv: { chapter: 13, unlocked: 20, badges: ["Maître", "Forêt"], layout: 6, nodes: [], node: 0 } } };
+  const engine = loadEngine(source, request);
+  const { Game, Adventure } = engine.game;
+  const step = Adventure.step;
+  let switchedDefeats = 0;
+  Adventure.step = () => {
+    const active = Game.S.adv.face?.uid;
+    const events = step();
+    if (active && events.some(event => event.type === "defeat" && Object.hasOwn(event.before, active))) switchedDefeats++;
+    return events;
+  };
+  const { results: { kanto: [row] } } = await simulateLeagueBatch(engine, request);
+  assert.ok(switchedDefeats > 0);
+  assert.ok(row.runs.every(run => run.worstHp === 0 && run.avgHp >= 0 && run.avgHp <= 1));
+});
+
 test("league sim：合众第六位僵局使用 defeat.before，汇总每场血量和回合", options, async () => {
   const { simulateLeague } = await import("../underground-predictor/league-sim.mjs");
   const { loadEngine } = await import("../underground-predictor/engine.mjs");

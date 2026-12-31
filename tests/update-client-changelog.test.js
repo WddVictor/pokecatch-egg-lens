@@ -8,6 +8,7 @@ const {
   normalizeVersion,
   parseChangelog,
   entryVersion,
+  localizedNotes,
   changelogEntriesSince,
 } = require("../.agents/skills/update-pokecatch-client/scripts/changelog.cjs");
 
@@ -26,6 +27,18 @@ test("update-client changelog: parses the client literal without executing code"
   assert.equal(changelog[0].en.md, "English body");
   assert.equal(changelog[0]["zh-Hans"].title, "中文标题");
   assert.equal(changelog[0].md, "\nLigne avec 'apostrophe' et 中文\n");
+});
+
+test("update-client changelog joins localized notes by date and version", () => {
+  const date = "2026-12-28";
+  const note = (title, md) => ({ date, title, md });
+  const english = [note("v0.6.353 · Bug fixes", "en353"), note("v0.6.352 · Bug fixes", "en352"),
+    note("v0.6.351 · Bug fixes", "en351")];
+  const chinese = [note("v0.6.352 · 问题修复", "zh352"), note("v0.6.353 · 问题修复", "zh353")];
+  const report = changelogEntriesSince(localizedNotes(english, chinese), "0.6.351");
+  assert.equal(report.matched, true);
+  assert.deepEqual(report.entries.map(entry => [entry.bodyEn, entry.bodyZhHans]),
+    [["en353", "zh353"], ["en352", "zh352"]]);
 });
 
 test("update-client changelog: rejects template expressions and missing assignments", () => {

@@ -2,13 +2,23 @@ import { battleShape } from "./battle-shape.mjs";
 
 export const REVIEWED_CLIENT = "a81aa0cb634356f4add01c70aa1139d6d1aab2d91e9c1815d44a2a0dcea20dca";
 export const CURRENT_REVIEWED_CLIENT = "9cd34683c1bceb74f19f53de068e52e0629d502dc4a2f80499b1b9dacac8727b";
+export const REVIEWED_CLIENT_401 = "95b6422fe049dd5f13948a18e9efe90ca6c09f76d7edf0008c0235b67ff78336";
+export const REVIEWED_CLIENT_40 = "279cf4daccc126b521cc522d9eab0b46a28fc6f61db3fe986e8ccc383f02138b";
+export const REVIEWED_CLIENT_354 = "a1d85fb417e219a91033558c1585adf8fa86c87c79a43aa329e50549142d033f";
 export const REVIEWED_CLIENT_313 = "ed54d3cde596c9e0a5de48061fb86935bd22705a10fcb1f356622d1901241d35";
 export const REVIEWED_CLIENT_312 = "9c5cbb99cb575349c4c6c9294379e8af7a5bbe4e07877c6b74f3731ffe9d7a83";
 export const REVIEWED_CLIENT_311 = "6a18c941ea91839108b61f8265e666a5a07daf7dd65d783c345e4c0da5f42d57";
 export const REVIEWED_CLIENT_292 = "34dfb8a4eba87dd27d7867a9cc76f1f2ac8f91eb69828ced0bff134444d98919";
 const REVIEWED_CLIENT_027 = "2c1dc664ea5a03eb7875d83550df07f863f7fe07e615b18d72360868198d68d8";
+const nativeCombatShapes = new Set([
+  "0181c122891eb7a5cfec80a35d8ccbd6f224412e180de8e53688d6bab7a3f507", // v0.6.401 ranked
+  "00113a87b9c3a081684f861494dbc33466a3b33eafc06854ac8f6e50dbd70a2e", // v0.6.401 underground
+  "a005bbdcd4a385097b4b994b403b1c6e75a1faea7a21d6e839275ff738af3507", // v0.6.40 ranked
+  "cfa80fa9c1b3b5729b44f26531578db14c09de4d6974506090c7d13af94cdd27", // v0.6.40 underground
+]);
 
 const rankedShapes = new Set([
+  "a9c95687fb66be6b0d00796395623c78e5301a2aa5fc4063e1897282670b60e3", // v0.6.354
   "c8a0edc4e83338f063be13d6243ae13f434755a83e683398f2ddaf69c1e55f3e", // v0.6.35
   "1a5451f8bb410a480b567d24d8c16cae6c54f670884d327aa05dfb23ac74162e", // v0.6.342
   "38bc1d08d7997ab37245e2ed07273f5b3dbbc2315678b1eac7b88f66819040fd", // v0.6.313
@@ -18,6 +28,7 @@ const rankedShapes = new Set([
   "25cc3f70550e104a64962374236b74d71e9b4004a0d26660e1e124ed2e0c0295", // v0.6.26
 ]);
 const undergroundShapes = new Set([
+  "688ac24ba907f9e07ec479265d5b8452ad6826b1db5510813f0b0a2e18228a73", // v0.6.354
   "2cf792b573153bba5be70fcc4db3c1856ac0bb84e7d4d9ee6cb92d3110519a4a", // v0.6.35
   "5efbfaf587bd4696ee5802cc78f86618e5f5a712e621267edaffe77a9ff51118", // v0.6.342
   "b6e695b33f000bdc18f9d85517eea785fe28ccf912a0d5347aa47e111e639875", // v0.6.313
@@ -79,12 +90,16 @@ export function cacheBattleMoves({ Game, WEATHER }, towerOnly) {
   };
 }
 
-function cacheMoveValues({ Game }) {
+function cacheMoveValues({ Game, CONFIG }, dynamicPower) {
+  const hpPower = dynamicPower && CONFIG.POWER_HP;
+  const conditionalPower = dynamicPower && CONFIG.POWER_IF;
   for (const prop of ["movePower", "moveAcc", "minPower"]) {
     const calculate = Game[prop];
     const normal = Object.create(null);
     const custom = Object.create(null);
-    Game[prop] = (id, mon) => (mon?.learn ? custom : normal)[id] ??= calculate(id, mon);
+    Game[prop] = (id, mon) => hpPower?.[id] || conditionalPower?.[id]
+      ? calculate(id, mon)
+      : (mon?.learn ? custom : normal)[id] ??= calculate(id, mon);
   }
 }
 
@@ -116,6 +131,24 @@ export function commonBattleSource(source) {
 // These anchors are for exact SHA-256 builds, which load in several
 // workers. Repacked clients always use the scoped AST and its source positions.
 const reviewedBindings = new Map([
+  [REVIEWED_CLIENT_401, {
+    game: "S", capBinding: "Mn",
+    step: "Zo", init: "nt()", adv: "R", state: "E", uid: "n",
+    frame: "Ea", log: "kn", foe: "ot", stats: "zt", config: "s",
+    cap: "Math.min(La(n),ka?(ka[n.uid]??=n.level)+s.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_40, {
+    game: "S", capBinding: "Dn",
+    step: "Qo", init: "Qe()", adv: "R", state: "E", uid: "M",
+    frame: "Ea", log: "vn", foe: "nt", stats: "Bt", config: "n",
+    cap: "Math.min(Ca(M),La?(La[M.uid]??=M.level)+n.OFFLINE_MAX_LEVELS:1/0)",
+  }],
+  [REVIEWED_CLIENT_354, {
+    game: "n", capBinding: "Ke",
+    step: "Yn", init: "U()", adv: "u", state: "l", uid: "o",
+    frame: "ka", log: "as", foe: "Je", stats: "Xe", config: "a",
+    cap: "Math.min(ia(o),Yt?(Yt[o.uid]??=o.level)+a.OFFLINE_MAX_LEVELS:1/0)",
+  }],
   [CURRENT_REVIEWED_CLIENT, {
     registry: "xl", game: "o", capBinding: "at",
     step: "io", init: "Rt()", adv: "c", state: "p", find: "xe", uid: "m",
@@ -168,16 +201,21 @@ function reviewedHooks(source, bindings, namespace, ranked) {
   const bootHead = `function ${step}(){const ${adv}=${init};`;
   const before = one(bootHead);
   const start = before + bootHead.indexOf(init);
-  const mons = `${state}.mons`;
-  const find = `${mons}.find(${member}=>${member}.uid===${uid})`;
-  const roster = one(find + `||${namespace}.Raids?.allyMon(${uid})`);
+  let roster = null;
+  if (member) {
+    const mons = `${state}.mons`;
+    const find = `${mons}.find(${member}=>${member}.uid===${uid})`;
+    const start = one(find + `||${namespace}.Raids?.allyMon(${uid})`);
+    roster = { start, end: start + find.length, mons, uid };
+  }
   const fields = `hp:${game}.curHp(${foe}),maxHp:${game}.maxHp(${foe})`;
   const frameText = `{...${base},...${log},${fields}}`;
   const frame = one(frameText);
   const hooks = {
     registry,
     boot: { start, end: start + init.length, before, init, after: before + bootHead.length, state: adv, game },
-    roster: { start: roster, end: roster + find.length, mons, uid },
+    roster,
+    keepProxy: !roster,
     frame: { start: frame, end: frame + frameText.length, base, log, fields },
   };
   if (!ranked) {
@@ -189,7 +227,7 @@ function reviewedHooks(source, bindings, namespace, ranked) {
   return hooks;
 }
 
-function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
+function applyBattleHooks(source, hooks, prefix, namespace, ranked, nativeCombatCaches) {
   const { boot, roster, frame, registry, keepProxy, cap, stats } = hooks;
   const fresh = stem => {
     let name = stem;
@@ -213,8 +251,10 @@ function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
       [boot.before, boot.before, "let " + ready + ";"],
       [boot.after, boot.after, ";" + ready + "=" + boot.state + ".nodes;"],
       [cap.start, cap.end, cap.mon + ".level>=" + limit + "?" + limit + ":" + cap.original],
-      [stats.before, stats.before, stats.name + "=" + memo + "(" + stats.name + ",()=>" + stats.state + ".adv?.battle,true);"],
     );
+    if (!nativeCombatCaches) {
+      edits.push([stats.before, stats.before, stats.name + "=" + memo + "(" + stats.name + ",()=>" + stats.state + ".adv?.battle,true);"]);
+    }
   }
   let last = source.length;
   for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) {
@@ -226,9 +266,9 @@ function applyBattleHooks(source, hooks, prefix, namespace, ranked) {
     + (keepProxy ? "" : namespace + "=Object.create(" + namespace + ",Object.getOwnPropertyDescriptors(" + registry + "));")
     + "const " + assign + "=Object.assign;"
     + (roster ? "const " + lookup + "=(" + indexRoster + ")();" : "")
-    + (ranked ? "" : "const " + memo + "=" + memoStats + ";") + source + "\nvoid 0;"
-    + "(" + cacheMoveValues + ")(" + namespace + ");"
-    + (ranked ? "" : "(" + cacheBattleMoves + ")(" + namespace + ",false);") + "}";
+    + (ranked || nativeCombatCaches ? "" : "const " + memo + "=" + memoStats + ";") + source + "\nvoid 0;"
+    + "(" + cacheMoveValues + ")(" + namespace + "," + nativeCombatCaches + ");"
+    + (ranked || nativeCombatCaches ? "" : "(" + cacheBattleMoves + ")(" + namespace + ",false);") + "}";
 }
 
 let cachedPatch;
@@ -241,8 +281,12 @@ export function battleSource(source, hash, ranked, { prefix = "", namespace = "a
   let prepared = source;
   try {
     const hooks = bindings ? reviewedHooks(source, bindings, namespace, ranked) : battleShape(prefix, source, namespace, ranked);
-    if (bindings || (ranked ? rankedShapes : undergroundShapes).has(hooks.hash)) {
-      prepared = applyBattleHooks(source, hooks, prefix, namespace, ranked);
+    // The client now caches attacks and weather itself. Keep the native
+    // stat calculation for owned Arceus forms and shiny collection bonuses.
+    const nativeCombatCaches = hash === REVIEWED_CLIENT_40 || hash === REVIEWED_CLIENT_401
+      || nativeCombatShapes.has(hooks.hash);
+    if (nativeCombatCaches || bindings || (ranked ? rankedShapes : undergroundShapes).has(hooks.hash)) {
+      prepared = applyBattleHooks(source, hooks, prefix, namespace, ranked, nativeCombatCaches);
     }
   } catch {
     // Unreviewed logic and incomplete anchors both keep the stock client.

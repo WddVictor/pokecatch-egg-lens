@@ -252,7 +252,7 @@ test("both native event pickers allow one Mega or Primal, alongside its regular 
   assert.deepEqual(roster, before);
 });
 
-test("Candy copy scoring uses the flat shiny bonus and Pokéblock Boss uses the owned bonus", async () => {
+test("Candy copies and Pokéblock Boss use the owned regional shiny bonus", async () => {
   const mon = { uid: "shiny", id: 70061, level: 100, shiny: true };
   const roster = { mons: [mon], dex: {}, eventTeams: { candy: [mon.uid], bloc: [mon.uid] } };
   const context = {
@@ -271,7 +271,30 @@ test("Candy copy scoring uses the flat shiny bonus and Pokéblock Boss uses the 
   const run = { mons: [{ ...mon, uid: "c:shiny", src: mon.uid }] };
   const inRun = recommend.current({ ...withKalosProgress, candy: { run } }, context).candy;
   assert.equal(preRun.score, inRun.score);
-  assert.equal(preRun.score, recommend.current(roster, context).candy.score);
+  assert.notEqual(preRun.score, recommend.current(roster, context).candy.score);
+  const foreignCopy = recommend.current({ ...withKalosProgress, mons: [], candy: { run } }, context).candy;
+  assert.notEqual(foreignCopy.score, inRun.score);
+});
+
+test("Candy and Bloc rankings refresh when owned Arceus forms change", async () => {
+  const model = require("../recommend.js").create({ data, battle, gameBuild: () => "build" });
+  const member = { uid: "arceus", id: 493, level: 100, rank: 5 };
+  const roster = { mons: [member], eventTeams: { candy: [member.uid], bloc: [member.uid] }, dex: {} };
+  const context = { candy: { day: "2026-12-08", type: "fire", floor: 1 },
+    bloc: { day: "2026-12-08", boss: 143, taste: "atk" } };
+  const beforeCandy = await model.candy(roster, context.candy);
+  const beforeBloc = await model.bloc(roster, context.bloc);
+  const beforeCurrent = model.current(roster, context);
+  roster.pension = { mons: [{ mon: { uid: "stored", id: 49301, level: 100, rank: 5 } }] };
+  const afterCandy = await model.candy(roster, context.candy);
+  const afterBloc = await model.bloc(roster, context.bloc);
+  const afterCurrent = model.current(roster, context);
+  assert.notEqual(afterCandy.score, beforeCandy.score);
+  assert.ok(afterBloc.team[0].score > beforeBloc.team[0].score);
+  assert.notEqual(afterCurrent.candy.score, beforeCurrent.candy.score);
+  assert.notDeepEqual(afterCurrent.bloc.prediction, beforeCurrent.bloc.prediction);
+  roster.candy = { run: { mons: [{ ...member, uid: "c:arceus", src: member.uid }] } };
+  assert.equal(model.current(roster, context).candy.score, afterCurrent.candy.score);
 });
 
 test("keyOf：基础形态与单形态按同一基础去重", () => {

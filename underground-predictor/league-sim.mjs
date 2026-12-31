@@ -42,11 +42,15 @@ function fightLeague(game, region, tier, order, seed) {
   let turns = 0;
   for (let step = 0; step < STEP_LIMIT; step++) {
     const battle = Game.S.adv.battle;
+    const beforeFace = Game.S.adv.face;
     const events = Adventure.step();
     for (const event of events) {
       if (event.type === "victory" || event.type === "defeat") {
-        hp.push(party.reduce((sum, mon) => sum
-          + (event.type === "defeat" ? event.before[mon.uid] : Game.curHp(mon)), 0) / maxHp);
+        const face = Game.S.adv.face ?? beforeFace;
+        const active = face ? party.map(mon => mon.uid === face.of ? Game.getMon(face.uid) ?? mon : mon) : party;
+        const total = face ? active.reduce((sum, mon) => sum + Game.maxHp(mon), 0) : maxHp;
+        hp.push(active.reduce((sum, mon) => sum
+          + (event.type === "defeat" ? event.before[mon.uid] : Game.curHp(mon)), 0) / total);
         turns += battle.turn;
         if (event.type === "victory") battlesWon += 1;
       }

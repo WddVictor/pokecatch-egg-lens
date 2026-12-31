@@ -21,6 +21,22 @@ test("版本：manifest 与 README 一致且遵循 x.y.z", () => {
   assert.match(readme, /刷新或关闭游戏页面会结束运行中的任务/);
 });
 
+test("蛋镜根据页面构建预测缺少培育屋辅助标记的存档", () => {
+  const { makeEngine, makeSave, NOW } = require("./fixtures.js");
+  const engine = makeEngine();
+  const save = makeSave();
+  let build;
+  const functions = vm.createContext({ gameBuild: () => build });
+  vm.runInContext(content.slice(content.indexOf("  function eggClientOptions("), content.indexOf("  function renderEggs(")), functions);
+
+  for (const [pageBuild, hatchMinutes] of [[null, 240], ["279cf4dacc", 270], ["95b6422fe0", 270]]) {
+    build = pageBuild;
+    const options = functions.eggClientOptions();
+    const { layAt, hatchAt } = engine.analyze(save, NOW, { ...options, lookahead: 1 }).timeline[0];
+    assert.equal((hatchAt - layAt) / 60000, hatchMinutes, pageBuild ?? "未识别构建");
+  }
+});
+
 test("活动推荐只按满级候选判断过期，当前队评估会跟踪实际成员", () => {
   const data = require("../battle-data.js");
   const recommender = require("../recommend.js").create({ data, battle: require("../battle-model.js").create(data) });
@@ -1480,6 +1496,30 @@ test("wiring：Mega 周本读取 Raid 的当期和预告 Boss", () => {
   assert.deepEqual({ ...context.readMegaRaidAnnouncement() }, { zone: 73821, upcoming: true });
   active = false;
   assert.equal(context.readMegaRaidAnnouncement(), null);
+});
+
+test("wiring：Mega 周本读取一组当期或预告 Boss，包括未解锁的成员", () => {
+  let upcoming = false;
+  const ids = [73821, 73831, 73841];
+  const raid = {
+    querySelectorAll(selector) {
+      const matches = upcoming ? selector === ".rh-hb.mr.next [data-mr-band]"
+        : selector === ".rh-hb.mr:not(.next) [data-mr-band]";
+      return matches ? ids.map(id => ({ dataset: { mrBand: String(id) } })) : [];
+    },
+    querySelector() { return null; },
+  };
+  const context = vm.createContext({
+    document: { querySelector: () => raid },
+    self: { PokecatchBattleData: require("../battle-data.js") },
+  });
+  vm.runInContext(content.slice(content.indexOf("function isMegaZone("), content.indexOf("async function openMegaRaidDetails(")), context);
+  for (const expected of [false, true]) {
+    upcoming = expected;
+    const announcement = context.readMegaRaidAnnouncement();
+    assert.deepEqual(Array.from(announcement.zones), ids);
+    assert.equal(announcement.upcoming, expected);
+  }
 });
 
 test("wiring：传说渲染使用已过滤目标并显示 Mega 周本地区选项", () => {

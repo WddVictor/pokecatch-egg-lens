@@ -107,8 +107,12 @@ test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { s
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
   const clock = source.search(/[\w$]+\.TabLock=function/);
-  const renamed = (source.slice(0, clock).replaceAll(/(?<![$\p{ID_Continue}])(?:kl|xl|rl)(?![$\p{ID_Continue}])/gu,
-    name => "__shape_" + name) + source.slice(clock))
+  const [, namespace] = source.match(/([\w$]+)\.POKEDEX=/);
+  const proxy = new RegExp("(?<![\\w$])" + namespace.replaceAll("$", "\\$") + "(?![\\w$])", "g");
+  const bindings = source.includes(namespace + "=new Proxy(") ? source.replaceAll(proxy, "__shape_proxy")
+    : source.slice(0, clock).replaceAll(/(?<![$\p{ID_Continue}])(?:kl|xl|rl)(?![$\p{ID_Continue}])/gu,
+      name => "__shape_" + name) + source.slice(clock);
+  const renamed = bindings
     .replace(/([\w$]+)\.POKEDEX=/, "$1 . POKEDEX /* packaged */ = ")
     .replace(/([\w$]+)\.TabLock=function/, "$1 . TabLock = function ")
     .replace(/([\w$]+)\.MegaChapters=function/, "$1 . MegaChapters = function ");
@@ -121,6 +125,17 @@ test("重打包与绑定改名保留加速，完整 SHA 继续区分构建", { s
     assert.ok(acceleration(repacked));
     assert.equal(repacked.game.Game.movePower("tackle"), original.game.Game.movePower("tackle"));
     assert.throws(() => loadEngine(renamed, { ...request, build: original.hash }), /游戏版本不匹配/);
+  }
+});
+
+test("动态威力配置改动时保留原始战斗逻辑", { skip: !existsSync(bundle) }, async () => {
+  const { loadEngine } = await import("../underground-predictor/engine.mjs");
+  const source = readFileSync(bundle, "utf8");
+  const changed = replaceOnce(source, /POWER_HP_MEAN:[.\d]+(?=,MULTI_HIT_ODDS)/g, "POWER_HP_MEAN:.42");
+  for (const mode of ["legend", "league", "under"]) {
+    const engine = loadEngine(changed, { mode, save, asOf });
+    assert.equal(engine.game.CONFIG.POWER_HP_MEAN, 0.42);
+    assert.equal(acceleration(engine), false, mode);
   }
 });
 
@@ -144,10 +159,11 @@ test("顶层别名指向变化或重复加速锚点时回退", { skip: !existsSy
   const { loadEngine } = await import("../underground-predictor/engine.mjs");
   const source = readFileSync(bundle, "utf8");
   const request = { mode: "legend", save, asOf };
-  const globalAlias = /(\w+)=globalThis(?=,\w+=new WeakMap)/g;
+  const globalAlias = /([\w$]+)=globalThis(?=,[\w$]+=new WeakMap)/g;
   const newAlias = replaceOnce(source, globalAlias, "$1=window");
   const [, alias] = source.matchAll(globalAlias).next().value;
-  const differentBinding = replaceOnce(source.replaceAll(new RegExp("\\b" + alias + "\\b", "g"), "alternateGlobal"),
+  const aliasUse = new RegExp("(?<![\\w$])" + alias.replaceAll("$", "\\$") + "(?![\\w$])", "g");
+  const differentBinding = replaceOnce(source.replaceAll(aliasUse, "alternateGlobal"),
     "alternateGlobal=globalThis", alias + "=globalThis,alternateGlobal=globalThis");
   const duplicate = editBeforeUnderground(source, "a.Game=a.Game,");
   assert.equal(acceleration(loadEngine(newAlias, request)), false);

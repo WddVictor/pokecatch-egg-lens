@@ -113,7 +113,7 @@
     }
 
     function evaluationSignature(save, region) {
-      return saveSignature.evaluation(currentTeam(save, region));
+      return saveSignature.evaluation(currentTeam(save, region), save);
     }
 
     function signature(save, region, tier, order, seeds) {

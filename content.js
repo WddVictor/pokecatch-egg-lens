@@ -16,6 +16,7 @@
     chapters: self.PokecatchDexSourceData.chapters,
     regions: self.PokecatchEggEngine.REGIONS,
     questData: self.PokecatchQuestData,
+    eggCapacity: (save, now) => engine.eggCapacity(save, { ...eggClientOptions(), now }),
   });
   const forms = self.PokecatchDexForms.create({
     data: self.PokecatchEggData,
@@ -239,6 +240,7 @@
     "pinap-berry": "凤梨果",
     "lansat-berry": "枝荔果",
     "starf-berry": "星桃果",
+    "rowap-berry": "雾莲果",
     "belue-berry": "靛莓果",
     "rare-candy": "神奇糖果",
     money: "金钱",
@@ -356,7 +358,8 @@
     } else if (tab === "under") {
       selection = trainingDispatch(save, model?.prediction);
       const { under: { sent, ...under }, candy, adv, link, dex } = self.PokecatchUndergroundRequest.snapshot(save);
-      conditions = [localDayKey(), selection.key, selection.start, selection.theme, under, candy, adv, link, dex];
+      conditions = [localDayKey(), selection.key, selection.start, selection.theme, under, candy, adv, link, dex,
+        self.PokecatchSaveSignature?.arceusRoster?.(save)];
     } else {
       const context = model?.context || readRecommendContext(save);
       daily = context[tab];
@@ -907,13 +910,20 @@
     stock.textContent = `靛莓果 ${analysis.berryCount}${pending}`;
   }
 
+  function eggClientOptions() {
+    const build = gameBuild();
+    const modernPension = build === "279cf4dacc" || build === "95b6422fe0";
+    return modernPension ? { modernPension: true } : {};
+  }
+
   function renderEggs(save) {
     const now = Date.now();
-    lastSaveKey = engine.saveSignature(save);
+    const options = eggClientOptions();
+    lastSaveKey = engine.saveSignature(save, options);
     let analysis = null;
     if (save) {
       try {
-        analysis = engine.analyze(save, now, { lookahead: 60, scan: 3000 });
+        analysis = engine.analyze(save, now, { ...options, lookahead: 60, scan: 3000 });
       } catch (error) {
         analysis = null;
       }
@@ -927,7 +937,7 @@
     const scrollTop = viewEl?.scrollTop ?? 0;
 
     if (laidEl) laidEl.innerHTML = analysis ? components.laidStrip(analysis.currentEggs, now, analysis.capacity) : "";
-    if (legendEl) legendEl.innerHTML = analysis ? components.legend() : "";
+    if (legendEl) legendEl.innerHTML = analysis ? components.legend(analysis) : "";
     shadow.querySelector(".egg-guide").hidden = !rows.length;
     if (viewEl) {
       viewEl.innerHTML = gridView(rows, !!viewEl.querySelector(".egg-more[open]"));
@@ -3404,6 +3414,7 @@
         mon.uid, mon.id, mon.level, mon.rank, mon.shiny ? 1 : 0,
         mon.statMult, mon.hpMult, mon.reg, mon.ban, mon.taste?.h, mon.taste?.up,
       ])).join("|");
+    const arceus = signature?.arceusRoster?.(context?.save);
     // A draft change affects the current team score. Existing recommendations
     // still describe the same lineup under the same battle conditions.
     return [
@@ -3414,6 +3425,7 @@
       context?.bloc?.day, context?.bloc?.boss, context?.bloc?.taste,
       context?.save?.adv?.unlocked, JSON.stringify(context?.save?.adv?.badges || []),
       context?.save?.link?.to, shinyDex, mons,
+      ...(arceus?.some(group => group.length) ? [JSON.stringify(arceus)] : []),
     ].join(";");
   }
 
@@ -4628,6 +4640,12 @@
   function readMegaRaidAnnouncement() {
     const raid = document.querySelector("#screen-raid.active");
     if (!raid) return null;
+    for (const upcoming of [true, false]) {
+      const selector = `.rh-hb.mr${upcoming ? ".next" : ":not(.next)"} [data-mr-band]`;
+      const zones = [...(raid.querySelectorAll?.(selector) ?? [])]
+        .map((node) => Number(node.dataset.mrBand)).filter(isMegaZone);
+      if (zones.length) return { zones, upcoming };
+    }
     const upcoming = Number(raid.querySelector("[data-mr-tease]")?.dataset.mrTease);
     if (isMegaZone(upcoming)) return { zone: upcoming, upcoming: true };
     const artwork = raid.querySelector(".rh-hb.mr:not(.next) img.mr-boss");
@@ -4670,9 +4688,24 @@
       requireClosedTeamPicker();
       pointerActivate(view);
     }
-    const details = view ? await waitFor(findDetails, 2000) : findDetails();
+    let details = view ? await waitFor(findDetails, 2000) : findDetails();
     if (!details) throw new Error("游戏未打开 Mega 周本详情");
-    const displayedZone = Number(details.dataset.mrMoves ?? details.dataset.mrTeam);
+    let displayedZone = Number(details.dataset.mrMoves ?? details.dataset.mrTeam);
+    if (displayedZone !== zone) {
+      const choice = document.querySelector(
+        `#screen-raid [data-mr-see="${zone}"]:not(:disabled):not([hidden], [hidden] *)`,
+      );
+      if (choice) {
+        requireClosedTeamPicker();
+        pointerActivate(choice);
+        details = await waitFor(() => {
+          const current = findDetails();
+          return Number(current?.dataset.mrMoves ?? current?.dataset.mrTeam) === zone ? current : null;
+        }, 2000);
+        if (!details) throw new Error("游戏未切换到所选团体战");
+        displayedZone = Number(details.dataset.mrMoves ?? details.dataset.mrTeam);
+      }
+    }
     if (displayedZone !== zone) {
       const boss = self.PokecatchBattleData.pokemon[displayedZone]?.name || "其他 Boss";
       throw new Error(`Raid 当前展示的是${boss}，未开放所选团体战入口`);
@@ -6325,6 +6358,7 @@
   }
 
   function tick() {
+    pollBagBerries();
     if (document.visibilityState === "hidden") return;
     tickAssistant();
     refreshTasteForecast();
@@ -6337,7 +6371,7 @@
     const changed = text !== lastSaveText;
     if (screen === "eggs") {
       const save = changed ? parseSave(text) : lastSave;
-      if (changed && engine.saveSignature(save) !== lastSaveKey) renderEggs(save);
+      if (changed && engine.saveSignature(save, eggClientOptions()) !== lastSaveKey) renderEggs(save);
       else updateLaidCountdowns();
     } else if (screen === "dex") {
       const now = new Date();
@@ -6373,7 +6407,7 @@
     });
     if (members.some(mon => !mon)) return null;
     return JSON.stringify([save.trainer?.id, save.trainer?.since, signature.shinyIds(save.dex),
-      signature.link(save.link), signature.evaluation({ team: members })], signature.sortKeys);
+      signature.link(save.link), signature.evaluation({ team: members }, save)], signature.sortKeys);
   }
 
   function nativeUndergroundSettings(save, bay, order) {
@@ -6550,7 +6584,7 @@
     const signature = saveSignatureOf();
     const conditions = signature.rankedParts({ ...save, mons: [] }, asOf);
     const rotation = tier === 0 ? localDayKey() : boss;
-    const memberKey = signature.evaluation({ team: team.map(mon => mon.lent ? { ...mon, lent: true } : mon) });
+    const memberKey = signature.evaluation({ team }, save);
     const key = JSON.stringify([build, tier, rotation, conditions, memberKey,
       ...team.filter(mon => mon.lent).map(mon => [save.fl?.day, !!save.fl?.used?.[mon.uid]])]);
     return { id: kind, key, mode, target, tier, build, save, asOf, order, team };
@@ -6667,6 +6701,9 @@
     },
   });
   refreshTasteForecast();
+  const pollBagBerries = self.PokecatchBagBerries.watch({
+    document, storage: localStorage, berries: self.PokecatchWildData.buffBerries, itemName: huntItemName, readSave,
+  });
   nativeTeams.watch(document, scheduleNativeTeamEstimates);
   scheduleNativeTeamEstimates();
   document.addEventListener("click", scheduleNativeTeamEstimates, true);

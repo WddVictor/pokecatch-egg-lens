@@ -1,5 +1,8 @@
 import { towerSource } from "./tower-fast.mjs";
-import { battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, REVIEWED_CLIENT_313, CURRENT_REVIEWED_CLIENT } from "./battle-fast.mjs";
+import {
+  battleSource, REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312,
+  REVIEWED_CLIENT_313, CURRENT_REVIEWED_CLIENT, REVIEWED_CLIENT_354, REVIEWED_CLIENT_40, REVIEWED_CLIENT_401,
+} from "./battle-fast.mjs";
 import { clientBounds } from "./battle-shape.mjs";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -51,13 +54,23 @@ const ENVIRONMENT = `
   });
 `;
 
-const reviewedClients = [REVIEWED_CLIENT, REVIEWED_CLIENT_292, REVIEWED_CLIENT_311, REVIEWED_CLIENT_312, REVIEWED_CLIENT_313, CURRENT_REVIEWED_CLIENT];
+const reviewedClients = new Map([
+  [REVIEWED_CLIENT, "a"],
+  [REVIEWED_CLIENT_292, "a"],
+  [REVIEWED_CLIENT_311, "a"],
+  [REVIEWED_CLIENT_312, "a"],
+  [REVIEWED_CLIENT_313, "a"],
+  [CURRENT_REVIEWED_CLIENT, "t"],
+  [REVIEWED_CLIENT_354, "Rs"],
+  [REVIEWED_CLIENT_40, "hs"],
+  [REVIEWED_CLIENT_401, "ds"],
+]);
 let lastBounds;
 function entries(source, hash, endProperty) {
   if (lastBounds?.hash === hash && lastBounds.endProperty === endProperty) return lastBounds.bounds;
   let bounds;
-  if (reviewedClients.includes(hash)) {
-    const namespace = hash === CURRENT_REVIEWED_CLIENT ? "t" : "a";
+  const namespace = reviewedClients.get(hash);
+  if (namespace) {
     const clock = source.indexOf(namespace + ".TabLock=function");
     const dex = source.indexOf(namespace + ".POKEDEX=", clock);
     const end = source.indexOf(namespace + "." + endProperty + "=function", dex);
@@ -76,7 +89,7 @@ function entries(source, hash, endProperty) {
 function matchesBuild(hash, build) {
   if (typeof build !== "string" || !/^(?:[a-f0-9]{10}|[a-f0-9]{64})$/.test(build)) return false;
   if (build.length === 64) return hash === build;
-  const known = reviewedClients.find(reviewed => reviewed.startsWith(build));
+  const known = [...reviewedClients.keys()].find(reviewed => reviewed.startsWith(build));
   return known ? hash === known : hash.startsWith(build);
 }
 

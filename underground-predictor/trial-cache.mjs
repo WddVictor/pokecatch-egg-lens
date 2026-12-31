@@ -1,4 +1,5 @@
 import { hash } from "node:crypto";
+import signatures from "../save-signature.js";
 
 const VERSION = "trials-floor-v2";
 const digest = value => hash("sha256", JSON.stringify(value));
@@ -20,8 +21,9 @@ function teamFingerprint(team) {
   });
 }
 
-export function trialContext(_request, { hash }) {
-  return digest([VERSION, hash]);
+export function trialContext(request, { hash, game }) {
+  const arceus = game?.Game?.isArceus && signatures.arceusRoster(request.save);
+  return digest([VERSION, hash, ...(arceus?.some(group => group.length) ? [arceus] : [])]);
 }
 
 export function createTrialSimulation(context, entries, simulateBatch, persist) {

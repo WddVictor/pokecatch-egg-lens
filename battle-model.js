@@ -67,13 +67,28 @@
       };
     }
 
-    // Candy Run copies and legacy callers use the flat bonus. Pokéblock Boss
-    // passes the owned Pokémon's regional bonus, which can be zero.
-    function statsOf(mon, shinyBonus = cfg.shinyStatBonus, { rank = rankOf(mon) } = {}) {
+    function ownedArceusBonus(save, replacements = []) {
+      const list = value => Array.isArray(value) ? value : [];
+      const replacementsByUid = new Map(replacements.filter(mon => mon?.uid).map(mon => [mon.uid, mon]));
+      const owned = [
+        ...list(save?.mons),
+        ...list(save?.pension?.mons).map(slot => slot?.mon),
+        ...list(save?.under?.slots).flatMap(slot => list(slot?.mons).filter(mon => !mon?.lent)),
+      ].filter(Boolean).map(mon => replacementsByUid.get(mon.uid) || mon);
+      const ownedUids = new Set(owned.map(mon => mon.uid).filter(Boolean));
+      const isArceus = id => id === 493 || data.forms?.[id]?.base === 493;
+      const forms = new Set(owned.filter(mon => isArceus(mon.id) && rankOf(mon) >= 5).map(mon => mon.id));
+      const totalForms = 1 + Object.values(data.forms || {}).filter(form => form.base === 493).length;
+      const bonus = forms.size >= totalForms ? cfg.arceus?.allStat : forms.size * (cfg.arceus?.formStat || 0);
+      return mon => mon?.uid && !mon.foe && isArceus(mon.id) &&
+        (ownedUids.has(mon.uid) || ownedUids.has(mon.src)) ? (bonus || 0) : 0;
+    }
+
+    function statsOf(mon, shinyBonus = cfg.shinyStatBonus, { rank = rankOf(mon), arceusBonus = 0 } = {}) {
       const entry = entryOf(mon?.id);
       if (!entry) return { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
       const level = levelOf(mon);
-      const multiplier = (mon?.shiny ? 1 + shinyBonus : 1) *
+      const multiplier = (mon?.shiny ? 1 + shinyBonus : 1) * (1 + arceusBonus) *
         (Number(mon?.statMult) || 1) * cfg.rankStat ** rank;
       const stat = (key) => Math.floor(
         (Math.floor(2 * entry.stats[key] * level / 100) + 5) *
@@ -130,7 +145,7 @@
       return { key: "struggle", type: move.type, cat: move.cat, power: move.power, acc: move.acc };
     }
 
-    function bestMoveAgainst(mon, targetTypes) {
+    function bestMoveAgainst(mon, targetTypes, context = {}) {
       const entry = entryOf(mon?.id);
       if (!entry) return struggle();
       const level = levelOf(mon);
@@ -147,12 +162,17 @@
         if (unlock > level || cfg.moveBlacklist.includes(key)) continue;
         const move = moves[key];
         if (!move) continue;
-        const power = movePower(key, mon);
+        const basePower = movePower(key, mon);
+        const power = context.candy ? (cfg.powerHp?.[key]?.low?.at(-1)?.[1] ?? basePower) : basePower;
         if (power <= 0) continue;
-        const score = power * (moveAcc(key, mon) / 100) *
+        const physical = move.cat === "phys";
+        const attack = context.candy ? context.stats[physical ? "atk" : "spa"] :
+          entry.stats[physical ? "atk" : "spa"];
+        const defense = context.candy ? Math.max(1, context.targetStats[physical ? "def" : "spd"]) : 1;
+        const damage = context.candy ? (2 * level / 5 + 2) * power * attack / defense / 50 + 2 : power * attack;
+        const score = damage * (moveAcc(key, mon) / 100) *
           (entry.types.includes(move.type) ? 1.5 : 1) *
-          typeMultiplier(move.type, targetTypes) *
-          (move.cat === "phys" ? entry.stats.atk : entry.stats.spa);
+          typeMultiplier(move.type, targetTypes);
         if (score > bestScore) {
           bestScore = score;
           best = { key, type: move.type, cat: move.cat, power, acc: moveAcc(key, mon) };
@@ -320,7 +340,7 @@
       return blocMoves.get(key);
     }
 
-    function blocBossPlan(team, boss, taste, day = "", shinyBonusOf, seed) {
+    function blocBossPlan(team, boss, taste, day = "", shinyBonusOf, seed, arceusBonusOf) {
       const entry = entryOf(boss);
       if (!entry) return { step: 0, pct: 1, dmg: 0, got: 0, rb: 0, allKo: false, dur: 0, items: {} };
       const random = rng(hash(seed ?? `${day}|${team.map((mon) => mon.uid).join()}`));
@@ -337,7 +357,7 @@
         const level = levelOf(mon);
         const move = blocMoveAgainst(mon, level, boss, entry.types);
         const shinyBonus = shinyBonusOf?.(mon);
-        const stats = statsOf(mon, shinyBonus);
+        const stats = statsOf(mon, shinyBonus, { arceusBonus: arceusBonusOf?.(mon) });
         const types = entryOf(mon.id)?.types || [];
         alive.push({
           types,
@@ -442,6 +462,7 @@
 
     return {
       ownedShinyBonus,
+      ownedArceusBonus,
       statsOf,
       maxHp,
       movePower,
